@@ -325,6 +325,26 @@
       "USD / 百万 Token，按官网各渠道分组倍率计算。输入价 = 2 × model_ratio × group_ratio，输出与缓存读取分别乘对应倍率。账户折扣及充值换算以供应商实际账单为准。"
     ]
   },
+  "dashscope/qwen-plus": {
+    "description": "阿里云百炼官方 Qwen Plus 模型，支持对话、工具调用与思考模式开关。",
+    "documentation_url": "https://help.aliyun.com/zh/model-studio/models",
+    "source_url": "https://help.aliyun.com/zh/model-studio/models",
+    "verified_at": "2026-11-28T00:00:00+00:00",
+    "pricing": [],
+    "notes": [
+      "官方渠道价格随地域、输入阶梯及账号资源包变动，未接入自动在线抓取；请以阿里云百炼控制台定价页为准。"
+    ]
+  },
+  "zhipu/glm-4-plus": {
+    "description": "智谱开放平台 GLM-4 Plus 模型，支持对话与结构化工具调用。",
+    "documentation_url": "https://open.bigmodel.cn/pricing",
+    "source_url": "https://open.bigmodel.cn/pricing",
+    "verified_at": "2026-11-28T00:00:00+00:00",
+    "pricing": [],
+    "notes": [
+      "官方渠道未接入自动在线抓取，实际计费请以智谱开放平台官方定价页与账户资源包为准。"
+    ]
+  },
   "deepseek/deepseek-chat": {
     "description": "DeepSeek 旧 API 模型名称。官方公告列明自 2026-07-24 起停止使用。",
     "documentation_url": "https://api-docs.deepseek.com/zh-cn/news/news260424/",

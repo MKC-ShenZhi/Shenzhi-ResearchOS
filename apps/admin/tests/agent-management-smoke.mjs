@@ -98,7 +98,7 @@ try {
   'Model search must keep its provider group');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav[aria-label="Agent 管理"] a')]
     .map(link => [link.getAttribute('href'), link.querySelector('strong').textContent])`), [
-    ['#/agent/providers', '模型与供应商'], ['#/agent/capabilities', 'Skills & Tools'],
+    ['#/agent/providers', '模型与供应商'], ['#/agent/usage', '用量与花销'], ['#/agent/capabilities', 'Skills & Tools'],
   ]);
   assert.equal(await evaluate("document.querySelector('.agent-provider-group').open"), true);
   const address = await evaluate(`(() => {
@@ -127,6 +127,9 @@ try {
   await see('上下文长度');
   await see('最大输出 Token');
   assert.equal(await evaluate('document.querySelector(".agent-modules [aria-current]").hash'), '#/agent/providers');
+  await navigate('#/agent/usage', '用量与花销', '参考花销');
+  await see('用户用量与花销排行');
+  assert.equal(await evaluate('document.querySelector(".agent-modules [aria-current]").hash'), '#/agent/usage');
   await navigate('#/agent/capabilities', 'Skills & Tools', 'deep-research');
   await see('共享业务工具');
   await see('平台底座原语');
@@ -158,7 +161,7 @@ try {
   const managed = api.filter(request => request.url.includes('/admin-console/agent/'));
   assert(managed.some(request => new URL(request.url).pathname.endsWith('/skills/deep-research/document')));
   assert(managed.every(request => request.method === 'GET' &&
-    /\/agent\/(providers|models|tools|skills|model-metadata)(\/|$)/.test(new URL(request.url).pathname)));
+    /\/agent\/(providers|models|tools|skills|model-metadata|usage)(\/|$)/.test(new URL(request.url).pathname)));
   console.log('Admin Agent management browser smoke passed');
 } finally {
   socket?.close();

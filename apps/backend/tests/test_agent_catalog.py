@@ -85,7 +85,7 @@ class CatalogApiTests(unittest.TestCase):
         for path in ['config/preview', 'workers', 'tasks', 'overview', 'alerts']:
             self.assertEqual(self.client.get(PATH + '/agent/' + path).status_code, 404)
         paths = {p: methods for p, methods in app.openapi()['paths'].items() if p.startswith(PATH + '/agent/')}
-        self.assertEqual(len(paths), 10)
+        self.assertEqual(len(paths), 12)
         self.assertTrue(all(set(methods) == {'get'} for methods in paths.values()))
 
     def test_query_validation_and_document_transport(self):

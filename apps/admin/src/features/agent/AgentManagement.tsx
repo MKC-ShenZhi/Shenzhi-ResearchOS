@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink as ExternalLinkIcon, CircleHelp, X, Layers, ShieldCheck, Wrench } from 'lucide-react';
+import { BarChart3, ExternalLink as ExternalLinkIcon, CircleHelp, X, Layers, ShieldCheck, Wrench } from 'lucide-react';
 import { api } from '../../api';
 import { useResource } from '../../useResource';
 import {
@@ -8,6 +8,7 @@ import {
   type ToolInspectionStatus,
   type ToolLayer,
 } from './AgentCapabilitiesPanel';
+import { AgentUsagePanel } from './AgentUsagePanel';
 import './agent.css';
 
 type State = 'yes' | 'no' | 'unknown' | 'not_applicable';
@@ -440,17 +441,23 @@ function CatalogDetail({ kind, id }: { kind: Catalog; id: string }) {
 
 const modules = [
   { id: 'providers', title: '模型与供应商', description: 'Provider / Model', icon: Layers },
+  { id: 'usage', title: '用量与花销', description: 'Token / 参考费用', icon: BarChart3 },
   { id: 'capabilities', title: 'Skills & Tools', description: '能力编排与工具池', icon: Wrench },
 ] as const;
 
 export function AgentManagement({ route }: { route: string }) {
   const [, , section, encodedId, operationId, ...extra] = route.split('/');
   const catalog = Object.hasOwn(catalogNames, section) ? section as Catalog : undefined;
+  const isUsage = section === 'usage' && !encodedId;
   const isCapabilities = (section === 'capabilities' && !encodedId) ||
     ((section === 'tools' || section === 'skills') && !encodedId);
-  const validSection = !section || !!catalog || section === 'capabilities';
+  const validSection = !section || !!catalog || section === 'capabilities' || section === 'usage';
   const kind = catalog ?? 'providers';
-  const activeModule = isCapabilities || kind === 'tools' || kind === 'skills' ? 'capabilities' : 'providers';
+  const activeModule = isUsage
+    ? 'usage'
+    : isCapabilities || kind === 'tools' || kind === 'skills'
+      ? 'capabilities'
+      : 'providers';
   let id: string | undefined;
   let invalidId = false;
   if (catalog && encodedId) {
@@ -458,7 +465,7 @@ export function AgentManagement({ route }: { route: string }) {
     catch { invalidId = true; }
   }
   const invalidRoute = invalidId || !!operationId || extra.length > 0 || !validSection ||
-    (section === 'capabilities' && !!encodedId);
+    ((section === 'capabilities' || section === 'usage') && !!encodedId);
   return <div className="agent-management">
     <div className="agent-heading">
       <h1><ShieldCheck aria-hidden="true" />深知 · Agent 目录</h1>
@@ -474,6 +481,7 @@ export function AgentManagement({ route }: { route: string }) {
     </nav>
     {invalidRoute ? <p role="alert">无效的目录路径</p> :
       id ? <CatalogDetail key={route} kind={kind} id={id} /> :
-        isCapabilities ? <AgentCapabilitiesPanel initialFocus={section === 'tools' || section === 'skills' ? section : undefined} /> : <ProviderCatalog />}
+        isUsage ? <AgentUsagePanel /> :
+          isCapabilities ? <AgentCapabilitiesPanel initialFocus={section === 'tools' || section === 'skills' ? section : undefined} /> : <ProviderCatalog />}
   </div>;
 }
