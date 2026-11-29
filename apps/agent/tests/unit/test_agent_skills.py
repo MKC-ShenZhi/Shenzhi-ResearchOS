@@ -15,6 +15,7 @@ from agent_app import (
 )
 from agent_app.integrations.llm.agent_stream import Finish, TextDelta, ToolCallEvent
 from agent_app.extensions.skills import MAX_BODY_CHARS, MAX_DESCRIPTION_CHARS, MAX_FILE_CHARS
+from agent_app.application.composition import assemble_runtime
 from agent_app.execution.tools import ToolRegistry
 from tests.unit.test_agent import FakeProvider, make_echo
 
@@ -243,11 +244,11 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
     def test_skill_tools_registered_and_conflict(self):
         make_skill(self.first, 'with-tools', tools_py=TOOLS_PY)
         store = SkillStore.load([SkillRoot(self.first, executable=True)])
-        runtime = AgentRuntime(provider=FakeProvider([]), skills=store)
+        runtime = assemble_runtime(provider=FakeProvider([]), skills=store)
         self.assertIn('skill_hello', runtime.registry.tools)
         self.assertIn('read_skill', runtime.registry.tools)
         with self.assertRaises(ValueError):  # 技能工具与业务工具重名 → 启动即失败
-            AgentRuntime(provider=FakeProvider([]), tools=[make_echo(name='skill_hello')], skills=store)
+            assemble_runtime(provider=FakeProvider([]), tools=[make_echo(name='skill_hello')], skills=store)
 
     async def test_skill_name_misdirected_as_tool(self):
         """模型把技能名当工具直接调 → 返回引导文本（非错误，不阻断任何后续动作）。"""
@@ -258,7 +259,7 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
             [ToolCallEvent(ToolCall('c2', 'read_skill', {'name': 'guide'})), Finish(StopReason.TOOL_CALLS)],
             [TextDelta('好的'), Finish(StopReason.STOP)],
         ])
-        runtime = AgentRuntime(provider=provider, skills=store)
+        runtime = assemble_runtime(provider=provider, skills=store)
         result = await runtime.run('q')
         self.assertEqual(result.status, 'done')
         results = [m for m in result.messages if isinstance(m, ToolResultMessage)]
@@ -275,7 +276,7 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
             [ToolCallEvent(ToolCall('c2', 'read_skill', {'name': 'alpha'})), Finish(StopReason.TOOL_CALLS)],
             [TextDelta('好的'), Finish(StopReason.STOP)],
         ])
-        runtime = AgentRuntime(provider=provider, skills=store, system='业务提示')
+        runtime = assemble_runtime(provider=provider, skills=store, system='业务提示')
         result = await runtime.run('q')
         self.assertEqual(result.status, 'done')
         self.assertIn('业务提示', runtime.system)
@@ -299,7 +300,7 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
             [TextDelta('done'), Finish(StopReason.STOP)],
         ])
         # 即便把预算设得极小，也照样装载成功
-        runtime = AgentRuntime(provider=provider, skills=store, max_pinned_chars=1)
+        runtime = assemble_runtime(provider=provider, skills=store, max_pinned_chars=1)
         result = await runtime.run('q')
         results = [m for m in result.messages if isinstance(m, ToolResultMessage)]
         self.assertFalse(results[0].is_error)

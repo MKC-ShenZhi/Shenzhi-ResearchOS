@@ -5,13 +5,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from agent_app.execution.runtime import AgentRuntime
-from agent_app.execution.tools import Tool
+from agent_app.execution.runtime import PINNED_CONTEXT_RATIO, AgentRuntime
+from agent_app.execution.tools import Tool, ToolPolicy
 from agent_app.errors import BusinessError
-from agent_app.extensions.skills import SkillStore, default_store
+from agent_app.extensions.skills import SkillPolicy, SkillStore, default_store, read_skill_tool
 from agent_app.application.policies import (
     TEMPERATURE, MAX_EXECUTION_TURNS, compose_agent_system, run_deadline_s, tool_call_budget,
 )
+from agent_app.capabilities.ask_user import ask_user_tool
 from agent_app.capabilities.fetch_url import fetch_url_tool
 from agent_app.capabilities.read_paper import read_paper_tool
 from agent_app.capabilities.web_search import web_search_tool
@@ -28,6 +29,7 @@ from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
 
 PROJECT_CONTEXT_FILES = ('AGENTS.md', 'CLAUDE.md')
 MAX_PROJECT_CONTEXT_CHARS = 60_000
+_UNSET = object()
 
 
 def load_project_context(root: Path) -> str:
@@ -44,15 +46,83 @@ def load_project_context(root: Path) -> str:
             + '\n\n'.join(sections) + '\n</project_context>')
 
 
-def default_runtime(*, skills: SkillStore | None = None, **overrides: Any) -> AgentRuntime:
+def assemble_capabilities(
+    *,
+    tools: Sequence[Tool] = (),
+    skills: SkillStore | None = None,
+    ask_user: bool = False,
+    tool_policy: ToolPolicy | None = None,
+    system_suffix: str = '',
+    max_context_chars: int = 180_000,
+    max_pinned_chars: int | None = None,
+) -> tuple[list[Tool], ToolPolicy | None, str]:
+    """Assemble skill tools, read_skill, SkillPolicy, skill listing, and ask_user at the composition root."""
+    assembled_tools = list(tools)
+    resolved_policy = tool_policy
+    suffix = system_suffix
+    pinned_budget = (max_pinned_chars if max_pinned_chars is not None
+                     else int(max_context_chars * PINNED_CONTEXT_RATIO))
+    if skills is not None and skills.names():
+        assembled_tools.extend(skills.tools())
+        assembled_tools.append(read_skill_tool(skills))
+        if resolved_policy is None:
+            resolved_policy = SkillPolicy(skills, pinned_budget)
+        listing = skills.listing_prompt()
+        if listing:
+            suffix = f'{suffix}\n\n{listing}' if suffix else listing
+    if ask_user:
+        assembled_tools.append(ask_user_tool())
+    return assembled_tools, resolved_policy, suffix
+
+
+def assemble_runtime(
+    *,
+    runtime_cls: Callable[..., AgentRuntime] = AgentRuntime,
+    skills: SkillStore | None = None,
+    ask_user: bool = False,
+    **overrides: Any,
+) -> AgentRuntime:
+    """Assemble capability-layer extensions onto a pure AgentRuntime kernel."""
+    tools = list(overrides.pop('tools', ()))
+    tool_policy = overrides.pop('tool_policy', None)
+    system_suffix = overrides.pop('system_suffix', '')
+    assembled_tools, resolved_policy, suffix = assemble_capabilities(
+        tools=tools,
+        skills=skills,
+        ask_user=ask_user,
+        tool_policy=tool_policy,
+        system_suffix=system_suffix,
+        max_context_chars=overrides.get('max_context_chars', 180_000),
+        max_pinned_chars=overrides.get('max_pinned_chars'),
+    )
+    return runtime_cls(
+        tools=assembled_tools,
+        tool_policy=resolved_policy,
+        system_suffix=suffix,
+        **overrides,
+    )
+
+
+def default_runtime(
+    *,
+    skills: SkillStore | None | object = _UNSET,
+    ask_user: bool = False,
+    **overrides: Any,
+) -> AgentRuntime:
     model = overrides.get('model')
     overrides['model'] = load_registry().resolve_model(
         model, 'agent', require_configured=False).spec.id
     overrides.setdefault('provider', OpenAICompatProvider())
-    return AgentRuntime(skills=skills if skills is not None else default_store(), **overrides)
+    store = default_store() if skills is _UNSET else skills
+    return assemble_runtime(
+        runtime_cls=AgentRuntime,
+        skills=store if isinstance(store, SkillStore) else None,
+        ask_user=ask_user,
+        **overrides,
+    )
 
 
-def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] = default_runtime,
+def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
                   skills: SkillStore | None = None, mode: str = 'fast',
                   owner: str = 'system', workspace_id: str | None = None,
                   session_id: str | None = None, allow_shell: bool = False,
@@ -112,12 +182,30 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] = default_runt
 - 来源依据当前工具结果或会话历史中已获取的真实资料，不凭记忆补充论文或数字；证据不足就直说。paper_id 等内部标识只放在来源 JSON 的 entity_id 中，不写进正文。
 - 如果问题明显需要系统性综述，先给出简要回答，并在结尾建议用户切换到深度模式。''',)
     system = lambda specs: compose_agent_system(specs, extra_sections=extra_sections)
+    ask_user = overrides.pop('ask_user', not fast)
     overrides.setdefault('temperature', TEMPERATURE.get(mode, TEMPERATURE['fast']))
     overrides.setdefault('deadline_s', run_deadline_s(mode))
     overrides.setdefault('max_turns', MAX_EXECUTION_TURNS)
     overrides.setdefault('max_tool_calls', tool_call_budget(mode))
     overrides.setdefault('tool_budget', tool_call_budget(mode))
     overrides.setdefault('compaction', True)
-    overrides.setdefault('ask_user', not fast)
-    return runtime_factory(skills=store, system=system, tools=tools,
-                           after_tool_call=after_tool_call, **overrides)
+    assembled_tools, tool_policy, system_suffix = assemble_capabilities(
+        tools=tools,
+        skills=store,
+        ask_user=ask_user,
+        tool_policy=overrides.pop('tool_policy', None),
+        system_suffix=overrides.pop('system_suffix', ''),
+        max_context_chars=overrides.get('max_context_chars', 180_000),
+        max_pinned_chars=overrides.get('max_pinned_chars'),
+    )
+    kernel_kwargs = dict(
+        system=system,
+        tools=assembled_tools,
+        tool_policy=tool_policy,
+        system_suffix=system_suffix,
+        after_tool_call=after_tool_call,
+        **overrides,
+    )
+    if runtime_factory is None or runtime_factory is default_runtime:
+        return default_runtime(skills=None, ask_user=False, **kernel_kwargs)
+    return runtime_factory(**kernel_kwargs)

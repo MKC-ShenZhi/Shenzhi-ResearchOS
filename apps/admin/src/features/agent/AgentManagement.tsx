@@ -1,7 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, ExternalLink as ExternalLinkIcon, CircleHelp, X, Layers, ShieldCheck, Wrench } from 'lucide-react';
+import { ExternalLink as ExternalLinkIcon, CircleHelp, X, Layers, ShieldCheck, Wrench } from 'lucide-react';
 import { api } from '../../api';
 import { useResource } from '../../useResource';
+import {
+  AgentCapabilitiesPanel,
+  TOOL_LAYER_META,
+  type ToolInspectionStatus,
+  type ToolLayer,
+} from './AgentCapabilitiesPanel';
 import './agent.css';
 
 type State = 'yes' | 'no' | 'unknown' | 'not_applicable';
@@ -12,7 +18,10 @@ type CatalogEntry = {
   upstream_model_id?: string; capabilities?: Record<string, boolean | number | string | null>; default_purposes?: string[];
   parameters_schema?: object | null; conditions?: string[]; registration?: string;
   description?: string; source?: string; request_params?: Record<string, unknown>;
-  resource_digest?: string | null; integrity?: State; dependencies?: string[] | null;
+  layer?: ToolLayer; owner_skill?: string | null; used_by_skills?: string[];
+  resource_digest?: string | null; integrity?: State; dependency_healthy?: State;
+  dependencies?: string[] | null; owned_tools?: string[]; missing_dependencies?: string[];
+  dependency_error?: string | null; tool_inspection_status?: ToolInspectionStatus;
   resources?: { name: string; size: number; kind: string }[]; configuration_source?: string;
 };
 
@@ -54,7 +63,13 @@ const fieldHelp: Record<string, string> = {
   '核验时间': '最近一次核对价格资料的时间。尚未核验表示没有已核验资料。',
   '生效时间': '这份价格资料开始适用的时间。',
   '来源': '工具或技能目录记录的来源。',
+  '所属层级': '工具按目录约定自动归属的层级：共享业务工具、平台底座原语或 Skill 专属工具。',
+  '归属 Skill': '当工具属于 Skill 专属工具（skills/<name>/tools.py）时对应的所属技能。',
+  '被复用 Skill': '在 SKILL.md 依赖清单中声明引用了该工具的技能列表。',
   '完整性通过': '技能资源是否通过内容摘要等完整性校验。',
+  '声明完整性': '仅校验技能声明的依赖工具是否已在当前目录登记，不等同于运行态条件满足或 Worker 已加载。',
+  '依赖工具': '技能在 SKILL.md frontmatter 中声明编排复用的共享/底座工具。',
+  '专属工具': '由该技能目录 tools.py 经只读 AST 静态扫描发现的专属工具。',
   '依赖': '技能声明需要的其他资源或能力。',
   'Tool ID': '系统内识别工具的唯一标识。',
   '注册类型': '工具在目录中的登记方式，例如静态注册或从调用记录中观测。',
@@ -97,18 +112,6 @@ function Resource<T>({ path, children }: { path: string; children: (data: T) => 
     {query.error && <p className="error" role="alert">{query.error}</p>}
     {query.data && children(query.data)}
   </div>;
-}
-
-function Paginated<T>({ path, children }: { path: string; children: (items: T[]) => ReactNode }) {
-  const [history, setHistory] = useState<string[]>([]);
-  const cursor = history.at(-1);
-  return <Resource<Page<T>> path={path + (cursor ? (path.includes('?') ? '&' : '?') + 'cursor=' + segment(cursor) : '')}>
-    {page => <>{children(page.items)}<div className="actions agent-pagination">
-      <button onClick={() => setHistory(items => items.slice(0, -1))} disabled={!history.length}>上一页</button>
-      <span>第 {history.length + 1} 页</span>
-      <button onClick={() => { if (page.next_cursor) setHistory(items => [...items, page.next_cursor!]); }} disabled={!page.next_cursor}>下一页</button>
-    </div></>}
-  </Resource>;
 }
 
 async function readCatalog<T>(kind: 'providers' | 'models', signal: AbortSignal) {
@@ -193,38 +196,66 @@ function ProviderCatalog() {
   </>;
 }
 
-function CatalogList({ kind }: { kind: 'tools' | 'skills' }) {
-  const [query, setQuery] = useState('');
-  return <>
-    <h2>{catalogNames[kind]}</h2>
-    <form className="agent-filters" onSubmit={event => {
-      event.preventDefault();
-      const form = new FormData(event.currentTarget);
-      const params = new URLSearchParams({ order: String(form.get('order')) });
-      const search = String(form.get('search') ?? '').trim();
-      if (search) params.set('search', search);
-      setQuery(params.toString());
-    }}><label>搜索 ID<input name="search" maxLength={100} /></label>
-      <label>ID 排序<select name="order"><option value="asc">升序</option><option value="desc">降序</option></select></label>
-      <button>搜索</button>
-    </form>
-    <Paginated<CatalogEntry> key={kind + query} path={kind + (query ? '?' + query : '')}>{items => <Table
-      headers={['ID', '名称', '来源']}
-      rows={items.map(item => {
-        const id = (kind === 'tools' ? item.tool_id : item.name) ?? '';
-        return { key: id, cells: [
-          <a href={link(kind, id)}>{id}</a>, item.label ?? item.name ?? id, item.source,
-        ] };
-      })} />}
-    </Paginated>
-  </>;
-}
-
 function SkillResources({ entry }: { entry: CatalogEntry }) {
   const [open, setOpen] = useState(false);
+  const deps = entry.dependencies ?? [];
+  const missingSet = new Set(entry.missing_dependencies ?? []);
+  const owned = entry.owned_tools ?? [];
   return <>
-    <Fields rows={[['来源', entry.configuration_source ?? entry.source], ['完整性通过', flag(entry.integrity)],
-      ['依赖', entry.dependencies?.join('、') || '—']]} />
+    <Fields rows={[
+      ['来源', entry.configuration_source ?? entry.source],
+      ['完整性通过', flag(entry.integrity)],
+      ['声明完整性', entry.dependency_error
+        ? <span className="cap-badge is-danger">依赖声明格式错误</span>
+        : entry.dependency_healthy === 'no'
+          ? <span className="cap-badge is-danger">存在缺失声明</span>
+          : entry.dependency_healthy === 'yes'
+            ? <span className="cap-badge is-ok">声明完整（{deps.length}）</span>
+            : flag(entry.dependency_healthy)],
+    ]} />
+
+    {entry.dependency_error && <p className="error" role="alert">{entry.dependency_error}</p>}
+    {(entry.missing_dependencies?.length ?? 0) > 0 && (
+      <p className="error" role="alert">缺失未注册的声明依赖：{entry.missing_dependencies!.join('、')}</p>
+    )}
+    {entry.tool_inspection_status === 'failed' && (
+      <p className="error" role="alert">检测到 tools.py，但只读 AST 静态扫描失败或未识别到静态工具声明。</p>
+    )}
+
+    <details className="cap-detail-fold" open>
+      <summary>
+        <span className="cap-detail-fold-title">
+          <FieldLabel label="依赖工具" />
+        </span>
+        <span className="cap-badge is-muted">{deps.length} 个</span>
+      </summary>
+      <div className="cap-detail-fold-body">
+        {deps.length ? (
+          <div className="cap-chip-list">
+            {deps.map(dep => missingSet.has(dep)
+              ? <span key={dep} className="cap-chip is-missing"><code>{dep}</code><em>未注册</em></span>
+              : <a key={dep} href={link('tools', dep)} className="cap-chip is-shared"><code>{dep}</code></a>)}
+          </div>
+        ) : <span className="cap-muted-text">未声明 Tool 依赖</span>}
+      </div>
+    </details>
+
+    {owned.length > 0 && (
+      <details className="cap-detail-fold" open>
+        <summary>
+          <span className="cap-detail-fold-title">
+            <FieldLabel label="专属工具" />
+          </span>
+          <span className="cap-badge is-muted">{owned.length} 个</span>
+        </summary>
+        <div className="cap-detail-fold-body">
+          <div className="cap-chip-list">
+            {owned.map(toolId => <a key={toolId} href={link('tools', toolId)} className="cap-chip is-skill_local"><code>{toolId}</code></a>)}
+          </div>
+        </div>
+      </details>
+    )}
+
     <h3>资源文件</h3>
     <Table headers={['文件', '类型', '字节']} rows={(entry.resources ?? []).map(row =>
       ({ key: row.name, cells: [row.name, row.kind, row.size] }))} />
@@ -359,7 +390,13 @@ function ModelDetails({ item, id }: { item: CatalogEntry; id: string }) {
 }
 
 function CatalogDetail({ kind, id }: { kind: Catalog; id: string }) {
-  return <><h2>{catalogNames[kind]} 详情</h2><a href={'#/agent/' + kind}>返回列表</a>
+  const backHref = kind === 'tools' || kind === 'skills' ? '#/agent/capabilities' : '#/agent/' + kind;
+  const backLabel = kind === 'tools' || kind === 'skills' ? '返回 Skills & Tools' : '返回列表';
+  return <>
+    <div className="agent-detail-topbar">
+      <h2>{catalogNames[kind]} 详情</h2>
+      <a href={backHref}>{backLabel}</a>
+    </div>
     <Resource<CatalogEntry> path={kind + '/' + segment(id)}>{item => <>
       <h3>{item.label ?? item.name ?? id}</h3>{item.description && <p>{item.description}</p>}
         {kind === 'providers' && <Fields rows={[['Provider ID', item.provider_id], ['协议', item.protocol], ['Base URL', item.base_url && <ExternalLink url={item.base_url}>{item.base_url}</ExternalLink>],
@@ -368,8 +405,31 @@ function CatalogDetail({ kind, id }: { kind: Catalog; id: string }) {
             <li key={model}><a href={link('models', model)}>{model}</a></li>)}</ul> : '无']]} />}
         {kind === 'models' && <ModelDetails item={item} id={id} />}
       {kind === 'tools' && <>
-        <Fields rows={[['Tool ID', item.tool_id], ['来源', item.source], ['注册类型', item.registration],
-          ['可用条件', item.conditions?.join('、') || '—']]} />
+        <Fields rows={[
+          ['Tool ID', item.tool_id],
+          ['所属层级', item.layer ? TOOL_LAYER_META[item.layer]?.label ?? item.layer : UNKNOWN],
+          ['来源', item.source],
+          ['注册类型', item.registration],
+          ['可用条件', item.conditions?.join('、') || '—'],
+          ...(item.owner_skill ? [['归属 Skill', <a href={link('skills', item.owner_skill)}>{item.owner_skill}</a>] as [string, ReactNode]] : []),
+        ]} />
+        <details className="cap-detail-fold" open>
+          <summary>
+            <span className="cap-detail-fold-title">
+              <FieldLabel label="被复用 Skill" />
+            </span>
+            <span className="cap-badge is-muted">{item.used_by_skills?.length ?? 0} 个</span>
+          </summary>
+          <div className="cap-detail-fold-body">
+            {item.used_by_skills?.length ? (
+              <div className="cap-chip-list">
+                {item.used_by_skills.map(skillName => (
+                  <a key={skillName} href={link('skills', skillName)} className="cap-chip is-skill-ref">{skillName}</a>
+                ))}
+              </div>
+            ) : <span className="cap-muted-text">独立可用（未被任何 Skill 声明引用）</span>}
+          </div>
+        </details>
         <h3>参数 Schema</h3>
         {item.parameters_schema ? <pre className="agent-preview">{JSON.stringify(item.parameters_schema, null, 2)}</pre> : <p>{UNKNOWN}</p>}
       </>}
@@ -380,21 +440,25 @@ function CatalogDetail({ kind, id }: { kind: Catalog; id: string }) {
 
 const modules = [
   { id: 'providers', title: '模型与供应商', description: 'Provider / Model', icon: Layers },
-  { id: 'tools', title: 'Tools', description: '工具目录', icon: Wrench },
-  { id: 'skills', title: 'Skills', description: '技能目录', icon: BookOpen },
+  { id: 'capabilities', title: 'Skills & Tools', description: '能力编排与工具池', icon: Wrench },
 ] as const;
 
 export function AgentManagement({ route }: { route: string }) {
   const [, , section, encodedId, operationId, ...extra] = route.split('/');
   const catalog = Object.hasOwn(catalogNames, section) ? section as Catalog : undefined;
+  const isCapabilities = (section === 'capabilities' && !encodedId) ||
+    ((section === 'tools' || section === 'skills') && !encodedId);
+  const validSection = !section || !!catalog || section === 'capabilities';
   const kind = catalog ?? 'providers';
-  const activeModule = kind === 'models' ? 'providers' : kind;
+  const activeModule = isCapabilities || kind === 'tools' || kind === 'skills' ? 'capabilities' : 'providers';
   let id: string | undefined;
   let invalidId = false;
   if (catalog && encodedId) {
     try { id = decodeURIComponent(encodedId); }
     catch { invalidId = true; }
   }
+  const invalidRoute = invalidId || !!operationId || extra.length > 0 || !validSection ||
+    (section === 'capabilities' && !!encodedId);
   return <div className="agent-management">
     <div className="agent-heading">
       <h1><ShieldCheck aria-hidden="true" />深知 · Agent 目录</h1>
@@ -408,8 +472,8 @@ export function AgentManagement({ route }: { route: string }) {
           <span>{description}</span>
         </a>)}
     </nav>
-    {invalidId || operationId || extra.length || (section && !catalog) ? <p role="alert">无效的目录路径</p> :
+    {invalidRoute ? <p role="alert">无效的目录路径</p> :
       id ? <CatalogDetail key={route} kind={kind} id={id} /> :
-        kind === 'tools' || kind === 'skills' ? <CatalogList key={kind} kind={kind} /> : <ProviderCatalog />}
+        isCapabilities ? <AgentCapabilitiesPanel initialFocus={section === 'tools' || section === 'skills' ? section : undefined} /> : <ProviderCatalog />}
   </div>;
 }

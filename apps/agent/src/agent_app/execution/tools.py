@@ -173,8 +173,9 @@ class ToolRegistry:
         """校验 + before 钩子（pi prepareToolCall：validate → before）。
         返回 ToolResult 表示立即结果（未知工具/校验失败/钩子阻断），PreparedCall 待执行。"""
         target = self.tools.get(call.name)
-        if target is None:
-            # pi agent-loop.ts:618 原句
+        if target is None or call.name in self.latent:
+            # pi agent-loop.ts:618 原句；未启用的 latent 工具对外同样视为不可调用，
+            # 防止模型凭多轮历史记忆绕过 wire 隐藏强行触发执行。
             return ToolResult(call.call_id, call.name, f'Tool {call.name} not found', is_error=True)
         # 参数已是对象（provider 在 AI 层解析）；这里做的是"执行前校验"，
         # 模型给的对象仍然不被信任——过不了 pydantic 就 is_error 回喂。

@@ -77,11 +77,18 @@ class Model(Wire):
     states: States
 
 
+ToolLayer = Literal['platform', 'shared', 'skill_local', 'unknown']
+ToolInspectionStatus = Literal['ok', 'failed', 'not_applicable']
+
+
 class Tool(Wire):
     tool_id: Key
     name: str
     description: str
     source: str
+    layer: ToolLayer = 'unknown'
+    owner_skill: str | None = None
+    used_by_skills: list[str] = Field(default_factory=list)
     parameters_schema: dict | None
     schema_digest: str | None
     capability_version: str | None
@@ -106,7 +113,12 @@ class Skill(Wire):
     discovered: State
     activated: State
     executable: State
+    dependency_healthy: State = 'unknown'
     dependencies: list[str] | None = None
+    owned_tools: list[str] = Field(default_factory=list)
+    missing_dependencies: list[str] = Field(default_factory=list)
+    dependency_error: str | None = None
+    tool_inspection_status: ToolInspectionStatus = 'not_applicable'
     metadata: dict | None = None
     resources: list[Resource] = Field(max_length=100)
     states: States

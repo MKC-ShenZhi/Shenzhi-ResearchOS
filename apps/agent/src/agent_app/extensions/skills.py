@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import re
@@ -18,13 +19,13 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel
 
 from agent_app.errors import BusinessError
-from agent_app.execution.tools import AfterToolCall, Tool, tool
+from agent_app.execution.tools import TOOL_NAME, AfterToolCall, Tool, tool
 from agent_app.execution.types import ToolCall, ToolResult
 
 logger = logging.getLogger('app.agent')
@@ -254,6 +255,68 @@ class SkillStore:
             available = ', '.join(self.names()) or '无'
             raise BusinessError(20004, f'未知技能: {name}。可用技能: {available}')
         return skill
+
+
+def _const_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _call_target_name(func: ast.AST) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def inspect_skill_tool_specs(
+    skill: Skill,
+) -> tuple[list[tuple[str, str]], Literal['ok', 'failed', 'not_applicable']]:
+    """Read-only static AST scan of first-party `tools.py` for management catalogs.
+
+    Never imports or executes module code so read-only management endpoints
+    preserve zero-code-execution isolation. Returns `(specs, status)` where
+    `status='failed'` distinguishes syntax/IO errors or unrecognized dynamic
+    definitions from skills that genuinely have no `tools.py`.
+    """
+    if not skill.executable:
+        return [], 'not_applicable'
+    tools_py = skill.root / 'tools.py'
+    if not tools_py.exists():
+        return [], 'not_applicable'
+    if not tools_py.is_file() or tools_py.is_symlink():
+        return [], 'failed'
+    try:
+        resolved = tools_py.resolve()
+        if not resolved.is_relative_to(skill.root.resolve()):
+            return [], 'failed'
+        tree = ast.parse(resolved.read_text(encoding='utf-8'))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return [], 'failed'
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        target = _call_target_name(node.func)
+        if target not in ('tool', 'FunctionTool'):
+            continue
+        kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+        name = _const_str(kwargs.get('name'))
+        if name is None and target == 'FunctionTool' and node.args:
+            name = _const_str(node.args[0])
+        if not name or not TOOL_NAME.match(name) or name in seen:
+            continue
+        desc = _const_str(kwargs.get('description'))
+        if desc is None and target == 'FunctionTool' and len(node.args) >= 2:
+            desc = _const_str(node.args[1])
+        seen.add(name)
+        found.append((name, (desc or '').strip()))
+    if not found:
+        return [], 'failed'
+    return found, 'ok'
 
 
 def _parse_read_skill_args(call: ToolCall) -> tuple[str | None, str | None]:
