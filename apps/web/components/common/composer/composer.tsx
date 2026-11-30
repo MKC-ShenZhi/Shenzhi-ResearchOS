@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowUp,
   ChevronRight,
@@ -26,6 +27,11 @@ import type {
 } from "@/types/ai-search";
 
 export type { ComposerEntryMode, ComposerSubmitPayload } from "@/types";
+
+const MarkdownEditor = dynamic(
+  () => import("./markdown-editor").then((module) => module.MarkdownEditor),
+  { ssr: false, loading: () => <div className="inline-block h-[3.25rem] w-full" /> },
+);
 
 const PLAIN_BTN =
   "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-chip hover:text-ink";
@@ -377,6 +383,13 @@ export function ComposerShell({
     onSend(buildPayload(intent));
   };
 
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (busy || disabled) return;
+    submit(isHome && (entryMode === "search" || event.altKey) ? "search" : undefined);
+  };
+
   return (
     <div className="relative overflow-visible rounded-2xl border border-line/80 bg-card p-3 shadow-pop">
       {isSmartSearch && selectedSkills && selectedSkills.length > 0 && (
@@ -413,34 +426,27 @@ export function ComposerShell({
         </div>
       )}
 
-      <textarea
-        value={value}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-          ) {
-            e.preventDefault();
-            if (busy || disabled) return;
-            if (isHome && entryMode === "search") {
-              submit("search");
-              return;
-            }
-            if (isHome && e.altKey) {
-              submit("search");
-              return;
-            }
-            submit();
-          }
-        }}
-        placeholder={placeholder}
-        rows={2}
-        maxLength={2000}
-        className="min-h-[3.25rem] w-full resize-none bg-transparent px-0.5 text-base sm:text-[15px] leading-relaxed text-ink outline-none placeholder:text-faint"
-      />
+      {isSmartSearch ? (
+        <MarkdownEditor
+          value={value}
+          onChange={onChange}
+          disabled={disabled}
+          onKeyDown={handleInputKeyDown}
+          placeholder={placeholder}
+          maxLength={2000}
+        />
+      ) : (
+        <textarea
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={handleInputKeyDown}
+          placeholder={placeholder}
+          rows={2}
+          maxLength={2000}
+          className="min-h-[3.25rem] w-full resize-none bg-transparent px-0.5 text-base sm:text-[15px] leading-relaxed text-ink outline-none placeholder:text-faint"
+        />
+      )}
 
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {modeSwitch && <SearchModeSwitch mode={entryMode} onChange={setEntryMode} />}
