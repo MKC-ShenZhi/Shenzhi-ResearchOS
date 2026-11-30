@@ -13,6 +13,16 @@ function apply(state: AgentMessageState, event: MockMessageEvent): AgentMessageS
   return applyMessageEvent(state, parsed);
 }
 
+test("wire validation preserves code examples without treating them as unresolved references", () => {
+  for (const content of ["`[[cite:rX]]`", "```text\n[[cite:rX]]\n```", "    [[cite:rX]]",
+    "$[[cite:rX]]$", "\\([[cite:rX]]\\)", "\\[[cite:rX]]"]) {
+    const message = messageFixture();
+    message.references = [];
+    message.blocks = [{ id: "example", type: "markdown", content }];
+    assert.equal(parseAgentMessage(message).blocks[0].content, content);
+  }
+});
+
 test("message protocol preserves Markdown, metadata, nulls and omitted fields", () => {
   const message = messageFixture();
   assert.deepEqual(parseAgentMessage(message), message);

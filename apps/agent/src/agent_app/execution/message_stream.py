@@ -1,60 +1,53 @@
 """Agent-owned presentation assembly; independent of providers and HTTP/SSE.
 
-The LLM writes Markdown and a references JSON sidecar. Identity, lifecycle,
-deduplication and validation belong to this assembler.
+Tools preregister candidates; the LLM selects IDs in Markdown. Only actually
+cited sources are published. Identity and reference metadata remain program-owned.
 """
 from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from agent_contracts.messages import (
-    AIMessage, CITATION, MarkdownBlock, MESSAGE_EVENT_MODELS, MessageStatus, Reference,
+    AIMessage, MarkdownBlock, MESSAGE_EVENT_MODELS, MessageStatus, Reference,
 )
+from agent_contracts.citations import CitationScanner, citation_ids
 
 from agent_app.execution.references import ReferenceRegistry
 from agent_app.execution.model_output import ModelOutput
 
 OUTPUT_INSTRUCTIONS = '''消息输出格式（适用于直接回复，不改变工作区文件的格式）：
-先输出 Markdown 正文，正文结束后另起一行顶格输出 <references_json>，随后输出 JSON 数组，
-最后另起一行顶格输出 </references_json>。不要把这段 JSON 包在代码围栏内，不要在它后面继续写正文。
-正文与 JSON 会由服务端拆分，JSON 不作为正文展示。无引用时输出空数组 []。
-由你选择实际用于本次回答的来源，可以使用当前工具结果、用户提供的资料或会话历史中已获取的真实资料；
-不要把所有检索结果都当作引用，不凭记忆编造来源、作者、年份或链接。未知的可选字段省略。
-正文用 [[cite:r1]]、[[cite:r2]] 等局部引用键标记位置；同一来源重复引用使用同一键。
-正文禁止把 paper_id、entity_id、内部数据库 ID 当作引用展示，禁止自行输出数字角标或参考文献列表。
-JSON 中每条记录的 id 必须与正文引用键一致，必须包含 type、title；
-type 仅为 paper、author、institution、webpage、dataset、funding。
-可选字段为 url、entity_id、authors（字符串数组）、year（整数）、venue、doi。
-引用 paper_search 或 paper_detail 返回的知识库论文时，必须将真实 paper_id 原样放入 entity_id，
-不要截断、改写或猜测该 ID；未获取知识库 ID 的外部来源省略 entity_id。
-保留有依据的原始来源 url 或 doi，不自行拼写站内链接；Web 会依据 entity_id 优先跳转站内论文页。
-这些 id 只是本次输出的关联键，正式来源 ID 及消息 ID、状态、时间、版本由程序生成。
-每次模型回复单独提交自己的引用键与来源记录，不依赖上一次回复的局部键。
-不要输出整个消息 JSON，不要输出 metadata、blocks 等系统结构。
-示例：
-结论来自该论文。[[cite:r1]]
-<references_json>
-[{"id":"r1","type":"paper","title":"工具返回的真实论文标题","authors":["真实作者"],"year":2025}]
-</references_json>'''
+仅生成 Markdown 正文，不要生成 references JSON、<references_json>、消息 JSON 或参考文献列表。
+工具返回资料中的 citation_id，以及 references 清单中的 id，均由程序预注册并与对应资料绑定。
+引用某条资料时，在对应论断之后使用 [[cite:该资料已有的citation_id]]；必须原样复制，
+不要自己分配 r1/r2，不要改写、猜测或拼接来源 ID。重复引用同一资料使用同一 ID。
+可以引用当前结果或历史工具资料中仍明确给出的已注册 ID；没有合法 ID 的内容不要伪造引用。
+只标记实际支撑该论断的来源，不要把全部检索结果都当参考文献。
+不要在正文直接展示 paper_id、entity_id、citation_id 或用 arXiv 编号代替引用标记；
+提到代表论文时可以正常写标题、作者和年份，再附对应引用标记。
+程序自动组装来源字段、按正文首次引用编号；知识库论文优先跳转站内详情页。
+消息/Block/Reference ID、时间、状态和版本均由程序生成，无需你重复提交来源元数据。
+工具仍按问题需要选择和调用，不为凑引用额外检索；资料不足时如实说明。'''
 
 
 class MessageStream:
     def __init__(self, emit: Callable[[str, dict], None], *, model: str,
-                 snapshot: AIMessage | None = None) -> None:
+                 snapshot: AIMessage | None = None, candidates: Iterable[Reference] = ()) -> None:
         self.emit = emit
         self.message = snapshot or AIMessage(
             id=f'msg_{uuid.uuid4().hex}', created_at=time.time(), metadata={'model': model},
         )
         self.blocks = list(self.message.blocks)
         self.sources = ReferenceRegistry(self.message.references)
+        for source in candidates:
+            self.sources.upsert(source)
         self._block: MarkdownBlock | None = None
         self._parts: list[str] = []
-        self._pending = ''
+        self._scanner = CitationScanner()
         self._output = ModelOutput()
-        self._keys: dict[str, str] = {}
+        self._used = dict.fromkeys(key for block in self.blocks for key in citation_ids(block.content))
         self._invalid_citations: set[str] = set()
         self._reference_errors: set[str] = set()
         self.last_text = ''
@@ -70,7 +63,7 @@ class MessageStream:
             details['invalid_citations'] = sorted(self._invalid_citations)
         if self._reference_errors:
             details['reference_errors'] = sorted(self._reference_errors)
-        ordered = dict.fromkeys(key for block in self.blocks for key in CITATION.findall(block.content))
+        ordered = dict.fromkeys(key for block in self.blocks for key in citation_ids(block.content))
         return AIMessage(**{
             **self.message.model_dump(), 'status': status, 'blocks': self.blocks,
             'references': [self.sources.references[key] for key in ordered if key in self.sources.references],
@@ -84,32 +77,36 @@ class MessageStream:
         self.end_block()
         self.last_text = ''
 
-    def _safe_citation(self, match) -> str:
-        key = match[1]
-        if not key:
+    def register_candidates(self, sources: Iterable[Reference]) -> tuple[Reference, ...]:
+        registered = {}
+        for source in sources:
+            reference, changed = self.sources.upsert(source)
+            registered[reference.id] = reference
+            if changed and reference.id in self._used:
+                self._emit('reference_upsert', message_id=self.message.id, reference=reference)
+        return tuple(registered.values())
+
+    def _safe_citation(self, key: str) -> str:
+        reference = self.sources.resolve(key)
+        if reference is None:
             self._invalid_citations.add(key)
             return '[引用不可用]'
-        if key not in self._keys:
-            self._keys[key] = f'ref_{uuid.uuid4().hex}'
-        return f'[[cite:{self._keys[key]}]]'
+        if reference.id not in self._used:
+            self._used[reference.id] = None
+            self._emit('reference_upsert', message_id=self.message.id, reference=reference)
+        return f'[[cite:{reference.id}]]'
 
     def _append_markdown(self, text: str, *, final: bool = False) -> str:
-        self._pending += text
-        ready, self._pending = self._pending, ''
-        # Withhold an incomplete citation even when split at any character boundary.
-        start = ready.rfind('[[')
-        if not final:
-            if start >= 0 and ']]' not in ready[start:]:
-                suffix = ready[start:]
-                if '[[cite:'.startswith(suffix) or suffix.startswith('[[cite:'):
-                    ready, self._pending = ready[:start], suffix
-            elif ready.endswith('['):
-                ready, self._pending = ready[:-1], '['
-        else:
-            if start >= 0 and ready[start:].startswith('[[cite:') and ']]' not in ready[start:]:
-                self._invalid_citations.add(ready[start:])
-                ready = ready[:start] + '[引用不完整]'
-        ready = CITATION.sub(self._safe_citation, ready)
+        pieces = []
+        for part in self._scanner.feed(text, final=final):
+            if part.incomplete:
+                self._invalid_citations.add(part.text)
+                pieces.append('[引用不完整]')
+            elif part.reference_id is not None:
+                pieces.append(self._safe_citation(part.reference_id))
+            else:
+                pieces.append(part.text)
+        ready = ''.join(pieces)
         if not ready:
             return ''
         if self._block is None:
@@ -125,32 +122,20 @@ class MessageStream:
     def end_block(self) -> str:
         if not self._output.received:
             return ''
-        tail, records, errors = self._output.finish()
+        # Old sidecars may be echoed from historical context. Hide them, but never
+        # trust their model-authored metadata as a source-registration fallback.
+        tail, _records, errors = self._output.finish()
         self._reference_errors.update(errors)
+        if self._output.has_references:
+            self._reference_errors.add('unexpected_reference_sidecar')
         flushed = self._append_markdown(tail, final=True)
-        resolved: dict[str, str] = {}
-        # Only model-selected, actually cited records enter the message.
-        for key, identifier in self._keys.items():
-            record = records.get(key)
-            if record is None:
-                self._invalid_citations.add(key)
-                continue
-            source = Reference(**{**record.model_dump(), 'id': identifier})
-            reference, changed = self.sources.upsert(source)
-            resolved[identifier] = reference.id
-            if changed:
-                self._emit('reference_upsert', message_id=self.message.id, reference=reference)
-        self.last_text = CITATION.sub(
-            lambda match: f'[[cite:{resolved[match[1]]}]]' if match[1] in resolved else '[引用不可用]',
-            ''.join(self._parts),
-        )
+        self.last_text = ''.join(self._parts)
         if self._block is not None:
             self.blocks.append(MarkdownBlock(id=self._block.id, content=self.last_text))
             self._emit('block_end', message_id=self.message.id, block_id=self._block.id)
         self._block = None
         self._parts = []
-        self._pending = ''
-        self._keys = {}
+        self._scanner = CitationScanner()
         self._output = ModelOutput()
         return flushed
 

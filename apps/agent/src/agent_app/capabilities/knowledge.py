@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from agent_app.errors import BusinessError
 from agent_app.execution.tools import Tool, tool
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
+from agent_app.capabilities.reference_adapters import paper_search_references, paper_detail_references
 
 ABSTRACT_CHARS = 300
 MAX_SEARCH_LIMIT = 20
@@ -43,7 +44,7 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='paper_search',
           description='检索 CS/AI 论文知识库，可按年份、venue 和关键词过滤；换角度检索扩大覆盖。',
-          params=SearchArgs, timeout_s=90.0)
+          params=SearchArgs, timeout_s=90.0, reference_adapter=paper_search_references)
     async def paper_search(args: SearchArgs) -> str:
         payload: dict[str, Any] = {
             'query': args.query, 'topK': max(1, min(args.limit, MAX_SEARCH_LIMIT)),
@@ -71,7 +72,7 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='paper_detail',
           description='按 paper_id 获取论文完整摘要、作者、DOI 和 PDF 地址。',
-          params=PaperArgs, timeout_s=90.0)
+          params=PaperArgs, timeout_s=90.0, reference_adapter=paper_detail_references)
     async def paper_detail(args: PaperArgs) -> str:
         try:
             detail = await knowledge.get_paper(args.paper_id)

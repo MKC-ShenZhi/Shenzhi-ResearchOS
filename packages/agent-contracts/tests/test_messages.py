@@ -43,6 +43,16 @@ def test_invalid_message_rejected(overrides):
         AIMessage.model_validate(payload)
 
 
+@pytest.mark.parametrize('content', [
+    '`[[cite:example]]`', '```text\n[[cite:example]]\n```',
+    '~~~text\n[[cite:example]]\n~~~', '    [[cite:example]]',
+    '$[[cite:example]]$', r'\([[cite:example]]\)', r'\[[cite:example]]',
+])
+def test_literal_citation_examples_do_not_require_sources(content):
+    original = message(status='done', blocks=[MarkdownBlock(id='b', content=content)])
+    assert AIMessage.model_validate_json(original.model_dump_json()) == original
+
+
 def test_structured_events_and_reports_validated_without_rejecting_legacy_data():
     envelope = dict(task_id='t1', run_id='r1', seq=1, turn=1, occurred_at=datetime.now(timezone.utc))
     PlatformEventWire(**envelope, name='delta', data={'text': 'old event'})

@@ -25,7 +25,7 @@ test("citation numbering follows body order across blocks, independent of source
   assert.equal(JSON.stringify(tree).includes("[[cite:"), false);
 });
 
-test("pending citations keep numbers while model references JSON arrives later", () => {
+test("pending citations keep numbers when replayed reference events arrive later", () => {
   const message = messageFixture();
   const ids = citedReferenceIds(message.blocks);
   const pending = citationTargets([], "test", ids, true);

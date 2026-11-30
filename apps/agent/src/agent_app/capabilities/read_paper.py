@@ -30,6 +30,7 @@ from agent_app.capabilities.html import html_text
 
 _html_text = html_text  # compatibility for prior capability callers
 from agent_app.execution.tools import Tool, ToolOutput, tool
+from agent_app.capabilities.reference_adapters import document_references
 
 MAX_PDF_BYTES = 90_000_000
 # 单次全文返回上限。**刻意不用 ×3**：单条结果越大，越容易撞上下文预算
@@ -115,7 +116,7 @@ def read_paper_tool(*, knowledge: Any = None, transport: httpx.BaseTransport | N
           description='读取一个 URL 或论文的 PDF 全文，返回带页号的文本；无 PDF 可达时'
                       '退回抓取该页正文（此时 pdf=false）。'
                       '单次约 7000 字符，读实验/结果章节请用 page_from/page_to 定位。',
-          params=ReadPaperArgs, timeout_s=120.0,
+          params=ReadPaperArgs, timeout_s=120.0, reference_adapter=document_references,
           snippet='读 PDF 全文（带页号）或退回网页正文')
     async def read_paper(args: ReadPaperArgs) -> str | ToolOutput:
         target = (args.url or '').strip()
@@ -125,9 +126,20 @@ def read_paper_tool(*, knowledge: Any = None, transport: httpx.BaseTransport | N
         requested_chars = args.max_chars if args.max_chars is not None else DEFAULT_TEXT_CHARS
         max_chars = max(200, min(requested_chars, MAX_TEXT_CHARS))
         # paper_id 优先走知识库的 pdf_url；异步知识库调用保留在事件循环中。
-        resolved = await _resolve_pdf_url(knowledge, paper_id or target)
-        return await asyncio.to_thread(_read_paper_sync, args, target, resolved,
-                                       max_chars, transport)
+        lookup_id = paper_id or target
+        detail = (await knowledge.get_paper(lookup_id)
+                  if knowledge is not None and lookup_id.startswith('paper:') else None)
+        resolved = getattr(detail, 'pdf_url', None) if detail is not None else None
+        content = await asyncio.to_thread(_read_paper_sync, args, target, resolved,
+                                         max_chars, transport)
+        payload = json.loads(content)
+        if detail is not None and resolved and payload.get('url') == resolved:
+            payload['paper_id'] = lookup_id
+            for key in ('title', 'authors', 'year', 'venue', 'doi'):
+                value = getattr(detail, key, None)
+                if value is not None and value != '':
+                    payload[key] = value
+        return json.dumps(payload, ensure_ascii=False)
 
     return read_paper
 

@@ -5,12 +5,11 @@ Add future block models to ContentBlock; transport envelopes stay unchanged.
 """
 from __future__ import annotations
 
-import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CITATION = re.compile(r'\[\[cite:([^\[\]\r\n]*)\]\]')
+from agent_contracts.citations import CITATION, citation_ids
 MessageStatus = Literal['running', 'done', 'failed', 'stopped', 'timeout', 'awaiting_input']
 ReferenceType = Literal['paper', 'author', 'institution', 'webpage', 'dataset', 'funding']
 
@@ -62,7 +61,7 @@ class AIMessage(MessageMetadata):
         references = {ref.id for ref in self.references}
         for block in self.blocks:
             if isinstance(block, MarkdownBlock):
-                missing = set(CITATION.findall(block.content)) - references
+                missing = set(citation_ids(block.content)) - references
                 if missing:
                     raise ValueError(f'unresolved citations: {sorted(missing)}')
         return self

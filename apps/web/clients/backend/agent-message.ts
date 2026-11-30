@@ -1,6 +1,7 @@
 /** Message schema v1. Extend the block discriminator here when a type ships. */
 import { z } from "zod";
 import type { SseEvent } from "./sse";
+import { markdownCitationIds } from "./message-citations";
 
 const identifier = z.string().min(1);
 const status = z.enum(["running", "done", "failed", "stopped", "timeout", "awaiting_input"]);
@@ -49,8 +50,8 @@ export const agentMessageSchema = z.object({
   const ids = new Set(message.references.map((reference) => reference.id));
   for (const block of message.blocks) {
     if (block.type !== "markdown" || typeof block.content !== "string") continue;
-    for (const match of block.content.matchAll(/\[\[cite:([^\[\]\r\n]*)\]\]/g)) {
-      if (!ids.has(match[1])) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved citation" });
+    for (const id of markdownCitationIds(block.content)) {
+      if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved citation" });
     }
   }
 });

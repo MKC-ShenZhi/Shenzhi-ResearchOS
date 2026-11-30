@@ -1,5 +1,6 @@
 import { isMarkdownBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
 import { paperHref } from "../../../lib/navigation/paper";
+import { markdownCitationIds } from "../../../clients/backend/message-citations";
 import type { CitationTarget } from "./citation-markers";
 
 export const MESSAGE_STATUS: Record<AgentMessage["status"], string> = {
@@ -59,25 +60,7 @@ export function citedReferenceIds(blocks: AgentMessage["blocks"]): string[] {
   const ids = new Set<string>();
   for (const block of blocks) {
     if (!isMarkdownBlock(block)) continue;
-    let fence: string | null = null;
-    let inList = false;
-    const lines: string[] = [];
-    for (const line of block.content.split("\n")) {
-      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (match) {
-        if (!fence) fence = match[1];
-        else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = null;
-        continue;
-      }
-      if (/^ {0,3}(?:[-+*]|\d+[.)])\s/.test(line)) inList = true;
-      else if (/^\S/.test(line)) inList = false;
-      if (!fence && (inList || !/^(?: {4}|\t)/.test(line))) lines.push(line);
-    }
-    const text = lines.join("\n")
-      .replace(/(`+)[\s\S]*?\1/g, "")
-      .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]*\$/g, "")
-      .replace(/!?\[(?:[^\[\]]|\[\[cite:[^\]]*\]\])*\]\([^)]*\)/g, "");
-    for (const match of text.matchAll(/\[\[cite:([^\[\]\r\n]+)\]\]/g)) ids.add(match[1]);
+    for (const id of markdownCitationIds(block.content)) ids.add(id);
   }
   return [...ids];
 }
