@@ -999,6 +999,12 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
   --assistant-width: 42%;
 }
 
+.paper-tool-tabs > [role="tab"] {
+  min-width: 0;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
+}
+
 .app-workspace-height {
   height: calc(var(--visual-viewport-height, 100dvh) - 3.5rem - env(safe-area-inset-top));
 }

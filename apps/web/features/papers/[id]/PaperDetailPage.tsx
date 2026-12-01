@@ -181,7 +181,7 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
         >
           <div role="group" aria-label="阅读工作区" className="flex shrink-0 gap-2 border-b border-line bg-card p-2 lg:hidden">
             <button type="button" aria-pressed={mobilePanel === "reader"} onClick={() => setMobilePanel("reader")} className="min-h-10 flex-1 rounded-lg bg-chip text-sm aria-pressed:bg-primary-soft aria-pressed:text-primary">论文阅读</button>
-            <button type="button" aria-pressed={mobilePanel === "assistant"} onClick={() => setMobilePanel("assistant")} className="min-h-10 flex-1 rounded-lg bg-chip text-sm aria-pressed:bg-primary-soft aria-pressed:text-primary">Assistant</button>
+            <button type="button" aria-pressed={mobilePanel === "assistant"} onClick={() => setMobilePanel("assistant")} className="min-h-10 flex-1 rounded-lg bg-chip text-sm aria-pressed:bg-primary-soft aria-pressed:text-primary">工具面板</button>
           </div>
           <div
             ref={layoutRef}
@@ -213,13 +213,13 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
                       value="abstract"
                       className="h-8 rounded-full px-3.5 text-base font-medium text-muted hover:bg-primary-soft hover:text-primary data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-sm sm:px-4"
                     >
-                      Abstract
+                      摘要
                     </TabsTrigger>
                     <TabsTrigger
                       value="paper"
                       className="h-8 rounded-full px-3.5 text-base font-medium text-muted hover:bg-primary-soft hover:text-primary data-[state=active]:bg-card data-[state=active]:text-primary data-[state=active]:shadow-sm sm:px-4"
                     >
-                      Paper
+                      全文
                     </TabsTrigger>
                   </TabsList>
                 </div>

@@ -1,13 +1,11 @@
 "use client";
 
-import { useState } from "react";
 import { BookOpen, ExternalLink, Quote } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import { Badge } from "@/components/ui/badge";
 import { paperDoiUrl } from "@/lib/navigation/paper";
-
-const COLLAPSED_AUTHOR_COUNT = 6;
+import { PaperAuthors } from "./paper-authors";
 
 export function PaperAbstractView({
   paper,
@@ -83,7 +81,7 @@ export function PaperAbstractView({
       <div className="mt-10 border-t border-line pt-8">
         <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-ink">
           <span aria-hidden="true" className="h-4 w-1 rounded-full bg-primary" />
-          Abstract
+          摘要
         </h2>
         {hasAbstract ? (
           <LatexRenderer
@@ -108,34 +106,5 @@ export function PaperAbstractView({
         </section>
       )}
     </section>
-  );
-}
-
-function PaperAuthors({ authors }: { authors: string[] }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!authors.length) return <p className="mt-4 text-sm text-muted">未知作者</p>;
-
-  const collapsible = authors.length > COLLAPSED_AUTHOR_COUNT + 1;
-  const visible = collapsible && !expanded ? authors.slice(0, COLLAPSED_AUTHOR_COUNT) : authors;
-
-  return (
-    <p className="mt-4 text-sm leading-6 text-ink-2">
-      {visible.map((author, index) => (
-        <span key={`${author}-${index}`}>
-          {index > 0 && <span aria-hidden="true" className="px-1.5 text-faint">·</span>}
-          {author}
-        </span>
-      ))}
-      {collapsible && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((current) => !current)}
-          className="ml-2 rounded-md px-1 text-primary hover:bg-primary-soft"
-        >
-          {expanded ? "收起" : `等 ${authors.length} 位作者`}
-        </button>
-      )}
-    </p>
   );
 }
