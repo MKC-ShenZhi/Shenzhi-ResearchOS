@@ -59,6 +59,18 @@ class KnowledgeBaseClient:
         self.timeout = timeout if timeout is not None and timeout > 0 else _configured_timeout()
         self.transport = transport
 
+    async def funding_entity(self, target_id: str):
+        return await self._request_json(
+            'GET', f'/api/v1/navigation/entities/funding/{quote(target_id, safe="")}',
+        )
+
+    async def navigation_tree(self, parent_id: int | None):
+        return await self._request_json(
+            'GET', '/api/v1/navigation/tree',
+            params={'parentId': parent_id} if parent_id is not None else {},
+            validate=lambda body: isinstance(body.get('items'), list),
+        )
+
     async def search(self, payload: Mapping[str, Any]) -> UpstreamSearchResponse:
         """POST an already-adapted upstream search payload."""
         body = await self._request_json(

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
+from pydantic import ValidationError
+
 from app.integrations.knowledge.adapter import KnowledgeAdapter, paper_summary
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.nsfc_projects import NsfcProjectsAdapter
-from app.schemas.nsfc_project import ProjectDetail, ProjectList
+from app.schemas.nsfc_project import FundingEntity, FundingNavigation, ProjectDetail, ProjectList
 from app.services.knowledge.cache import (
     PaperDetailTTLCache,
     ScholarBrowseCache,
@@ -104,6 +106,24 @@ class KnowledgeService:
     async def search(self, request: KnowledgeSearchRequest) -> KnowledgeSearchResponse:
         try:
             return await self.adapter.search(request)
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+
+    async def funding_entity(self, target_id: str):
+        try:
+            body = await self.nsfc_projects.funding_entity(target_id)
+            return FundingEntity.model_validate(body)
+        except ValidationError as error:
+            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.contract_violation()) from error
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+
+    async def funding_navigation(self, parent_id: int | None):
+        try:
+            body = await self.nsfc_projects.navigation_tree(parent_id)
+            return FundingNavigation.model_validate(body)
+        except ValidationError as error:
+            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.contract_violation()) from error
         except KnowledgeIntegrationError as error:
             raise KnowledgeServiceError.from_integration_error(error) from error
 

@@ -120,6 +120,32 @@ def creator_not_found(request: Request) -> JSONResponse:
     )
 
 
+@router.get('/funding/entity')
+async def funding_entity(
+    request: Request,
+    target_id: str = Query(min_length=1, max_length=512, pattern=r'^[^./\\][^/\\]*$'),
+    _credential: None = Depends(require_bff),
+):
+    try:
+        result = await service.funding_entity(target_id)
+    except KnowledgeServiceError as error:
+        return _error_payload(error, request)
+    return ok(result.model_dump(mode='json', by_alias=True))
+
+
+@router.get('/funding/navigation')
+async def funding_navigation(
+    request: Request,
+    parent_id: int | None = Query(default=None, gt=0),
+    _credential: None = Depends(require_bff),
+):
+    try:
+        result = await service.funding_navigation(parent_id)
+    except KnowledgeServiceError as error:
+        return _error_payload(error, request)
+    return ok(result.model_dump(mode='json', by_alias=True))
+
+
 @router.get('/projects')
 @router.get('/nsfc-projects', include_in_schema=False)
 async def nsfc_projects(

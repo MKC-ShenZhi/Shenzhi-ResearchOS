@@ -5,6 +5,7 @@ export interface ProjectSummary {
   name: string;
   awardYear: number;
   status: string;
+  programId?: string;
   program: string;
   institutions: string[];
   topics: string[];
@@ -19,6 +20,8 @@ interface ProjectList {
 }
 
 interface ProjectDetail extends ProjectSummary {
+  agencies?: string[];
+  programCategories?: string[];
   startDate: string;
   endDate: string;
   sourceUrl: string | null;

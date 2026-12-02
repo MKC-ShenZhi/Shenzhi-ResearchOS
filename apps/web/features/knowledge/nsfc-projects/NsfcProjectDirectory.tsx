@@ -13,7 +13,6 @@ const pageSize = 20;
 function ProjectCard({ project, detailQuery }: { project: ProjectSummary; detailQuery: string }) {
   const metadata = [
     ["批准号", project.awardNumber],
-    ["项目类型", project.program || "未收录"],
     ["批准年份", `${project.awardYear} 年`],
   ];
   const facts = [
@@ -35,11 +34,12 @@ function ProjectCard({ project, detailQuery }: { project: ProjectSummary; detail
           </h2>
           <ArrowUpRight size={16} className="mt-0.5 shrink-0 text-faint group-hover:text-primary" aria-hidden="true" />
         </div>
+        {project.program && <span className="inline-flex rounded-md bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">{project.program}</span>}
         <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
           {metadata.map(([label, value]) => (
             <div key={label} className="flex min-w-0 flex-wrap gap-x-1.5">
               <dt className="text-muted">{label}</dt>
-              <dd className="break-words font-medium text-ink-2">{value}</dd>
+              <dd className={`break-words font-medium text-ink-2 ${label === "批准号" ? "font-mono tabular-nums" : ""}`}>{value}</dd>
             </div>
           ))}
         </dl>
@@ -49,7 +49,7 @@ function ProjectCard({ project, detailQuery }: { project: ProjectSummary; detail
         {facts.map(([label, value]) => value && (
           <div key={label} className="grid min-w-0 gap-0.5 @min-[38rem]:grid-cols-[4rem_minmax(0,1fr)] @min-[38rem]:gap-2">
             <dt className="text-muted">{label}</dt>
-            <dd className="break-words font-medium text-ink-2">{value}</dd>
+            <dd className={`break-words text-ink-2 ${label === "项目负责人" ? "font-semibold" : "font-medium"}`}>{value}</dd>
           </div>
         ))}
       </dl>
