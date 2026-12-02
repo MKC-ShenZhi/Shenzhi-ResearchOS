@@ -252,7 +252,10 @@ async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> l
         elif cap_id not in allowed_skill_versions:
             available = False
             reason = default_reason
-        elif current_version and allowed_skill_versions[cap_id] != current_version:
+        elif not current_version:
+            available = False
+            reason = '能力版本缺失，请重新生成并发布套餐包'
+        elif allowed_skill_versions[cap_id] != current_version:
             available = False
             reason = '能力版本尚未发布，请重新生成并发布套餐包'
         else:

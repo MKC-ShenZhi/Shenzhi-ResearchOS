@@ -214,7 +214,7 @@ class AgentConfigSkillPermissionTests(unittest.TestCase):
             self.assertFalse(skills[0]['available'])
             self.assertEqual(skills[0]['unavailable_reason'], '当前账号套餐尚未生效')
 
-    def test_config_marks_skill_unavailable_on_capability_version_mismatch(self):
+    def test_config_requires_published_skill_capability_version(self):
         caps = _sample_capabilities()
         bundle = plans.build(caps, release='20261202')
         research_policy = EntitlementPolicy.model_validate(
@@ -244,20 +244,9 @@ class AgentConfigSkillPermissionTests(unittest.TestCase):
         async def fake_scope():
             yield _ResearchDb()
 
-        gateway_mock = SimpleNamespace(
-            config=AsyncMock(return_value={
-                'models': [],
-                'default_model': None,
-                'skills': [
-                    {
-                        'name': 'drawing',
-                        'label': '科研绘图',
-                        'description': '科研绘图描述',
-                        'capability_version': 'sha256:' + 'f' * 64,
-                    },
-                ],
-            })
-        )
+        published = next(cap.capability_version for cap in research_policy.permission_snapshot.capabilities
+                         if cap.capability_id == 'skill:drawing')
+        gateway_mock = SimpleNamespace(config=AsyncMock())
 
         with patch.dict(os.environ, {
             'BACKEND_BFF_SECRET': 'bff-secret',
@@ -266,14 +255,28 @@ class AgentConfigSkillPermissionTests(unittest.TestCase):
         }), patch('app.api.agent.submission_gateway', return_value=gateway_mock), \
                 patch('app.core.database.session_scope', fake_scope):
             client = TestClient(app)
-            resp = client.get(
-                '/api/v2/agent/config',
-                headers={
-                    'x-shenzhi-bff-secret': 'bff-secret',
-                    'x-shenzhi-user-id': 'u-res',
-                },
-            )
-            self.assertEqual(resp.status_code, 200, resp.text)
-            skills = resp.json()['data']['skills']
-            self.assertFalse(skills[0]['available'])
-            self.assertIn('版本尚未发布', skills[0]['unavailable_reason'])
+            for version_fields, expected_reason in (
+                ({}, '能力版本缺失，请重新生成并发布套餐包'),
+                ({'capability_version': None}, '能力版本缺失，请重新生成并发布套餐包'),
+                ({'capability_version': ''}, '能力版本缺失，请重新生成并发布套餐包'),
+                ({'capability_version': 'sha256:' + 'f' * 64}, '能力版本尚未发布，请重新生成并发布套餐包'),
+                ({'capability_version': published}, None),
+            ):
+                with self.subTest(version_fields=version_fields):
+                    gateway_mock.config.return_value = {
+                        'models': [],
+                        'default_model': None,
+                        'skills': [{'name': 'drawing', 'label': '科研绘图',
+                                    'description': '科研绘图描述', **version_fields}],
+                    }
+                    resp = client.get(
+                        '/api/v2/agent/config',
+                        headers={
+                            'x-shenzhi-bff-secret': 'bff-secret',
+                            'x-shenzhi-user-id': 'u-res',
+                        },
+                    )
+                    self.assertEqual(resp.status_code, 200, resp.text)
+                    skill = resp.json()['data']['skills'][0]
+                    self.assertEqual(skill['available'], expected_reason is None)
+                    self.assertEqual(skill['unavailable_reason'], expected_reason)

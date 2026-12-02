@@ -162,8 +162,8 @@ flowchart TB
        return [render_scientific_figure]
    ```
    > 安全与规范要求：
-   > - 访问工作区或技能目录文件**必须**使用 `ctx.resolve_workspace_path(...)` / `ctx.resolve_skill_path(...)`（自动校验 `workspace_root is not None` 并阻断 `../`、符号链接逃逸与工作区外绝对路径），严禁直接 `Path(ctx.workspace_root) / args.filename`。
-   > - 专属工具必须使用静态可识别的 `@tool(name=..., description=...)` 或 `FunctionTool(...)` 字面量声明并由 `build_tools` 实际返回；`tools.py` 中的专属工具不要写进 `SKILL.md` 的 `dependencies`（系统会自动归属为 `owned_tools`）。
+   > - 访问工作区或技能目录文件**必须**使用 `ctx.resolve_workspace_path(...)` / `ctx.resolve_skill_path(...)`。这两个方法要求对应根目录已设置，并拒绝解析后落在根目录外的路径，包括路径穿越、符号链接逃逸和根目录外的绝对路径。根目录内的相对回退合法。
+   > - 专属工具必须使用静态可识别的 `@tool(name=..., description=...)` 或 `FunctionTool(...)` 字面量声明。`build_tools` 的每条可达路径都须返回可静态识别的非空工具集合。管理目录将无法确认的工厂标为 `failed`。系统自动归属 `owned_tools`，因此 `SKILL.md` 的 `dependencies` 只声明所依赖的底座和共享工具。
 3. **`references/` 与 `scripts/`**（可选）：存放领域规范、配色模板或脚本，运行期按需通过 `read_skill(name, file="references/...")` 读取。
 
 ### 第二步：本地校验与测试
@@ -185,7 +185,7 @@ flowchart TB
      --skill-plans drawing=pro,research \
      --output plans-bundle.json
    ```
-3. 通过 Admin 控制台「套餐管理 → 发布与迁移」上传 `plans-bundle.json` 发布后，Web 前端 `/agents` 即可自动展示新 Skill 并按用户套餐放行或置灰。
+3. 通过 Admin 控制台「套餐管理 → 发布与迁移」上传 `plans-bundle.json` 发布后，Web 前端 `/agents` 即可自动展示新 Skill。正式套餐仅启用已授权且 Agent 当前能力版本与已发布版本一致的 Skill。版本缺失或不匹配时，该项置灰。
 
 ### 演进规则：专属工具升级为共享工具
 当第二个 Skill 也需要复用某个 `skill_local` 工具时：

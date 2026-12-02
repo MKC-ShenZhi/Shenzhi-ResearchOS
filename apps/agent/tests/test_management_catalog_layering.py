@@ -245,6 +245,48 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
         self.assertEqual(skills['empty-dict-factory'].owned_tools, [])
         self.assertNotIn('tool:orphan_dict_probe', tools)
 
+    def test_build_tools_requires_a_nonempty_return_on_every_path(self):
+        with TemporaryDirectory() as directory:
+            skill_dir = Path(directory) / 'branching'
+            skill_dir.mkdir()
+            (skill_dir / 'SKILL.md').write_text(
+                '---\nname: branching\ndescription: Branching tool factory\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            prefix = (
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="branch_probe", description="Branch probe tool")\n'
+                'async def probe():\n'
+                '    return "ok"\n\n'
+                '@tool(name="extra_probe", description="Optional probe tool")\n'
+                'async def extra_probe():\n'
+                '    return "ok"\n\n'
+                'def build_tools(ctx):\n'
+            )
+            early_return = '    if ctx.workspace_root:\n        return [probe]\n'
+            for body, expected_tools in (
+                (early_return, []),
+                (early_return + '    return None\n', []),
+                (early_return + '    empty = []\n    return empty\n', []),
+                (early_return + '    return [probe]\n', ['tool:branch_probe']),
+                (early_return + '    else:\n        return [probe]\n    return None\n', ['tool:branch_probe']),
+                (
+                    '    tools = [probe]\n'
+                    '    if ctx:\n'
+                    '        if ctx.workspace_root:\n'
+                    '            tools.append(extra_probe)\n'
+                    '    return tools\n',
+                    ['tool:branch_probe', 'tool:extra_probe'],
+                ),
+            ):
+                with self.subTest(body=body):
+                    (skill_dir / 'tools.py').write_text(prefix + body, encoding='utf-8')
+                    store = SkillStore.load([SkillRoot(Path(directory), executable=True)])
+                    with patch.object(management_catalog, 'default_store', return_value=store):
+                        entry = management_catalog.skill_catalog()['branching']
+                    self.assertEqual(entry.tool_inspection_status, 'ok' if expected_tools else 'failed')
+                    self.assertEqual(entry.owned_tools, expected_tools)
+
     def test_unreturned_tools_and_name_conflicts_and_vendor_isolation(self):
         with TemporaryDirectory() as directory:
             # 1. Two tools defined, only one returned by build_tools() -> AST only reports returned tool.

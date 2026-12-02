@@ -364,6 +364,36 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
             s4 = skills_mod.default_store()
             self.assertEqual(s4.get('alpha').resource_content_digest, d2)
 
+    def test_default_store_reloads_resources_changed_with_identical_metadata(self):
+        from agent_app.execution.metering import skill_identity
+        from agent_app.extensions import skills as skills_mod
+
+        skill_dir = make_skill(self.first, 'alpha', references={'guide.md': 'v1'})
+        script = skill_dir / 'scripts' / 'helper.py'
+        script.parent.mkdir()
+        script.write_bytes(b'print(1)\n')
+        with patch.object(skills_mod, 'BUILTIN_SKILLS_DIR', self.first), \
+                patch.dict(os.environ, {'SKILLS_VENDOR': 'none'}):
+            store = default_store()
+            for path, replacement in (
+                (skill_dir / 'references' / 'guide.md', b'v2'),
+                (script, b'print(2)\n'),
+            ):
+                with self.subTest(path=path):
+                    original = path.stat()
+                    path.write_bytes(replacement)
+                    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    self.assertEqual(path.stat().st_size, original.st_size)
+                    self.assertEqual(path.stat().st_mtime_ns, original.st_mtime_ns)
+
+                    reloaded = default_store()
+                    skill = reloaded.get('alpha')
+                    self.assertNotEqual(skill.resource_content_digest,
+                                        store.get('alpha').resource_content_digest)
+                    self.assertEqual(skill_identity(skill).resource_content_digest, skill.resource_content_digest)
+                    self.assertIs(default_store(), reloaded)
+                    store = reloaded
+
 
 if __name__ == '__main__':
     unittest.main()

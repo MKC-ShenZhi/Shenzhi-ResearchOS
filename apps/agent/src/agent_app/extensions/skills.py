@@ -205,6 +205,13 @@ def _skill_directories(root: Path) -> Iterator[Path]:
             yield Path(current)
 
 
+def _skill_candidates(root: SkillRoot) -> list[Path]:
+    if root.only:
+        return [d for d in sorted(root.path.iterdir())
+                if d.is_dir() and d.name in root.only and (d / 'SKILL.md').is_file()]
+    return sorted(_skill_directories(root.path))
+
+
 class SkillStore:
     def __init__(self, skills: dict[str, Skill]):
         self._skills = skills
@@ -218,11 +225,7 @@ class SkillStore:
             if not root.path.is_dir():
                 logger.warning('技能根不存在，已跳过: %s', root.path)
                 continue
-            # 白名单模式精确点名顶层目录；默认模式递归发现（scripts/、references/ 天然跳过）
-            candidates = ([d for d in sorted(root.path.iterdir())
-                           if d.is_dir() and d.name in root.only and (d / 'SKILL.md').is_file()]
-                          if root.only else sorted(_skill_directories(root.path)))
-            for directory in candidates:
+            for directory in _skill_candidates(root):
                 try:
                     loaded = _load_skill(directory, root.executable)
                 except ValueError as exc:
@@ -396,7 +399,7 @@ def _collect_tool_bindings(stmts: Sequence[ast.stmt], bindings: dict[str, tuple[
 def _resolve_returned_tools(
     expr: ast.AST | None,
     bindings: dict[str, tuple[str, str]],
-    list_bindings: dict[str, list[tuple[str, str]]],
+    list_bindings: dict[str, Sequence[tuple[str, str]]],
 ) -> list[tuple[str, str]] | None:
     if expr is None:
         return None
@@ -418,24 +421,40 @@ def _resolve_returned_tools(
     return None
 
 
+_ToolBindings = dict[str, tuple[str, str]]
+_ToolListBindings = dict[str, Sequence[tuple[str, str]]]
+
+
 def _collect_build_tools_returns(
     stmts: Sequence[ast.stmt],
-    bindings: dict[str, tuple[str, str]],
-    list_bindings: dict[str, list[tuple[str, str]]],
+    bindings: _ToolBindings,
+    list_bindings: _ToolListBindings,
     returns: list[list[tuple[str, str]] | None],
-) -> None:
-    _collect_tool_bindings(stmts, bindings)
-    for stmt in stmts:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+) -> list[tuple[_ToolBindings, _ToolListBindings]]:
+    """Collect reachable returns and the binding states that reach the end of this block."""
+    for index, stmt in enumerate(stmts):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bindings.pop(stmt.name, None)
+            list_bindings.pop(stmt.name, None)
+            _collect_tool_bindings([stmt], bindings)
             continue
         if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
             var_name = stmt.targets[0].id
             if isinstance(stmt.value, (ast.List, ast.Tuple)):
                 resolved = _resolve_returned_tools(stmt.value, bindings, list_bindings)
-                if resolved is not None:
-                    list_bindings[var_name] = resolved
-                elif len(stmt.value.elts) == 0:
-                    list_bindings[var_name] = []
+                if not stmt.value.elts:
+                    resolved = []
+            else:
+                resolved = None
+            bindings.pop(var_name, None)
+            list_bindings.pop(var_name, None)
+            if resolved is not None:
+                list_bindings[var_name] = tuple(resolved) if isinstance(stmt.value, ast.Tuple) else resolved
+            else:
+                _collect_tool_bindings([stmt], bindings)
+                if var_name not in bindings:
+                    returns.append(None)
+                    return []
         elif (
             isinstance(stmt, ast.Expr)
             and isinstance(stmt.value, ast.Call)
@@ -443,32 +462,43 @@ def _collect_build_tools_returns(
             and stmt.value.func.attr == 'append'
             and isinstance(stmt.value.func.value, ast.Name)
             and len(stmt.value.args) == 1
+            and not stmt.value.keywords
         ):
             target_list = stmt.value.func.value.id
-            if target_list in list_bindings:
-                arg = stmt.value.args[0]
-                if isinstance(arg, ast.Name) and arg.id in bindings:
-                    list_bindings[target_list].append(bindings[arg.id])
-                elif isinstance(arg, ast.Call):
-                    spec = _extract_tool_call_spec(arg)
-                    if spec is not None:
-                        list_bindings[target_list].append(spec)
-                    else:
-                        list_bindings.pop(target_list, None)
-                else:
-                    list_bindings.pop(target_list, None)
+            arg = stmt.value.args[0]
+            spec = _extract_tool_call_spec(arg) if isinstance(arg, ast.Call) else (
+                bindings.get(arg.id) if isinstance(arg, ast.Name) else None
+            )
+            tools = list_bindings.get(target_list)
+            if not isinstance(tools, list) or spec is None:
+                returns.append(None)
+                return []
+            list_bindings[target_list] = [*tools, spec]
         elif isinstance(stmt, ast.Return):
-            returns.append(_resolve_returned_tools(stmt.value, bindings, list_bindings))
+            returns.append(_resolve_returned_tools(stmt.value, bindings, list_bindings) or None)
+            return []
         elif isinstance(stmt, ast.If):
-            _collect_build_tools_returns(stmt.body, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
-            _collect_build_tools_returns(stmt.orelse, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
-        elif isinstance(stmt, (ast.For, ast.While, ast.With, ast.AsyncWith, ast.Try)):
-            for attr in ('body', 'orelse', 'finalbody'):
-                block = getattr(stmt, attr, None)
-                if isinstance(block, list):
-                    _collect_build_tools_returns(block, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
-            for handler in getattr(stmt, 'handlers', ()):
-                _collect_build_tools_returns(handler.body, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
+            continuations = []
+            branches = (stmt.body, stmt.orelse)
+            if isinstance(stmt.test, ast.Constant):
+                branches = (stmt.body if stmt.test.value else stmt.orelse,)
+            for branch in branches:
+                for state in _collect_build_tools_returns(branch, dict(bindings), dict(list_bindings), returns):
+                    if state not in continuations:
+                        continuations.append(state)
+            if len(continuations) == 1:
+                bindings, list_bindings = continuations[0]
+                continue
+            # Different bindings can still produce valid returns on both paths.
+            return [state for branch_bindings, branch_lists in continuations
+                    for state in _collect_build_tools_returns(stmts[index + 1:], branch_bindings, branch_lists, returns)]
+        elif isinstance(stmt, ast.Pass) or (isinstance(stmt, ast.Expr) and _const_str(stmt.value) is not None):
+            continue
+        else:
+            # Loops, exception handlers and other unsupported syntax may change the result.
+            returns.append(None)
+            return []
+    return [(bindings, list_bindings)]
 
 
 def inspect_skill_tool_specs(
@@ -505,8 +535,8 @@ def inspect_skill_tool_specs(
     bindings: dict[str, tuple[str, str]] = {}
     _collect_tool_bindings(tree.body, bindings)
     returns: list[list[tuple[str, str]] | None] = []
-    _collect_build_tools_returns(build_fn.body, bindings, {}, returns)
-    if not returns or any(ret is None for ret in returns):
+    falls_through = _collect_build_tools_returns(build_fn.body, bindings, {}, returns)
+    if falls_through or not returns or any(ret is None for ret in returns):
         return [], 'failed'
 
     found: list[tuple[str, str]] = []
@@ -657,30 +687,21 @@ def _vendor_config() -> tuple[tuple[str, ...], bool]:
     return tuple(s.strip() for s in raw.split(',') if s.strip()), True
 
 
-def _content_signature(roots: Sequence[SkillRoot]) -> tuple:
+def _content_signature(root: SkillRoot) -> tuple[tuple[Path, str | None], ...]:
     """技能目录全量受控资源签名：覆盖 SKILL.md、tools.py、references/ 与 scripts/。"""
+    from agent_app.execution.metering import controlled_resource_digest
+
+    if not root.path.is_dir():
+        return ()
     signature = []
-    for root in roots:
-        if not root.path.is_dir():
-            signature.append((str(root.path), 'missing'))
-            continue
-        for directory in sorted(_skill_directories(root.path)):
-            resolved_dir = directory.resolve()
-            entries: list[tuple[str, ...]] = []
-            try:
-                for path in sorted(resolved_dir.rglob('*')):
-                    relative = path.relative_to(resolved_dir)
-                    if any(part in ('__pycache__', '.git', '.venv') for part in relative.parts):
-                        continue
-                    if path.is_symlink() or not path.resolve().is_relative_to(resolved_dir):
-                        entries.append((relative.as_posix(), 'symlink'))
-                        continue
-                    if path.is_file():
-                        st = path.stat()
-                        entries.append((relative.as_posix(), str(st.st_mtime_ns), str(st.st_size)))
-            except OSError:
-                entries.append(('__unreadable__',))
-            signature.append((directory.name, tuple(entries)))
+    for directory in _skill_candidates(root):
+        try:
+            resource_digest = controlled_resource_digest(directory)
+        except ValueError:
+            if root.executable:
+                raise
+            resource_digest = None  # 无效 vendor 保持隔离，修复后会生成有效摘要。
+        signature.append((directory, resource_digest))
     return tuple(signature)
 
 
@@ -689,20 +710,21 @@ def default_store() -> SkillStore:
 
     外部根的单个技能坏掉只跳过它并告警——一个第三方目录不该让整座技能库不可用。
     """
-    rooted: list[tuple[SkillRoot, tuple]] = [
-        (SkillRoot(BUILTIN_SKILLS_DIR, executable=True), ())]
+    roots = [SkillRoot(BUILTIN_SKILLS_DIR, executable=True)]
     whitelist, enabled = _vendor_config()
     if enabled and VENDOR_SKILLS_DIR.is_dir():
-        rooted.append((SkillRoot(VENDOR_SKILLS_DIR, executable=False, only=whitelist),
-                       whitelist))
-    signature = tuple((str(root.path), root.only, _content_signature([root]))
-                      for root, _ in rooted)
+        roots.append(SkillRoot(VENDOR_SKILLS_DIR, executable=False, only=whitelist))
+    signature = tuple((root, _content_signature(root)) for root in roots)
     cached = _store_cache.get(signature)
     if cached is not None:
         return cached
-    store = SkillStore.load([root for root, _ in rooted])
-    _store_cache.clear()  # 只保留当前签名：技能目录重载后旧实例没有复用价值
-    _store_cache[signature] = store
+    store = SkillStore.load(roots)
+    expected_digests = {path: value for _, entries in signature for path, value in entries}
+    # A resource edit during loading must not cache the new contents under the old digest.
+    if all(expected_digests.get(skill.root) == skill.resource_content_digest
+           for skill in store._skills.values()):
+        _store_cache.clear()  # 只保留当前签名：技能目录重载后旧实例没有复用价值
+        _store_cache[signature] = store
     logger.info('技能库已装载: %s 个（%s）', len(store.names()),
                 ', '.join(store.names()) or '无')
     return store

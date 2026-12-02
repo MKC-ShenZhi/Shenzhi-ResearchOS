@@ -11,7 +11,7 @@ from agent_app.application.composition import build_runtime
 from agent_app.errors import BusinessError
 from agent_app.execution.types import ToolCall
 from agent_app.extensions import workspace as agent_workspace
-from agent_app.extensions.skills import SkillRoot, SkillStore, inspect_skill_tool_specs
+from agent_app.extensions.skills import SkillRoot, SkillStore, SkillToolContext, inspect_skill_tool_specs
 
 
 def _write_drawing_skill(root: Path, *, dep_line: str = '- tool:paper_search') -> Path:
@@ -182,9 +182,37 @@ class SkillOnboardingE2ETests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(out.is_error)
                     self.assertIn('超出工作区边界', out.content)
 
-                from agent_app.extensions.skills import SkillToolContext
                 with self.assertRaises(BusinessError):
                     SkillToolContext(workspace_root=None).resolve_workspace_path('fig.svg')
+
+    def test_skill_tool_context_rejects_workspace_symlink_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            workspace_root = base / 'workspace'
+            workspace_root.mkdir()
+            outside = base / 'outside.svg'
+            outside.touch()
+            try:
+                (workspace_root / 'linked.svg').symlink_to(outside)
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) == 1314:
+                    self.skipTest('Windows environment does not permit creating symlinks')
+                raise
+
+            ctx = SkillToolContext(workspace_root=workspace_root)
+            with self.assertRaisesRegex(BusinessError, '超出工作区边界'):
+                ctx.resolve_workspace_path('linked.svg')
+
+    def test_skill_tool_context_resolves_only_inside_skill_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            skill_dir = _write_drawing_skill(base)
+            (skill_dir / 'references').mkdir()
+            ctx = SkillToolContext(skill_root=skill_dir)
+            self.assertEqual(ctx.resolve_skill_path('references/../SKILL.md'), (skill_dir / 'SKILL.md').resolve())
+            for path in ('../outside.md', str((base / 'outside.md').resolve())):
+                with self.subTest(path=path), self.assertRaisesRegex(BusinessError, '超出技能目录边界'):
+                    ctx.resolve_skill_path(path)
 
     def test_export_capabilities_rejects_duplicate_tool_name(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as ws_tmp:
