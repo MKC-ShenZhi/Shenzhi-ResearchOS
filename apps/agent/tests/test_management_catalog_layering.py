@@ -135,7 +135,9 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
                 'from agent_app.execution.tools import tool\n'
                 '@tool(name="demo_probe", description="Static probe tool")\n'
                 'async def demo_probe():\n'
-                '    return "ok"\n',
+                '    return "ok"\n\n'
+                'def build_tools():\n'
+                '    return [demo_probe]\n',
                 encoding='utf-8',
             )
             store = SkillStore.load([SkillRoot(Path(directory), executable=True)])
@@ -183,6 +185,30 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
         self.assertEqual(skills['syntax-err'].owned_tools, [])
         self.assertEqual(skills['dynamic-only'].tool_inspection_status, 'failed')
         self.assertEqual(skills['dynamic-only'].owned_tools, [])
+
+    def test_missing_build_tools_factory_reports_inspection_failed(self):
+        with TemporaryDirectory() as directory:
+            skill_dir = Path(directory) / 'no-factory'
+            skill_dir.mkdir()
+            (skill_dir / 'SKILL.md').write_text(
+                '---\nname: no-factory\ndescription: Skill tools.py missing build_tools()\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            (skill_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="orphan_probe", description="Orphan tool")\n'
+                'async def orphan_probe():\n'
+                '    return "ok"\n',
+                encoding='utf-8',
+            )
+            store = SkillStore.load([SkillRoot(Path(directory), executable=True)])
+            with patch.object(management_catalog, 'default_store', return_value=store):
+                tools = management_catalog.tool_catalog()
+                skills = management_catalog.skill_catalog()
+
+        self.assertEqual(skills['no-factory'].tool_inspection_status, 'failed')
+        self.assertEqual(skills['no-factory'].owned_tools, [])
+        self.assertNotIn('tool:orphan_probe', tools)
 
 
 if __name__ == '__main__':

@@ -40,9 +40,11 @@ class _FakeUsageDb:
         self.projections = projections
         self.entitlements = entitlements or []
         self.users = users or []
+        self.executed_sql: list[str] = []
 
     async def execute(self, stmt, params=None):
         sql = str(stmt)
+        self.executed_sql.append(sql)
         if 'agent_usage_projections' in sql:
             return _FakeResult(self.projections)
         if 'agent_owner_entitlements' in sql:
@@ -96,7 +98,9 @@ class StaticPricingTests(unittest.TestCase):
         t = datetime(2026, 4, 20, 2, 0, tzinfo=timezone.utc)  # Mon 10:00 Shanghai (peak)
 
         # 1. Explicit provider_group not found -> None (never fall back to tiers[0])
+        #    Multi-group model without provider_group -> None (fail closed)
         openlux_meta = get_model_metadata('openlux/deepseek-v4.1-flash')
+        self.assertIsNone(match_price_tier(openlux_meta, started_at=t, prompt_tokens=100))
         matched_group = match_price_tier(openlux_meta, started_at=t, prompt_tokens=100, provider_group='Self-Deployed-2')
         self.assertIsNotNone(matched_group)
         self.assertEqual(matched_group.label, 'Self-Deployed-2')
@@ -286,6 +290,52 @@ class UsageAggregationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_model['openlux/deepseek-v4.1-flash'].estimated_cost_cny, 0.0)
         self.assertIn('openlux/deepseek-v4.1-flash', summary.pricing_basis.unpriced_models)
         self.assertEqual(summary.totals.unpriced_calls, 2)
+
+    async def test_summary_multi_group_openlux_without_group_is_unpriced(self):
+        db = _FakeUsageDb(projections=self._sample_projections())
+        start = datetime(2026, 4, 19, 0, 0, tzinfo=timezone.utc)
+        end = datetime(2026, 4, 21, 0, 0, tzinfo=timezone.utc)
+
+        summary = await agent_usage_cost.usage_summary(db, from_at=start, to_at=end)
+        by_model = {row.model_id: row for row in summary.by_model}
+        self.assertFalse(by_model['openlux/deepseek-v4.1-flash'].priced)
+        self.assertEqual(by_model['openlux/deepseek-v4.1-flash'].estimated_cost_cny, 0.0)
+        self.assertIn('openlux/deepseek-v4.1-flash', summary.pricing_basis.unpriced_models)
+        self.assertTrue(any('agent_usage_projections.started_at' in sql for sql in db.executed_sql))
+
+    async def test_estimated_calls_counted_in_summary_and_users_without_pricing(self):
+        projections = self._sample_projections() + [
+            (
+                'call-estimated',
+                {
+                    'owner_id': 'user:u1',
+                    'capability_identity': {'kind': 'model', 'provider_id': 'autodl', 'registry_model_id': 'autodl/DeepSeek-V4.1-Flash-1017'},
+                    'provider_id': 'autodl',
+                    'purpose': 'main',
+                    'started_at': '2026-04-20T07:00:00Z',
+                    'usage_status': 'estimated',
+                    'prompt_tokens': 500_000,
+                    'completion_tokens': 500_000,
+                },
+            )
+        ]
+        db = _FakeUsageDb(projections=projections)
+        start = datetime(2026, 4, 19, 0, 0, tzinfo=timezone.utc)
+        end = datetime(2026, 4, 21, 0, 0, tzinfo=timezone.utc)
+
+        summary = await agent_usage_cost.usage_summary(
+            db, from_at=start, to_at=end, provider_groups='openlux:Self-Deployed-2',
+        )
+        self.assertEqual(summary.totals.calls, 5)
+        self.assertEqual(summary.totals.estimated_calls, 1)
+        self.assertAlmostEqual(summary.totals.estimated_cost_cny, 5.972, places=4)
+
+        users = await agent_usage_cost.usage_users(
+            db, from_at=start, to_at=end, provider_groups='openlux:Self-Deployed-2',
+        )
+        u1 = next(item for item in users.items if item.owner_id == 'user:u1')
+        self.assertEqual(u1.estimated_calls, 1)
+        self.assertEqual(u1.unknown_calls, 1)
 
     async def test_usage_users_search_sort_and_pagination(self):
         db = _FakeUsageDb(

@@ -96,6 +96,7 @@ type UserUsagePage = {
     estimated_cost_cny: number;
     partial_calls: number;
     unknown_calls: number;
+    estimated_calls: number;
   }[];
   total: number;
   page: number;
@@ -222,14 +223,21 @@ function ShareBar({ value, total }: { value: number; total: number }) {
   );
 }
 
+function formatProviderGroups(groups?: Record<string, string>): string {
+  if (!groups) return '';
+  return Object.entries(groups)
+    .map(([providerId, groupName]) => `${providerId}:${groupName}`)
+    .join(', ');
+}
+
 export function AgentUsagePanel() {
   const [windowRange, setWindowRange] = useState<{ from: string; to: string }>(() => presetRange(7));
   const [presetDays, setPresetDays] = useState<number | null>(7);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [purpose, setPurpose] = useState('');
-  const [priceMode, setPriceMode] = useState<'member' | 'standard'>('member');
-  const [usdToCny, setUsdToCny] = useState('7.2');
-  const [providerGroup, setProviderGroup] = useState('');
+  const [priceModeOverride, setPriceModeOverride] = useState<'' | 'member' | 'standard'>('');
+  const [usdToCnyOverride, setUsdToCnyOverride] = useState('');
+  const [providerGroupOverride, setProviderGroupOverride] = useState<string | null>(null);
   const [metric, setMetric] = useState<'estimated_cost_cny' | 'total_tokens'>('estimated_cost_cny');
   const [breakdownTab, setBreakdownTab] = useState<'model' | 'provider' | 'purpose'>('model');
 
@@ -251,7 +259,10 @@ export function AgentUsagePanel() {
         body: JSON.stringify({}),
       });
       const parts = result.providers.map(p => {
-        if (p.status === 'updated') return `${p.provider_id} 已更新（${p.updated_models} 个模型）`;
+        if (p.status === 'updated') {
+          const skippedNote = p.skipped_models > 0 ? `，跳过 ${p.skipped_models} 个` : '';
+          return `${p.provider_id} 已更新（${p.updated_models} 个模型${skippedNote}）`;
+        }
         if (p.status === 'cached') return `${p.provider_id} 冷却中沿用缓存`;
         return `${p.provider_id} 刷新失败（已回退${p.source_state === 'live' ? '在线缓存' : p.source_state === 'stale' ? '过期缓存' : '静态快照'}：${p.error || '未知原因'}）`;
       });
@@ -271,16 +282,23 @@ export function AgentUsagePanel() {
     const params = new URLSearchParams({
       from_at: windowRange.from,
       to_at: windowRange.to,
-      price_mode: priceMode,
     });
-    const parsedRate = Number(usdToCny);
-    if (Number.isFinite(parsedRate) && parsedRate > 0 && parsedRate <= 1000) {
-      params.set('usd_to_cny', String(parsedRate));
+    if (priceModeOverride) {
+      params.set('price_mode', priceModeOverride);
+    }
+    const rawRate = usdToCnyOverride.trim();
+    if (rawRate) {
+      const parsedRate = Number(rawRate);
+      if (Number.isFinite(parsedRate) && parsedRate > 0 && parsedRate <= 1000) {
+        params.set('usd_to_cny', String(parsedRate));
+      }
     }
     if (purpose) params.set('purpose', purpose);
-    if (providerGroup.trim()) params.set('provider_groups', providerGroup.trim());
+    if (providerGroupOverride !== null && providerGroupOverride.trim()) {
+      params.set('provider_groups', providerGroupOverride.trim());
+    }
     return params;
-  }, [windowRange, priceMode, usdToCny, purpose, providerGroup]);
+  }, [windowRange, priceModeOverride, usdToCnyOverride, purpose, providerGroupOverride]);
 
   const summary = useResource<UsageSummary>('/agent/usage/summary?' + sharedParams.toString());
   const usersParams = useMemo(() => {
@@ -304,24 +322,31 @@ export function AgentUsagePanel() {
     setPresetDays(7);
     setWindowRange(presetRange(7));
     setPurpose('');
-    setPriceMode('member');
-    setUsdToCny('7.2');
-    setProviderGroup('');
+    setPriceModeOverride('');
+    setUsdToCnyOverride('');
+    setProviderGroupOverride(null);
     setPage(1);
   }
 
   const basis = summary.data?.pricing_basis;
   const totals = summary.data?.totals;
-  const abnormalCount = totals ? totals.unknown_calls + totals.unpriced_calls : 0;
+  const effectivePriceMode = priceModeOverride || basis?.price_mode || 'member';
+  const effectiveUsdToCny = usdToCnyOverride !== '' ? usdToCnyOverride : (basis ? String(basis.usd_to_cny) : '');
+  const effectiveProviderGroup = providerGroupOverride !== null
+    ? providerGroupOverride
+    : formatProviderGroups(basis?.provider_groups);
+  const abnormalCount = totals ? totals.unknown_calls + totals.estimated_calls + totals.unpriced_calls : 0;
   const inputRatioPct = totals && totals.total_tokens > 0 ? (totals.prompt_tokens / totals.total_tokens) * 100 : 50;
   const totalShareDenominator = totals
     ? (totals.estimated_cost_cny > 0 ? totals.estimated_cost_cny : totals.total_tokens)
     : 0;
   const shareValueOf = (cost: number, tokens: number) => (totals && totals.estimated_cost_cny > 0 ? cost : tokens);
   const priceSourceLabel = useMemo(() => {
-    const states = Object.values(basis?.source_states ?? {});
-    if (states.includes('live')) return '在线缓存';
-    if (states.includes('stale')) return '过期缓存';
+    const states = new Set(Object.values(basis?.source_states ?? {}));
+    if (states.size === 0) return '静态快照';
+    if (states.size > 1) return '混合来源';
+    if (states.has('live')) return '在线缓存';
+    if (states.has('stale')) return '过期缓存';
     return '静态快照';
   }, [basis?.source_states]);
 
@@ -374,11 +399,11 @@ export function AgentUsagePanel() {
 
       <div className="usage-basis-bar">
         <span>
-          当前试算口径：<strong>{priceMode === 'member' ? '会员价优先' : '标准价优先'}</strong>
+          当前试算口径：<strong>{effectivePriceMode === 'member' ? '会员价优先' : '标准价优先'}</strong>
           {' · '}价格来源 <strong>{priceSourceLabel}</strong>
-          {' · '}汇率 <strong>1 USD = {basis?.usd_to_cny ?? usdToCny} CNY</strong>
+          {' · '}汇率 <strong>1 USD = {basis?.usd_to_cny ?? (effectiveUsdToCny || '—')} CNY</strong>
           {' · '}用途 <strong>{purpose || '全部'}</strong>
-          {providerGroup.trim() && <> · 分组 <strong>{providerGroup.trim()}</strong></>}
+          {effectiveProviderGroup.trim() && <> · 分组 <strong>{effectiveProviderGroup.trim()}</strong></>}
         </span>
         <button type="button" className="usage-link-btn" onClick={() => setShowAdvanced(prev => !prev)}>
           {showAdvanced ? '收起参数' : '调整试算参数'}
@@ -411,18 +436,18 @@ export function AgentUsagePanel() {
             </select>
           </label>
           <label>计价档位
-            <select value={priceMode} onChange={e => { setPriceMode(e.target.value as 'member' | 'standard'); setPage(1); }}>
+            <select value={effectivePriceMode} onChange={e => { setPriceModeOverride(e.target.value as 'member' | 'standard'); setPage(1); }}>
               <option value="member">会员价优先</option>
               <option value="standard">标准价优先</option>
             </select>
           </label>
           <label>USD → CNY 汇率
-            <input type="number" min="0.1" max="1000" step="0.1" value={usdToCny}
-              onChange={e => { setUsdToCny(e.target.value); setPage(1); }} />
+            <input type="number" min="0.1" max="1000" step="0.1" value={effectiveUsdToCny}
+              onChange={e => { setUsdToCnyOverride(e.target.value); setPage(1); }} />
           </label>
           <label>渠道分组（可选）
-            <input placeholder="如 openlux:Self-Deployed-2" maxLength={120} value={providerGroup}
-              onChange={e => { setProviderGroup(e.target.value); setPage(1); }} />
+            <input placeholder="如 openlux:Self-Deployed-2" maxLength={120} value={effectiveProviderGroup}
+              onChange={e => { setProviderGroupOverride(e.target.value); setPage(1); }} />
           </label>
           <div>
             <button type="button" onClick={resetFilters}>重置默认</button>
@@ -458,7 +483,9 @@ export function AgentUsagePanel() {
             <div className={`usage-kpi-card${abnormalCount > 0 ? ' is-warn' : ''}`}>
               <p className="usage-kpi-label">异常 / 缺价调用</p>
               <strong className="usage-kpi-value">{fmtInt(abnormalCount)}</strong>
-              <p className="usage-kpi-sub">Unknown {fmtInt(totals.unknown_calls)} · 缺单价 {fmtInt(totals.unpriced_calls)}</p>
+              <p className="usage-kpi-sub">
+                Unknown {fmtInt(totals.unknown_calls)} · 估算 {fmtInt(totals.estimated_calls)} · 缺单价 {fmtInt(totals.unpriced_calls)}
+              </p>
             </div>
           </div>
 
@@ -645,7 +672,7 @@ export function AgentUsagePanel() {
                       <th className="num">输入 Token</th>
                       <th className="num">输出 Token</th>
                       <th className="num">总 Token</th>
-                      <th className="num">Partial / Unknown</th>
+                      <th className="num">Partial / 估算 / Unknown</th>
                       <th className="num">参考花销</th>
                     </tr>
                   </thead>
@@ -661,7 +688,7 @@ export function AgentUsagePanel() {
                         <td className="num">{fmtInt(row.prompt_tokens)}</td>
                         <td className="num">{fmtInt(row.completion_tokens)}</td>
                         <td className="num">{fmtInt(row.total_tokens)}</td>
-                        <td className="num">{fmtInt(row.partial_calls)} / {fmtInt(row.unknown_calls)}</td>
+                        <td className="num">{fmtInt(row.partial_calls)} / {fmtInt(row.estimated_calls)} / {fmtInt(row.unknown_calls)}</td>
                         <td className="num"><strong>{fmtCny(row.estimated_cost_cny)}</strong></td>
                       </tr>
                     ))}

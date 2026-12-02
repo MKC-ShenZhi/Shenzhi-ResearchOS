@@ -321,6 +321,7 @@ def newapi_catalog_metadata(
 
 async def fetch_autodl_catalog() -> ProviderFetchResult:
     all_rows: list[dict[str, Any]] = []
+    completed = False
     async with httpx.AsyncClient(
         timeout=_REQUEST_TIMEOUT,
         trust_env=False,
@@ -328,29 +329,26 @@ async def fetch_autodl_catalog() -> ProviderFetchResult:
         headers=_REQUEST_HEADERS,
     ) as client:
         for page in range(1, _AUTODL_MAX_PAGES + 1):
-            try:
-                payload = await _request_json(
-                    client,
-                    'POST',
-                    _AUTODL_LIST_URL,
-                    json_body={'page_index': page, 'page_size': _AUTODL_PAGE_SIZE},
-                )
-            except UpstreamMetadataError:
-                if page > 1 and all_rows:
-                    break
-                raise
+            payload = await _request_json(
+                client,
+                'POST',
+                _AUTODL_LIST_URL,
+                json_body={'page_index': page, 'page_size': _AUTODL_PAGE_SIZE},
+            )
             data = payload.get('data')
             if not isinstance(data, dict) or not isinstance(data.get('list'), list):
-                if page > 1 and all_rows:
-                    break
                 raise UpstreamMetadataError('AutoDL 官网返回数据结构已变化')
             rows = data['list']
             all_rows.extend(rows)
             total = data.get('result_total')
             if not rows or len(rows) < _AUTODL_PAGE_SIZE:
+                completed = True
                 break
             if isinstance(total, int) and not isinstance(total, bool) and len(all_rows) >= total:
+                completed = True
                 break
+    if not completed:
+        raise UpstreamMetadataError('AutoDL 官网分页未完整返回，已中止刷新')
     return autodl_catalog_metadata(all_rows)
 
 

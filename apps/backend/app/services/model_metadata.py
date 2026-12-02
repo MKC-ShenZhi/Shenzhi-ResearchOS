@@ -335,6 +335,8 @@ def match_price_tier(
             return None
         tiers = ranged
 
+    if len(tiers) != 1:
+        return None
     return tiers[0]
 
 

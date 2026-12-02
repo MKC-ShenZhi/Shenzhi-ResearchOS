@@ -271,6 +271,30 @@ def _call_target_name(func: ast.AST) -> str | None:
     return None
 
 
+def _has_nonempty_return(node: ast.AST) -> bool:
+    """Return True if a function body contains a non-empty return statement without crossing nested scopes."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(child, ast.Return):
+            val = child.value
+            if val is None or (isinstance(val, ast.Constant) and val.value is None):
+                continue
+            if isinstance(val, (ast.List, ast.Tuple, ast.Set)) and len(val.elts) == 0:
+                continue
+            return True
+        if _has_nonempty_return(child):
+            return True
+    return False
+
+
+def _has_build_tools_factory(tree: ast.Module) -> bool:
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == 'build_tools':
+            return _has_nonempty_return(node)
+    return False
+
+
 def inspect_skill_tool_specs(
     skill: Skill,
 ) -> tuple[list[tuple[str, str]], Literal['ok', 'failed', 'not_applicable']]:
@@ -278,8 +302,8 @@ def inspect_skill_tool_specs(
 
     Never imports or executes module code so read-only management endpoints
     preserve zero-code-execution isolation. Returns `(specs, status)` where
-    `status='failed'` distinguishes syntax/IO errors or unrecognized dynamic
-    definitions from skills that genuinely have no `tools.py`.
+    `status='failed'` distinguishes syntax/IO errors, missing `build_tools()`,
+    or unrecognized dynamic definitions from skills that genuinely have no `tools.py`.
     """
     if not skill.executable:
         return [], 'not_applicable'
@@ -294,6 +318,8 @@ def inspect_skill_tool_specs(
             return [], 'failed'
         tree = ast.parse(resolved.read_text(encoding='utf-8'))
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return [], 'failed'
+    if not _has_build_tools_factory(tree):
         return [], 'failed'
     found: list[tuple[str, str]] = []
     seen: set[str] = set()

@@ -34,7 +34,7 @@
 | 刷新冷却间隔 | `ADMIN_MODEL_METADATA_MIN_REFRESH_INTERVAL_SECONDS`（默认 `10`） | 同供应商最短连续刷新间隔秒数（范围 `0–3600`），冷却期内返回 `cached` |
 | `price_mode` | `ADMIN_USAGE_DEFAULT_PRICE_MODE`（默认 `member`） | `member`（会员价优先）或 `standard`（标准价优先） |
 | `usd_to_cny` | `ADMIN_USAGE_USD_TO_CNY`（默认 `7.2`） | 美元单价折算人民币汇率，取值范围 `(0, 1000]` |
-| `provider_groups` | `ADMIN_USAGE_PROVIDER_GROUPS`（默认空） | 逗号分隔的 `provider_id:group_name` 映射（如 `openlux:default`） |
+| `provider_groups` | `ADMIN_USAGE_PROVIDER_GROUPS`（默认空） | 逗号分隔的 `provider_id:group_name` 映射（如 `openlux:Self-Deployed-2`）；多渠道模型未指定唯一分组时 fail-closed 按未核价处理 |
 | `provider_id` / `model_id` / `purpose` | 无 | 可选过滤条件；`purpose` 仅允许 `main` 或 `summary` |
 
 ## 3. 核价口径与安全约束

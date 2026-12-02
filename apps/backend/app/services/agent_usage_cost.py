@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import bindparam, select, text
+from sqlalchemy import and_, bindparam, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.errors import BusinessError
@@ -26,7 +26,7 @@ from app.services.model_metadata import (
 
 DISCLAIMER_TEXT = (
     '参考花销优先基于在线刷新缓存单价（未刷新或失败时自动回退随包静态价格快照）与已观测输入/输出 Token（measured + partial）估算；'
-    'unknown 用量调用不参与核价，未扣除缓存折扣，缺单价或未命中档位模型按 ¥0 折算，实际费用以供应商账单为准。'
+    'unknown 与 estimated 用量调用不参与当前核价，未扣除缓存折扣，缺单价或未命中档位模型按 ¥0 折算，实际费用以供应商账单为准。'
 )
 
 
@@ -54,6 +54,7 @@ class UsageTotalsView(BaseModel):
     estimated_cost_cny: float
     partial_calls: int
     unknown_calls: int
+    estimated_calls: int = 0
     estimated_calls: int
     unpriced_calls: int
 
@@ -123,6 +124,7 @@ class UserUsageRow(BaseModel):
     estimated_cost_cny: float
     partial_calls: int
     unknown_calls: int
+    estimated_calls: int = 0
 
 
 class UserUsagePageResponse(BaseModel):
@@ -233,7 +235,13 @@ async def _load_evaluated_calls(
     if purpose is not None and purpose not in ('main', 'summary'):
         raise BusinessError(20001, '用途参数不合法', 422)
 
-    rows = (await db.execute(select(UsageProjectionRow.call_id, UsageProjectionRow.payload))).all()
+    stmt = select(UsageProjectionRow.call_id, UsageProjectionRow.payload).where(
+        or_(
+            UsageProjectionRow.started_at.is_(None),
+            and_(UsageProjectionRow.started_at >= start, UsageProjectionRow.started_at < end),
+        )
+    )
+    rows = (await db.execute(stmt)).all()
     metadata_map = load_all_model_metadata()
     groups = provider_groups or {}
     calls: list[_EvaluatedCall] = []
@@ -570,7 +578,7 @@ async def usage_users(
     )
 
     agg: dict[str, dict] = defaultdict(lambda: {
-        'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0, 'partial': 0, 'unknown': 0,
+        'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0, 'partial': 0, 'unknown': 0, 'estimated': 0,
     })
     for item in calls:
         row = agg[item.owner_id]
@@ -582,6 +590,8 @@ async def usage_users(
             row['partial'] += 1
         elif item.usage_status == 'unknown':
             row['unknown'] += 1
+        elif item.usage_status == 'estimated':
+            row['estimated'] += 1
 
     owner_ids = list(agg)
     plans, users = await _load_owner_profiles(db, owner_ids)
@@ -609,6 +619,7 @@ async def usage_users(
             estimated_cost_cny=round(row['cost'], 4),
             partial_calls=row['partial'],
             unknown_calls=row['unknown'],
+            estimated_calls=row['estimated'],
         ))
 
     reverse = order == 'desc'

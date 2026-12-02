@@ -369,7 +369,10 @@ function sourceStateBadge(state?: SourceState) {
 
 function formatRefreshFeedback(result: ModelMetadataRefreshResponse): { text: string; hasFailure: boolean } {
   const parts = result.providers.map(p => {
-    if (p.status === 'updated') return `${p.provider_id} 已更新（${p.updated_models} 个模型）`;
+    if (p.status === 'updated') {
+      const skippedNote = p.skipped_models > 0 ? `，跳过 ${p.skipped_models} 个` : '';
+      return `${p.provider_id} 已更新（${p.updated_models} 个模型${skippedNote}）`;
+    }
     if (p.status === 'cached') return `${p.provider_id} 冷却中沿用缓存（${p.updated_models} 个模型）`;
     return `${p.provider_id} 刷新失败（已回退${p.source_state === 'live' ? '在线缓存' : p.source_state === 'stale' ? '过期缓存' : '静态快照'}：${p.error || '未知原因'}）`;
   });
