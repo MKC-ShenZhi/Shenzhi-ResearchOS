@@ -3,8 +3,8 @@
 ## 开发基线
 
 - 分支：`feat/paper-reading-iteration`
-- 工作基线：`a1df6bf`
-- 当前开发均为未提交工作区改动；按用户要求未 commit、未 push。
+- P4 代码已提交至 `692aab3d`；本记录描述该提交中的实现。
+- 后续本地修订尚未提交或推送，结果见 `P3-P4-local-validation-2026-12-02.md`。
 - 本记录仅描述 P4 代码开发，不代表真实 TTS、Agent 或浏览器端到端验收通过。
 
 ## 已实现

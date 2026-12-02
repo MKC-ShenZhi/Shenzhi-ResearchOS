@@ -50,6 +50,8 @@ export function usePaperTranslation(paperId: string) {
     const language = input.targetLanguage.trim().slice(0, 80);
     if (!sourceText || !language) return;
     const key = JSON.stringify([paperId, paperTranslationCacheKey(sourceText, language, input.selection)]);
+    abortRef.current?.abort();
+    abortRef.current = null;
     const cached = cacheRef.current.get(key);
     if (cached) {
       setActiveRequest({ paperId, key });
@@ -59,7 +61,6 @@ export function usePaperTranslation(paperId: string) {
       return;
     }
 
-    abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setActiveRequest({ paperId, key });

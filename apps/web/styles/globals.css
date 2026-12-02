@@ -1061,6 +1061,10 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
     grid-template-columns: minmax(0, 1fr) 3.875rem;
   }
 
+  .paper-detail-layout[data-focus-reading="true"][data-assistant-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .paper-detail-layout[data-resizing="true"] {
     transition: none;
   }

@@ -1,6 +1,6 @@
 # 论文阅读模块 P1–P4 全局验收清单
 
-状态：待 P4 代码收尾后集中执行。本文件是验收计划，不代表任何未执行项已通过。
+状态：P3/P4 本地状态 Bug 收尾及自动化基础验证已完成；真实浏览器手工验收和真实 TTS 仍待完成。本文件中的未勾选项均不代表已通过；自动化结果见 `P3-P4-local-validation-2026-12-02.md`。
 
 ## 隔离数据库迁移
 
@@ -11,9 +11,9 @@
 
 ## Web 与 Backend
 
-- [ ] Web TypeScript、单元测试、ESLint、生产构建。
-- [ ] Backend 论文标注、TTS API/Provider 定向和全局测试。
-- [ ] `git diff --check`。
+- [x] Web TypeScript、完整自动化测试、改动文件 ESLint、生产构建（本地修订后复跑）。
+- [x] Backend 论文标注 API 与 TTS Schema/Service 定向测试；Backend 全局测试仍待执行。
+- [x] 本地修订 `git diff --check`。
 
 ## 浏览器交互
 

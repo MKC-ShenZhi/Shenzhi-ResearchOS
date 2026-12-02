@@ -4,7 +4,7 @@
 
 - 分支：`feat/paper-reading-iteration`
 - 开发基线：`d485820`（与本次开始时的 `origin/feat/paper-reading-iteration` 一致）
-- 本次改动：仅论文阅读 Feature 及 `apps/web/tests/knowledge/` 定向测试；未提交、未推送。
+- 本节记录 P3 开发时的历史基线；P3 后续已进入远程提交 `a1df6bf`，之后 P4 提交为 `692aab3d`。本地当前未提交改动见最新 P3/P4 本地验证记录。
 
 ## 完成的 P3 功能
 

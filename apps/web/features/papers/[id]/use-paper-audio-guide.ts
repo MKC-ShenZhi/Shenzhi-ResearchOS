@@ -5,9 +5,10 @@ import { streamAgentRun } from "@/clients/backend/agent";
 import { synthesizePaperAudioGuide } from "@/clients/backend/paper-audio-guide";
 import { isAbortError } from "@/clients/backend/http";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
-import { buildPaperAudioGuideRequest, normalizePaperAudioGuideScript, type AudioGuideStatus } from "./paper-audio-guide";
+import { buildPaperAudioGuideRequest, createPaperReadTracker, normalizePaperAudioGuideScript, type AudioGuideStatus } from "./paper-audio-guide";
 
 export function usePaperAudioGuide(paper: Pick<KnowledgePaperDetail, "id" | "title" | "abstract">, userId: string | null) {
+  const scopeKey = `${paper.id}\u0000${userId ?? ""}`;
   const [script, setScript] = useState("");
   const [status, setStatus] = useState<AudioGuideStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -15,6 +16,12 @@ export function usePaperAudioGuide(paper: Pick<KnowledgePaperDetail, "id" | "tit
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [stateScope, setStateScope] = useState(scopeKey);
+  if (stateScope !== scopeKey) {
+    setStateScope(scopeKey);
+    setScript(""); setStatus("idle"); setError(null); setAudioUrl(null);
+    setCurrentTime(0); setDuration(0); setPlaybackRate(1);
+  }
   const controllerRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
@@ -29,7 +36,6 @@ export function usePaperAudioGuide(paper: Pick<KnowledgePaperDetail, "id" | "tit
   }, []);
   useEffect(() => {
     controllerRef.current?.abort(); controllerRef.current = null; generationRef.current += 1;
-    releaseAudio(); setScript(""); setError(null); setStatus("idle");
     return () => {
       controllerRef.current?.abort();
       audioRef.current?.pause();
@@ -38,7 +44,7 @@ export function usePaperAudioGuide(paper: Pick<KnowledgePaperDetail, "id" | "tit
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
     };
-  }, [paper.id, userId, releaseAudio]);
+  }, [paper.id, userId]);
 
   const generateScript = useCallback(async () => {
     controllerRef.current?.abort();
@@ -46,13 +52,17 @@ export function usePaperAudioGuide(paper: Pick<KnowledgePaperDetail, "id" | "tit
     controllerRef.current = controller; setScript(""); setError(null); setStatus("generating_script"); releaseAudio();
     let streamed = ""; let receivedResult = false;
     let terminalError: string | null = null;
+    const readTracker = createPaperReadTracker(paper.id);
     try {
       await streamAgentRun(buildPaperAudioGuideRequest(paper), {
         onDelta: (delta) => { if (!controller.signal.aborted && generationRef.current === generation) streamed += delta; },
-        onMeta: () => {}, onToolCall: () => {}, onToolEnd: () => {},
+        onMeta: () => {},
+        onToolCall: (activity) => readTracker.onToolCall(activity),
+        onToolEnd: (toolCallId, isError, _durationMs, _summary, cancelled) => readTracker.onToolEnd(toolCallId, isError, cancelled),
         onResult: (result) => {
           if (controller.signal.aborted || generationRef.current !== generation) return;
           if (result.status !== "done") { terminalError = result.status === "timeout" ? "导读稿生成超时，请重试" : result.status === "stopped" ? "导读稿生成已停止" : result.status === "awaiting_input" ? "Agent 需要额外输入，暂未生成完整导读稿" : "Agent 导读稿生成失败，请重试"; return; }
+          if (!readTracker.hasSuccessfulRead()) { terminalError = "Agent 未能成功读取当前论文正文，请重试"; return; }
           const completed = normalizePaperAudioGuideScript(result.final_text || streamed);
           if (!completed) { terminalError = "Agent 没有生成导读稿"; return; }
           receivedResult = true; setScript(completed); setStatus("ready");

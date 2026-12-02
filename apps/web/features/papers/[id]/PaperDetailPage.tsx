@@ -62,6 +62,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const { data: paper, isPending, isError, error, refetch } = useKnowledgePaper(paperId);
   const { session, isPending: isIdentityPending } = useAuth();
   const translation = usePaperTranslation(paperId);
+  const cancelTranslation = translation.cancel;
   const userId = session?.user?.id ?? null;
   const queryClient = useQueryClient();
   const safeReturnTo = normalizeInternalReturnTo(returnTo);
@@ -144,6 +145,8 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   };
 
   const handleAskSelection = (selection: PaperSelectionContext) => {
+    setExpandedTranslation(null);
+    expandedTranslationUiRef.current = { rightPanelTab: "assistant", mobilePanel: "assistant", focusReading: false };
     setFocusReading(false);
     setTranslationSelection(null);
     translation.cancel();
@@ -153,6 +156,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   };
 
   const handleTranslateSelection = (selection: PaperSelectionContext) => {
+    if (expandedTranslation) closeExpandedTranslation();
     setSelectionForQuestion(null);
     setTranslationSelection(selection);
     setExpandedTranslation(null);
@@ -194,6 +198,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setMobilePanel(mobilePanelBeforeFocusRef.current);
   };
   const showAudioGuide = () => {
+    setAssistantCollapsed(false);
     setFocusReading(false);
     setRightPanelTab("info");
     setMobilePanel("assistant");
@@ -208,7 +213,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
       if (document.querySelector('[data-paper-translation-popover="true"]')) {
         event.preventDefault();
         event.stopPropagation();
-        translation.cancel();
+        cancelTranslation();
         setTranslationSelection(null);
         return;
       }
@@ -216,7 +221,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [focusReading, translation.cancel]);
+  }, [focusReading, cancelTranslation]);
 
   const summaryText = paper?.abstract?.trim() ?? "";
   const summaryKey = JSON.stringify([paperId, paperTranslationCacheKey(summaryText, translation.targetLanguage)]);

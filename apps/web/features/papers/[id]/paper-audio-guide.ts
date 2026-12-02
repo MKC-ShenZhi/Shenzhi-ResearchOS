@@ -3,6 +3,24 @@ import type { KnowledgePaperDetail } from "@/clients/knowledge";
 export const PAPER_AUDIO_GUIDE_MAX_CHARS = 12_000;
 export type AudioGuideStatus = "idle" | "generating_script" | "synthesizing" | "ready" | "playing" | "paused" | "error";
 
+export function createPaperReadTracker(paperId: string) {
+  const pending = new Set<string>();
+  let successfulRead = false;
+  return {
+    onToolCall(activity: { toolCallId: string; name: string; arguments: string }) {
+      if (activity.name !== "read_paper") return;
+      try {
+        const args = JSON.parse(activity.arguments) as { paper_id?: unknown };
+        if (args.paper_id === paperId) pending.add(activity.toolCallId);
+      } catch { /* Invalid tool arguments cannot establish paper-read evidence. */ }
+    },
+    onToolEnd(toolCallId: string, isError: boolean, cancelled = false) {
+      if (pending.delete(toolCallId) && !isError && !cancelled) successfulRead = true;
+    },
+    hasSuccessfulRead() { return successfulRead; },
+  };
+}
+
 export function buildPaperAudioGuideRequest(paper: Pick<KnowledgePaperDetail, "id" | "title" | "abstract">) {
   const metadata = JSON.stringify({ paper_id: paper.id, title: paper.title, abstract: paper.abstract?.trim() || null });
   return { prompt: [

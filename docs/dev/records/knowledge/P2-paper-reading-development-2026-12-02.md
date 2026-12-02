@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-P2 开发位于 `feat/paper-reading-iteration` 工作区，尚未提交或推送。已接入 Backend `paper_annotations` Schema、ORM、031 迁移、CRUD/逐页覆盖层 API、Web 客户端、PDF 选区工具条、高亮覆盖层与笔记面板。此记录会在最终核验后更新为完整交付记录。
+历史开发记录：以下检查和状态反映 P2 开发当时，不代表当前分支状态。P2 已包含在 `feat/paper-reading-iteration` 的远程提交历史中（当前基线 `692aab3d`）；031 迁移隔离数据库验证仍须以全局验收清单为准。
 
 ## 数据契约
 
