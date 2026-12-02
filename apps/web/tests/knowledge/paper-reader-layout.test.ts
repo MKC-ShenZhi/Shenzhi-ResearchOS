@@ -67,6 +67,13 @@ test("论文分享使用规范地址并优先原生分享", () => {
   assert.match(shareButton, /AbortError/);
 });
 
+test("论文分享成功与失败提示对普通用户可见", () => {
+  assert.match(shareButton, /role="status"[^>]*aria-live="polite"/);
+  assert.match(shareButton, /role="alert"[^>]*aria-live="assertive"/);
+  assert.doesNotMatch(shareButton, /role="status" className="sr-only"/);
+  assert.doesNotMatch(shareButton, /role="alert" className="sr-only"/);
+});
+
 test("作者头像使用真实可用数据或姓名首字占位", () => {
   assert.match(authors, /avatarUrl/);
   assert.match(authors, /author\.name/);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Share2 } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { paperHref } from "@/lib/navigation/paper";
@@ -8,6 +8,15 @@ import { paperHref } from "@/lib/navigation/paper";
 export function PaperShareButton({ paper }: { paper: Pick<KnowledgePaperDetail, "id" | "title"> }) {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!message && !error) return;
+    const timeout = window.setTimeout(() => {
+      setMessage(null);
+      setError(null);
+    }, 4000);
+    return () => window.clearTimeout(timeout);
+  }, [error, message]);
 
   const share = async () => {
     setMessage(null);
@@ -39,8 +48,8 @@ export function PaperShareButton({ paper }: { paper: Pick<KnowledgePaperDetail, 
       >
         <Share2 aria-hidden="true" className="size-[18px]" />
       </button>
-      {message && <span role="status" className="sr-only">{message}</span>}
-      {error && <span role="alert" className="sr-only">{error}</span>}
+      {message && <span role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border border-line bg-card px-4 py-3 text-sm text-ink shadow-card">{message}</span>}
+      {error && <span role="alert" aria-live="assertive" className="fixed bottom-4 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-lg border border-danger/30 bg-card px-4 py-3 text-sm text-danger shadow-card">{error}</span>}
     </>
   );
 }
