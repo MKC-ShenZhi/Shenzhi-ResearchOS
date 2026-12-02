@@ -20,22 +20,13 @@ export function PdfSelectionToolbar({ selection, onClose, onCreated, paperTitle,
   useEffect(() => {
     if (!selection) return;
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    const closeOnMove = () => onClose();
     const closeOutside = (event: PointerEvent) => {
       if (!(event.target instanceof Element) || !event.target.closest('[role="toolbar"][aria-label="论文选区操作"]')) onClose();
     };
     window.addEventListener("keydown", close);
-    window.addEventListener("resize", closeOnMove);
-    window.addEventListener("scroll", closeOnMove, true);
-    window.visualViewport?.addEventListener("resize", closeOnMove);
-    window.visualViewport?.addEventListener("scroll", closeOnMove);
     window.addEventListener("pointerdown", closeOutside);
     return () => {
       window.removeEventListener("keydown", close);
-      window.removeEventListener("resize", closeOnMove);
-      window.removeEventListener("scroll", closeOnMove, true);
-      window.visualViewport?.removeEventListener("resize", closeOnMove);
-      window.visualViewport?.removeEventListener("scroll", closeOnMove);
       window.removeEventListener("pointerdown", closeOutside);
     };
   }, [selection, onClose]);

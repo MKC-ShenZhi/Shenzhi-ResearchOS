@@ -35,9 +35,9 @@ import { usePaperTranslation } from "./use-paper-translation";
 
 type PaperViewMode = "abstract" | "paper";
 
-const DEFAULT_ASSISTANT_WIDTH_PERCENT = 42;
+const DEFAULT_ASSISTANT_WIDTH_PERCENT = 30;
 const MIN_READER_WIDTH = 420;
-const MIN_ASSISTANT_WIDTH = 360;
+const MIN_ASSISTANT_WIDTH = 320;
 const RESIZER_WIDTH = 12;
 const LAYOUT_INLINE_PADDING = 12;
 
@@ -126,10 +126,20 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const handleViewModeChange = (nextMode: string) => {
     if (nextMode !== "abstract" && nextMode !== "paper") return;
     setViewMode(nextMode);
-    if (nextMode === "paper") setHasOpenedPaper(true);
+    if (nextMode === "paper") {
+      setHasOpenedPaper(true);
+      if (window.innerWidth < 1280) {
+        setFocusReading(true);
+        setMobilePanel("reader");
+      }
+    } else {
+      setFocusReading(false);
+    }
   };
 
   const focusCitations = () => {
+    setFocusReading(false);
+    setAssistantCollapsed(false);
     setRightPanelTab("info");
     setFocusCitationToken((current) => current + 1);
     setMobilePanel("assistant");
@@ -148,6 +158,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setExpandedTranslation(null);
     expandedTranslationUiRef.current = { rightPanelTab: "assistant", mobilePanel: "assistant", focusReading: false };
     setFocusReading(false);
+    setAssistantCollapsed(false);
     setTranslationSelection(null);
     translation.cancel();
     setSelectionForQuestion(selection);
@@ -396,7 +407,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         setZoom={setZoom}
                         onViewerStateChange={setViewerState}
                         onReachedEnd={handleReachedEnd}
-                        onAnnotationCreated={(kind) => { if (kind === "note") { setRightPanelTab("notes"); setMobilePanel("assistant"); } }}
+                        onAnnotationCreated={(kind) => { if (kind === "note") { setFocusReading(false); setAssistantCollapsed(false); setRightPanelTab("notes"); setMobilePanel("assistant"); } }}
                         onAskAISelection={handleAskSelection}
                         onTranslateSelection={handleTranslateSelection}
                         translationSelection={translationSelection}

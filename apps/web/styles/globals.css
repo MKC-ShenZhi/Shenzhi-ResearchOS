@@ -996,7 +996,7 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
 }
 
 .paper-detail-layout {
-  --assistant-width: 42%;
+  --assistant-width: 30%;
 }
 
 .paper-detail-layout[data-focus-reading="true"] {
@@ -1053,7 +1053,7 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
     grid-template-columns:
       minmax(420px, 1fr)
       12px
-      minmax(360px, min(var(--assistant-width), calc(100% - 432px)));
+      minmax(320px, min(var(--assistant-width), calc(100% - 432px)));
     transition: grid-template-columns 260ms ease;
   }
 

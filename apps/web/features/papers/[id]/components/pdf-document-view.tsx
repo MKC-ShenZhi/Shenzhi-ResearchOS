@@ -51,7 +51,6 @@ function PdfPageFrame({
   scrollRootRef,
   inputRef,
   onRenderSuccess,
-  onSelection,
   onTextLayerReady,
 }: {
   pageNumber: number;
@@ -59,7 +58,6 @@ function PdfPageFrame({
   scrollRootRef: RefObject<HTMLElement | null>;
   inputRef?: RefObject<HTMLDivElement | null>;
   onRenderSuccess: () => void;
-  onSelection: (selection: PdfSelection | null) => void;
   onTextLayerReady: (pageNumber: number) => void;
 }) {
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
@@ -72,6 +70,31 @@ function PdfPageFrame({
   const renderedWidthRef = useRef<number | null>(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0, rotation: 0 });
   const [textLayerReady, setTextLayerReady] = useState(0);
+  const [isNearViewport, setIsNearViewport] = useState(pageNumber === 1);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    const root = scrollRootRef.current;
+    if (!frame || !root) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setIsNearViewport(Boolean(entry?.isIntersecting));
+    }, { root, rootMargin: "1200px 0px" });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [scrollRootRef]);
+
+  useEffect(() => {
+    if (isNearViewport) return;
+    renderedCanvasRef.current = null;
+    liveCanvasRef.current = null;
+    renderedWidthRef.current = null;
+    const snapshot = snapshotRef.current;
+    if (snapshot) {
+      snapshot.hidden = true;
+      snapshot.width = 0;
+      snapshot.height = 0;
+    }
+  }, [isNearViewport]);
 
   // 布局副作用先于 react-pdf 清理旧画布的副作用执行，此时旧画布的像素仍然完整。
   useLayoutEffect(() => {
@@ -113,30 +136,15 @@ function PdfPageFrame({
       data-pdf-frame
       data-pdf-page-number={pageNumber}
       className="pdf-viewer-frame"
-      style={aspectRatio ? { width, height: Math.floor(width * aspectRatio) } : undefined}
-      onMouseUp={() => {
-        const range = window.getSelection();
-        const frame = frameRef.current;
-        if (!range || range.isCollapsed || range.rangeCount !== 1 || !frame) { onSelection(null); return; }
-        const selected = range.toString().trim();
-        const selectedRange = range.getRangeAt(0);
-        const start = selectedRange.startContainer.parentElement?.closest(".textLayer");
-        const end = selectedRange.endContainer.parentElement?.closest(".textLayer");
-        if (!selected || !start || !end || start !== end || !frame.contains(start)) { onSelection(null); return; }
-        const rects = normalizeSelectionRects(Array.from(selectedRange.getClientRects()), frame.getBoundingClientRect());
-        if (!rects.length || !dimensions.width || !dimensions.height) { onSelection(null); return; }
-        const location = selectedRange.getBoundingClientRect();
-        const pageText = start.textContent ?? "";
-        const beforeSelection = document.createRange();
-        beforeSelection.selectNodeContents(start);
-        beforeSelection.setEnd(selectedRange.startContainer, selectedRange.startOffset);
-        const context = selectionContext(pageText, selected, beforeSelection.toString().length);
-        onSelection({ pageNumber, selectedText: selected, anchor: { version: 1, ...context, pageWidth: dimensions.width, pageHeight: dimensions.height, rotation: dimensions.rotation as 0 | 90 | 180 | 270, rects }, left: location.left, top: location.top });
-      }}
+      style={{ width, height: Math.floor(width * (aspectRatio ?? 1.414)) }}
+      data-pdf-page-width={dimensions.width}
+      data-pdf-page-height={dimensions.height}
+      data-pdf-rotation={dimensions.rotation}
     >
-      <Page
+      {isNearViewport && <Page
         pageNumber={pageNumber}
         width={width}
+        devicePixelRatio={Math.min(window.devicePixelRatio || 1, 2)}
         className="pdf-viewer-page isolate"
         inputRef={inputRef}
         canvasRef={(canvas) => {
@@ -151,9 +159,9 @@ function PdfPageFrame({
         }}
         onRenderSuccess={handleRenderSuccess}
         onRenderTextLayerSuccess={() => { setTextLayerReady((value) => value + 1); onTextLayerReady(pageNumber); }}
-      />
+      />}
       <canvas ref={snapshotRef} hidden aria-hidden="true" className="pdf-viewer-snapshot" />
-      {dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
+      {isNearViewport && dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
     </div>
   );
 }
@@ -195,7 +203,7 @@ export function PdfDocumentView({
     initialRenderedPageCount(numPages ?? INITIAL_PAGE_COUNT)
   ));
   const [selection, setSelection] = useState<PdfSelection | null>(null);
-  const [readyTextPages, setReadyTextPages] = useState<Record<number, boolean>>({});
+  const [readyTextPages, setReadyTextPages] = useState<Record<number, number>>({});
   const { setFingerprint, targetItem, clearLocation } = usePaperAnnotations();
   const targetPage = targetItem?.page_number ?? null;
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -207,6 +215,48 @@ export function PdfDocumentView({
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   const visiblePageCount = Math.min(numPages ?? 0, renderCount);
   const pageNumbers = Array.from({ length: visiblePageCount }, (_, index) => index + 1);
+
+  useEffect(() => {
+    const root = scrollRootRef.current;
+    if (!root) return;
+    const textLayerFor = (node: Node | null): HTMLElement | null => {
+      const element = node instanceof Element ? node : node?.parentElement;
+      return element?.closest<HTMLElement>(".textLayer") ?? null;
+    };
+    const readSelection = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+      const range = selection.getRangeAt(0);
+      const start = textLayerFor(range.startContainer);
+      const end = textLayerFor(range.endContainer);
+      if (!start || start !== end || !root.contains(start)) return;
+      const frame = start.closest<HTMLElement>("[data-pdf-frame]");
+      const selectedText = selection.toString().trim();
+      const pageNumber = Number(frame?.dataset.pdfPageNumber);
+      const pageWidth = Number(frame?.dataset.pdfPageWidth);
+      const pageHeight = Number(frame?.dataset.pdfPageHeight);
+      const rotation = Number(frame?.dataset.pdfRotation) as 0 | 90 | 180 | 270;
+      if (!frame || !selectedText || !pageNumber || !pageWidth || !pageHeight) return;
+      const rects = normalizeSelectionRects(Array.from(range.getClientRects()), frame.getBoundingClientRect());
+      if (!rects.length) return;
+      const before = document.createRange();
+      before.selectNodeContents(start);
+      before.setEnd(range.startContainer, range.startOffset);
+      const context = selectionContext(start.textContent ?? "", selectedText, before.toString().length);
+      const location = range.getBoundingClientRect();
+      setSelection({ pageNumber, selectedText, anchor: { version: 1, ...context, pageWidth, pageHeight, rotation, rects }, left: location.left, top: location.top });
+    };
+    const onPointerUp = () => readSelection();
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Shift" || event.shiftKey) readSelection();
+    };
+    document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("keyup", onKeyUp);
+    return () => {
+      document.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("keyup", onKeyUp);
+    };
+  }, [scrollRootRef]);
 
   useEffect(() => {
     if (!targetPage || !numPages || targetPage > numPages) return;
@@ -392,8 +442,7 @@ export function PdfDocumentView({
               if (pageNumber === 1) handleFirstPageReady();
               if (pageNumber === numPages) handleLastPageReady();
             }}
-            onSelection={setSelection}
-            onTextLayerReady={(page) => setReadyTextPages((current) => current[page] ? current : { ...current, [page]: true })}
+            onTextLayerReady={(page) => setReadyTextPages((current) => ({ ...current, [page]: (current[page] ?? 0) + 1 }))}
           />
         ))}
         {numPages !== null && renderCount < numPages && (
