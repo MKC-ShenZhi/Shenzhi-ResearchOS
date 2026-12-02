@@ -32,7 +32,7 @@ export function PaperTranslationPopover({
   onExpand,
   onClose,
 }: {
-  selection: PaperSelectionContext | null;
+  selection: PaperSelectionContext;
   controls: PaperTranslationPopoverControls;
   readerRef: { current: HTMLElement | null };
   onExpand: (result: PaperTranslationResult) => void;
@@ -47,7 +47,7 @@ export function PaperTranslationPopover({
   const [editingCustom, setEditingCustom] = useState(false);
 
   const measure = useCallback(() => {
-    if (!selection || typeof window === "undefined") return;
+    if (typeof window === "undefined") return;
     const reader = readerRef.current;
     const card = cardRef.current;
     if (!reader || !card) return;
@@ -76,11 +76,6 @@ export function PaperTranslationPopover({
   }, [pinned, readerRef, selection]);
 
   useLayoutEffect(() => {
-    if (!selection) {
-      setPosition(null);
-      setPinned(false);
-      return;
-    }
     const frame = requestAnimationFrame(measure);
     const observer = new ResizeObserver(measure);
     if (readerRef.current) observer.observe(readerRef.current);
@@ -100,12 +95,11 @@ export function PaperTranslationPopover({
   }, [measure, readerRef, selection]);
 
   useLayoutEffect(() => {
-    if (!selection) return;
     const frame = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(frame);
   }, [controls.status, controls.result?.translatedText, selection, measure]);
 
-  if (!selection || typeof document === "undefined") return null;
+  if (typeof document === "undefined") return null;
   const cached = controls.getCached(selection.selectedText, controls.targetLanguage, selection);
   const current = paperTranslationMatchesSelection(controls.result, selection, controls.targetLanguage)
     ? controls.result

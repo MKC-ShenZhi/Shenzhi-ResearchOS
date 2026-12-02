@@ -228,13 +228,13 @@ export function PaperPdfViewer({
           <p className="px-5 text-xs">可继续阅读摘要与元信息，或通过 DOI 访问论文主页。</p>
         </StatePanel>
       )}
-      <PaperTranslationPopover
+      {translationSelection && <PaperTranslationPopover
         selection={translationSelection}
         controls={translation}
         readerRef={readerRef}
         onExpand={onExpandTranslation}
         onClose={onCloseTranslation}
-      />
+      />}
     </section>
   );
 }
