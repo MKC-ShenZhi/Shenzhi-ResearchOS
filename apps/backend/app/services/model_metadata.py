@@ -300,7 +300,7 @@ def match_price_tier(
     provider_group: str | None = None,
 ) -> PriceTier | None:
     """Match the applicable pricing tier; fail closed (return None) when explicit constraints do not match."""
-    tiers = [t for t in metadata.pricing if t.input is not None or t.output is not None]
+    tiers = [t for t in metadata.pricing if t.input is not None and t.output is not None]
     if not tiers:
         return None
 
@@ -347,9 +347,9 @@ def estimate_call_cost_cny(
     completion_tokens: int,
     usd_to_cny: float = DEFAULT_USD_TO_CNY,
 ) -> float:
-    if tier is None:
+    if tier is None or tier.input is None or tier.output is None:
         return 0.0
-    raw = (prompt_tokens * (tier.input or 0.0) + completion_tokens * (tier.output or 0.0)) / 1_000_000.0
+    raw = (prompt_tokens * tier.input + completion_tokens * tier.output) / 1_000_000.0
     if tier.currency.upper() == 'USD':
         raw *= usd_to_cny
     elif tier.currency.upper() != 'CNY':

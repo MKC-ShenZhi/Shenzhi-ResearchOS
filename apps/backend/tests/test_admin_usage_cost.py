@@ -131,6 +131,18 @@ class StaticPricingTests(unittest.TestCase):
         )
         self.assertIsNone(match_price_tier(bounded, started_at=t, prompt_tokens=32001))
 
+        # 5. Incomplete price tier (missing input or output) -> None; explicit 0/0 -> matched
+        missing_out = ModelMetadata(**meta_base, pricing=[PriceTier(label='缺输出价', currency='CNY', input=1.0, output=None)])
+        missing_in = ModelMetadata(**meta_base, pricing=[PriceTier(label='缺输入价', currency='CNY', input=None, output=2.0)])
+        explicit_free = ModelMetadata(**meta_base, pricing=[PriceTier(label='明确免费', currency='CNY', input=0.0, output=0.0)])
+        self.assertIsNone(match_price_tier(missing_out, started_at=t, prompt_tokens=100))
+        self.assertIsNone(match_price_tier(missing_in, started_at=t, prompt_tokens=100))
+        self.assertEqual(estimate_call_cost_cny(missing_out.pricing[0], prompt_tokens=1000, completion_tokens=1000), 0.0)
+        self.assertEqual(estimate_call_cost_cny(missing_in.pricing[0], prompt_tokens=1000, completion_tokens=1000), 0.0)
+        matched_free = match_price_tier(explicit_free, started_at=t, prompt_tokens=100)
+        self.assertIsNotNone(matched_free)
+        self.assertEqual(estimate_call_cost_cny(matched_free, prompt_tokens=1000, completion_tokens=1000), 0.0)
+
     def test_estimate_call_cost_cny(self):
         cny_tier = PriceTier(label='cny', currency='CNY', input=2.0, output=8.0)
         self.assertAlmostEqual(

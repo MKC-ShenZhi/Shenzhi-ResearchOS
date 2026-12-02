@@ -137,6 +137,33 @@ class AdapterHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempts, 2)
         self.assertIn('Kimi-K2.5', result.models)
 
+    async def test_autodl_partial_price_row_is_skipped(self):
+        partial_row = {
+            'id': 701,
+            'model_name': 'Partial-Price-Model',
+            'context_length': 128,
+            'price_type': 'simple_token',
+            'price_config': {
+                'simple_token': {
+                    'input_price': 1000,
+                }
+            },
+        }
+        free_row = _autodl_row(702, 'Explicit-Free-Model', input_price=0, output_price=0)
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={'data': {'result_total': 2, 'list': [partial_row, free_row]}})
+
+        original = httpx.AsyncClient
+        with patch.object(integration.httpx, 'AsyncClient', side_effect=lambda **kw: original(**kw, transport=httpx.MockTransport(handler))):
+            result = await integration.fetch_autodl_catalog()
+
+        self.assertEqual(result.skipped_models, 1)
+        self.assertNotIn('Partial-Price-Model', result.models)
+        self.assertIn('Explicit-Free-Model', result.models)
+        self.assertEqual(result.models['Explicit-Free-Model']['pricing'][0]['input'], 0.0)
+        self.assertEqual(result.models['Explicit-Free-Model']['pricing'][0]['output'], 0.0)
+
     async def test_autodl_page2_failure_preserves_existing_cache(self):
         reset_model_metadata_cache()
         self.addCleanup(reset_model_metadata_cache)

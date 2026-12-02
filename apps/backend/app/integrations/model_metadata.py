@@ -125,21 +125,23 @@ def _autodl_row_metadata(model: dict[str, Any]) -> dict[str, Any]:
         for kind, values in variants:
             if not isinstance(values, dict):
                 continue
+            input_val = _non_negative_float(values.get('input_price'))
+            output_val = _non_negative_float(values.get('output_price'))
+            if input_val is None or output_val is None:
+                continue
             tier: dict[str, Any] = {
                 'label': f'{label} · {kind}',
                 'currency': 'CNY',
                 'input_min_tokens': lower,
                 'input_max_tokens': upper,
                 'schedule': schedule,
+                'input': round(input_val / 1000.0, 8),
+                'output': round(output_val / 1000.0, 8),
             }
-            has_price = False
-            for key, raw_key in (('input', 'input_price'), ('output', 'output_price'), ('cache_read', 'input_cached_price')):
-                parsed = _non_negative_float(values.get(raw_key))
-                if parsed is not None:
-                    tier[key] = round(parsed / 1000.0, 8)
-                    has_price = True
-            if has_price:
-                prices.append(tier)
+            cache_val = _non_negative_float(values.get('input_cached_price'))
+            if cache_val is not None:
+                tier['cache_read'] = round(cache_val / 1000.0, 8)
+            prices.append(tier)
 
     if price_type == 'json_unit':
         unit = config.get('json_unit')
