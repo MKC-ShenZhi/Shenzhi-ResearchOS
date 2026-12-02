@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { createPaperAnnotation } from "@/clients/backend/paper-annotations";
 import { authClient } from "@/components/auth/auth-client";
 import type { AnnotationAnchor, AnnotationColor } from "@/clients/backend/paper-annotations";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -16,9 +14,8 @@ export function PdfSelectionToolbar({ selection, onClose, onCreated, paperTitle,
   selection: PdfSelection | null; onClose: () => void; onCreated: (kind: "note" | "highlight") => void;
   paperTitle: string; onAskAI?: (selection: PaperSelectionContext) => void; onTranslate?: (selection: PaperSelectionContext) => void;
 }) {
-  const { requireAuth } = useAuth();
+  const { requireAuth, session } = useAuth();
   const { fingerprint, paperId, recentColor, setRecentColor, create } = usePaperAnnotations();
-  const cache = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!selection) return;
@@ -47,23 +44,21 @@ export function PdfSelectionToolbar({ selection, onClose, onCreated, paperTitle,
     const snapshot = selection;
     const selectedFrame = document.querySelector(`[data-pdf-page-number="${snapshot.pageNumber}"]`);
     const input = { page_number: snapshot.pageNumber, kind, selected_text: snapshot.selectedText, note_content: null, color: recentColor, document_fingerprint: fingerprint, anchor: snapshot.anchor };
-    if (!requireAuth({ notice: "登录后可保存论文标注", onSuccess: async () => {
+    const createForAuthenticatedUser = async (authenticatedUserId?: string) => {
       const current = await authClient.getSession();
-      const userId = current.data?.user?.id;
-      if (!userId || !selectedFrame?.isConnected || !fingerprint) { setError("论文或选区已变化，请重新选择原文。"); return; }
+      const currentUserId = current.data?.user?.id;
+      if (!currentUserId || (authenticatedUserId && currentUserId !== authenticatedUserId) || !selectedFrame?.isConnected || !fingerprint) { setError("论文或选区已变化，请重新选择原文。"); return; }
       try {
-        await createPaperAnnotation(userId, paperId, input);
-        await cache.invalidateQueries({ queryKey: ["paper-annotations", userId, paperId] });
-        await cache.invalidateQueries({ queryKey: ["paper-annotation-overlay", userId, paperId, snapshot.pageNumber] });
+        await create(input, currentUserId);
         onCreated(kind);
         onClose();
       } catch (reason) { setError(reason instanceof Error ? reason.message : "保存失败，请重新选择原文。"); }
-    } })) return;
-    try {
-      await create(input);
-      onCreated(kind);
-      onClose();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "保存失败，请重试"); }
+    };
+    if (!session) {
+      requireAuth({ notice: "登录后可保存论文标注", onSuccess: () => createForAuthenticatedUser() });
+      return;
+    }
+    await createForAuthenticatedUser(session.user.id);
   };
   const selectionContext = (): PaperSelectionContext => ({ paperId, paperTitle, pageNumber: selection.pageNumber, selectedText: selection.selectedText, anchor: selection.anchor, documentFingerprint: fingerprint });
   const choose = (callback?: (context: PaperSelectionContext) => void) => { callback?.(selectionContext()); onClose(); };

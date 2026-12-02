@@ -41,6 +41,10 @@ class PaperAnnotationSchemaTests(unittest.TestCase):
             AnnotationUpdateRequest.model_validate({"expected_version": 1})
         with self.assertRaises(ValidationError):
             AnnotationUpdateRequest.model_validate({"expected_version": 1, "anchor": anchor()})
+        with self.assertRaises(ValidationError):
+            AnnotationUpdateRequest.model_validate({"expected_version": 1, "color": None})
+        self.assertIsNone(AnnotationUpdateRequest.model_validate({"expected_version": 1, "note_content": None}).note_content)
+        self.assertIsNone(AnnotationUpdateRequest.model_validate({"expected_version": 1, "note_content": "memo"}).color)
 
 
 class PaperAnnotationQueryServiceTests(unittest.IsolatedAsyncioTestCase):

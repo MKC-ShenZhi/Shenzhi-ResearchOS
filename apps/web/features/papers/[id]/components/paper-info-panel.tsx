@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { ExternalLink, Quote } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Badge } from "@/components/ui/badge";
@@ -16,11 +16,13 @@ function InfoSection({ title, children }: { title: string; children: React.React
   );
 }
 
-export function PaperInfoPanel({ paper, focusCitationToken = 0, translationMode = "original", onTranslationModeChange }: {
+export function PaperInfoPanel({ paper, focusCitationToken = 0, focusAudioToken = 0, audioGuide, translationMode = "original", onTranslationModeChange }: {
   paper: KnowledgePaperDetail; focusCitationToken?: number; translationMode?: TranslationMode;
+  focusAudioToken?: number; audioGuide?: ReactNode;
   onTranslationModeChange?: (mode: TranslationMode) => void;
 }) {
   const citationSectionRef = useRef<HTMLElement>(null);
+  const audioGuideRef = useRef<HTMLElement>(null);
   const doiUrl = paperDoiUrl(paper.doi);
   const stats = [
     { label: "被引用", value: paper.citationCount },
@@ -30,6 +32,10 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0, translationMode 
   useEffect(() => {
     if (focusCitationToken > 0) citationSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [focusCitationToken]);
+
+  useEffect(() => {
+    if (focusAudioToken > 0) audioGuideRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focusAudioToken]);
 
   return (
     <div aria-label="论文信息" className="min-h-full">
@@ -93,6 +99,8 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0, translationMode 
           {([ ["original", "原文"], ["translated", "中文"], ["bilingual", "双语"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={translationMode === mode} onClick={() => onTranslationModeChange(mode)} className="min-h-9 flex-1 rounded-md px-2 text-xs text-muted aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm">{label}</button>)}
         </div>
       </InfoSection>}
+
+      {audioGuide && <section ref={audioGuideRef} id="paper-audio-guide" className="scroll-mt-4 border-b border-line/70 px-4 py-4 last:border-b-0">{audioGuide}</section>}
     </div>
   );
 }

@@ -12,6 +12,9 @@ import { apiPath } from "@/clients/backend/http";
 import { cn } from "@/lib/utils";
 import { paperExternalUrl } from "@/lib/navigation/paper";
 import type { PaperSelectionContext } from "../paper-agent";
+import { PaperTranslationPopover } from "./paper-translation-popover";
+import type { PaperTranslationPopoverControls } from "./paper-translation-popover";
+import type { PaperTranslationResult } from "../paper-translation";
 
 const PdfDocumentView = dynamic(
   () => import("./pdf-document-view").then((module) => module.PdfDocumentView),
@@ -66,6 +69,10 @@ export function PaperPdfViewer({
   onTranslateSelection,
   targetSelection,
   onSelectionLocated,
+  translationSelection,
+  translation,
+  onExpandTranslation,
+  onCloseTranslation,
 }: {
   paperId: string;
   pdfUrl: string | null;
@@ -79,6 +86,10 @@ export function PaperPdfViewer({
   onTranslateSelection?: (selection: PaperSelectionContext) => void;
   targetSelection: PaperSelectionContext | null;
   onSelectionLocated: () => void;
+  translationSelection: PaperSelectionContext | null;
+  translation: PaperTranslationPopoverControls;
+  onExpandTranslation: (result: PaperTranslationResult) => void;
+  onCloseTranslation: () => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
   const [state, setState] = useState<ViewerState>(() => {
@@ -89,6 +100,7 @@ export function PaperPdfViewer({
   const [contentWidth, setContentWidth] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
   const contentRef = useRef<HTMLDivElement>(null);
+  const readerRef = useRef<HTMLElement>(null);
   const pdfPath = apiPath(
     `/paper-resource/pdf?paperId=${encodeURIComponent(paperId)}`,
   );
@@ -161,6 +173,7 @@ export function PaperPdfViewer({
 
   return (
     <section
+      ref={readerRef}
       aria-label={`${title} PDF 阅读区`}
       className="flex h-full min-h-0 flex-col overflow-hidden bg-chip/60"
     >
@@ -215,6 +228,13 @@ export function PaperPdfViewer({
           <p className="px-5 text-xs">可继续阅读摘要与元信息，或通过 DOI 访问论文主页。</p>
         </StatePanel>
       )}
+      <PaperTranslationPopover
+        selection={translationSelection}
+        controls={translation}
+        readerRef={readerRef}
+        onExpand={onExpandTranslation}
+        onClose={onCloseTranslation}
+      />
     </section>
   );
 }

@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_resource, private_papers, profile, recommendations, settings, stats
+from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_audio_guide, paper_resource, private_papers, profile, recommendations, settings, stats
 from app.core.logging import configure_logging, http_logging_middleware, log_exception, request_duration_ms
 from app.core.errors import BusinessError, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE
 from app.core.responses import fail
@@ -49,6 +49,7 @@ for router in (
     discovery.router,
     knowledge.papers_router,
     paper_annotations.router,
+    paper_audio_guide.router,
     collections.router,
     interactions.router,
     history.router,

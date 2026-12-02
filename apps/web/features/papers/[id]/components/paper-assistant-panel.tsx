@@ -19,13 +19,14 @@ const PAPER_PROMPTS = [
   { icon: FlaskConical, text: "作者采用了什么方法？" },
   { icon: Flag, text: "这篇论文的主要结论是什么？" },
 ];
+const PRESET_TRANSLATION_LANGUAGES = ["中文（简体）", "English", "日本語"];
 
 export type PaperTranslationControls = {
   selection: PaperSelectionContext | null; onClearSelection: () => void;
   result: PaperTranslationResult | null; status: TranslationStatus; error: string | null;
   targetLanguage: string; setTargetLanguage: (language: string) => void;
   translate: (input: { sourceText: string; targetLanguage: string; source: "selection" | "abstract"; selection?: PaperSelectionContext }) => Promise<void>;
-  cancel: () => void; onExpand: () => void; onSaved: () => void;
+  cancel: () => void; onExpand: (result: PaperTranslationResult) => void; onSaved: () => void;
   onLocateSelection: (selection: PaperSelectionContext) => void;
   activeKey: string | null;
   getCached: (sourceText: string, language?: string, selection?: PaperSelectionContext) => PaperTranslationResult | null;
@@ -40,6 +41,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
   const { userId, create } = usePaperAnnotations();
   const { requireAuth } = useAuth();
   const [customLanguage, setCustomLanguage] = useState("");
+  const [customLanguageOpen, setCustomLanguageOpen] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const selectionTranslationKey = translation.selection
     ? JSON.stringify([paper.id, paperTranslationCacheKey(translation.selection.selectedText, translation.targetLanguage, translation.selection)])
@@ -71,6 +73,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
     const selection = selectionForQuestion;
     void send(question, selection ?? undefined);
     if (selection) onRemoveQuestionSelection();
+    if (translation.selection) translation.onClearSelection();
   };
 
   return (
@@ -137,8 +140,8 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
         {translation.selection && <div className="mb-2 space-y-2 rounded-xl border border-line bg-background p-3">
           <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[11px] font-medium text-primary">选段翻译 · 第 {translation.selection.pageNumber} 页</p><p className="mt-1 line-clamp-2 break-words text-xs leading-5 text-muted">{translation.selection.selectedText}</p></div><button type="button" aria-label="关闭翻译选段" onClick={translation.onClearSelection} className="rounded p-1 text-muted hover:bg-chip"><X className="size-4" /></button></div>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="翻译目标语言" value={["中文（简体）", "English", "日本語"].includes(translation.targetLanguage) ? translation.targetLanguage : "custom"} onChange={(event) => { const next = event.target.value; if (next === "custom") { setCustomLanguage(""); translation.setTargetLanguage(""); } else translation.setTargetLanguage(next); }} className="min-h-9 rounded-md border border-line bg-card px-2 text-xs"><option>中文（简体）</option><option>English</option><option>日本語</option><option value="custom">自定义语言…</option></select>
-            {(!["中文（简体）", "English", "日本語"].includes(translation.targetLanguage)) && <input aria-label="自定义目标语言" value={customLanguage || translation.targetLanguage} maxLength={80} onChange={(event) => { setCustomLanguage(event.target.value); translation.setTargetLanguage(event.target.value); }} placeholder="输入目标语言" className="min-h-9 min-w-0 flex-1 rounded-md border border-line bg-card px-2 text-xs" />}
+            <select aria-label="翻译目标语言" value={customLanguageOpen || !PRESET_TRANSLATION_LANGUAGES.includes(translation.targetLanguage) ? "custom" : translation.targetLanguage} onChange={(event) => { const next = event.target.value; if (next === "custom") { setCustomLanguageOpen(true); setCustomLanguage(PRESET_TRANSLATION_LANGUAGES.includes(translation.targetLanguage) ? "" : translation.targetLanguage); } else { setCustomLanguageOpen(false); translation.setTargetLanguage(next); } }} className="min-h-9 rounded-md border border-line bg-card px-2 text-xs"><option>中文（简体）</option><option>English</option><option>日本語</option><option value="custom">自定义语言…</option></select>
+            {(customLanguageOpen || !PRESET_TRANSLATION_LANGUAGES.includes(translation.targetLanguage)) && <><input aria-label="自定义目标语言" value={customLanguage || (!PRESET_TRANSLATION_LANGUAGES.includes(translation.targetLanguage) ? translation.targetLanguage : "")} maxLength={80} onChange={(event) => setCustomLanguage(event.target.value)} placeholder="输入目标语言" className="min-h-9 min-w-0 flex-1 rounded-md border border-line bg-card px-2 text-xs" />{customLanguageOpen && <button type="button" disabled={!customLanguage.trim()} onClick={() => { const language = customLanguage.trim().slice(0, 80); translation.setTargetLanguage(language); setCustomLanguage(language); setCustomLanguageOpen(false); if (translation.selection) void translation.translate({ sourceText: translation.selection.selectedText, targetLanguage: language, source: "selection", selection: translation.selection }); }} className="min-h-9 rounded-md border border-line px-2 text-xs disabled:opacity-50">应用</button>}</>}
             <button type="button" disabled={!translation.targetLanguage.trim() || selectionStatus === "loading" || selectionStatus === "streaming"} onClick={() => { setSaveStatus(null); void translation.translate({ sourceText: translation.selection!.selectedText, targetLanguage: translation.targetLanguage, source: "selection", selection: translation.selection! }); }} className="min-h-9 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-50">{selectionStatus === "loading" || selectionStatus === "streaming" ? "正在翻译…" : selectionStatus === "error" ? "重试翻译" : "开始翻译"}</button>
             {(selectionStatus === "loading" || selectionStatus === "streaming") && <button type="button" onClick={translation.cancel} className="min-h-9 rounded-md border border-line px-3 text-xs">取消</button>}
           </div>
@@ -146,7 +149,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
           {activeSelectionTranslation && <div className="space-y-2 border-t border-line pt-2">
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文 · AI 生成</span><button type="button" disabled={!selectionTranslationCompleted} onClick={() => void navigator.clipboard.writeText(activeSelectionTranslation.translatedText).then(() => setSaveStatus("译文已复制")).catch(() => setSaveStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary disabled:opacity-50"><Copy className="size-3.5" />复制</button></div>
             <LatexRenderer content={activeSelectionTranslation.translatedText} aria-label="选段译文" className="text-sm leading-6 text-ink-2" />
-            <div className="flex flex-wrap gap-2"><button type="button" disabled={!selectionTranslationCompleted} onClick={translation.onExpand} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">展开阅读</button><button type="button" disabled={!selectionTranslationCompleted} onClick={() => { if (!userId) { requireAuth({ notice: "登录后可将译文保存为论文笔记" }); return; } void create(translationAnnotationInput(translation.selection!, activeSelectionTranslation.translatedText)).then(() => { setSaveStatus("译文已保存到笔记"); translation.onSaved(); }).catch((reason) => setSaveStatus(reason instanceof Error ? reason.message : "保存笔记失败")); }} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">保存为笔记</button></div>
+            <div className="flex flex-wrap gap-2"><button type="button" disabled={!selectionTranslationCompleted} onClick={() => translation.onExpand(activeSelectionTranslation)} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">展开阅读</button><button type="button" disabled={!selectionTranslationCompleted} onClick={() => { if (!userId) { requireAuth({ notice: "登录后可将译文保存为论文笔记" }); return; } void create(translationAnnotationInput(translation.selection!, activeSelectionTranslation.translatedText)).then(() => { setSaveStatus("译文已保存到笔记"); translation.onSaved(); }).catch((reason) => setSaveStatus(reason instanceof Error ? reason.message : "保存笔记失败")); }} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">保存为笔记</button></div>
             {saveStatus && <p role="status" className="text-xs text-muted">{saveStatus}</p>}
           </div>}
         </div>}

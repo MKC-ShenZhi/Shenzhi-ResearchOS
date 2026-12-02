@@ -73,6 +73,13 @@ class AnnotationUpdateRequest(BaseModel):
             raise ValueError('at least one mutable field is required')
         return self
 
+    @field_validator('color', mode='before')
+    @classmethod
+    def reject_null_color(cls, value):
+        if value is None:
+            raise ValueError('color cannot be null')
+        return value
+
 
 class AnnotationItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)

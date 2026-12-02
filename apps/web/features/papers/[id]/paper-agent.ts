@@ -22,6 +22,14 @@ export function paperAgentRetryKey(question: string, selection?: PaperSelectionC
     pageNumber: selection.pageNumber,
     selectedText: selection.selectedText,
     documentFingerprint: selection.documentFingerprint,
+    anchor: {
+      prefix: selection.anchor.prefix,
+      suffix: selection.anchor.suffix,
+      pageWidth: selection.anchor.pageWidth,
+      pageHeight: selection.anchor.pageHeight,
+      rotation: selection.anchor.rotation,
+      rects: selection.anchor.rects,
+    },
   } : null;
   return JSON.stringify([question, identity]);
 }

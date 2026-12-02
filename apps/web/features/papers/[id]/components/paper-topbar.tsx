@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { ArrowLeft, Download, Network, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, Download, Focus, Headphones, Minimize2, Network, ZoomIn, ZoomOut } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Button } from "@/components/ui/button";
 import { apiPath } from "@/clients/backend/http";
@@ -35,6 +35,9 @@ export function PaperTopbar({
   viewerState,
   zoom,
   setZoom,
+  focusReading,
+  onToggleFocusReading,
+  onShowAudioGuide,
   actions,
   children,
 }: {
@@ -44,6 +47,9 @@ export function PaperTopbar({
   viewerState: ViewerState;
   zoom: number;
   setZoom: Dispatch<SetStateAction<number>>;
+  focusReading: boolean;
+  onToggleFocusReading: () => void;
+  onShowAudioGuide: () => void;
   /** 论文互动操作（点赞、收藏），与返回按钮同组显示在左侧。 */
   actions?: ReactNode;
   children: ReactNode;
@@ -118,6 +124,8 @@ export function PaperTopbar({
             <span className="mx-1 h-5 w-px shrink-0 bg-line" />
           </div>
         )}
+        {viewMode === "paper" && <Button type="button" variant="ghost" size="icon" aria-label={focusReading ? "退出专注阅读" : "专注阅读"} title={focusReading ? "退出专注阅读 (Esc)" : "专注阅读"} aria-pressed={focusReading} className={controlButtonClass} onClick={onToggleFocusReading}>{focusReading ? <Minimize2 /> : <Focus />}</Button>}
+        {viewMode === "paper" && focusReading && <Button type="button" variant="ghost" size="icon" aria-label="打开音频导读" title="打开音频导读" className={controlButtonClass} onClick={onShowAudioGuide}><Headphones /></Button>}
         <Link
           href={paperHref(paper.id, { mode: "preserve", returnTo, graph: true })}
           aria-label="关系图谱"

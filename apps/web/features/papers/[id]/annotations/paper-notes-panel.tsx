@@ -14,32 +14,47 @@ function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (it
   const [draft, setDraft] = useState(item.note_content ?? "");
   const [current, setCurrent] = useState(item);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error" | "conflict">("saved");
-  const pending = useRef<Promise<boolean> | null>(null);
+  const pending = useRef<Promise<unknown> | null>(null);
   const latest = useRef(draft);
   const currentRef = useRef(current);
   useEffect(() => { currentRef.current = current; }, [current]);
-  const save = async (): Promise<boolean> => {
-    if (pending.current) await pending.current;
-    if (latest.current === (currentRef.current.note_content ?? "")) return true;
-    const operation = (async () => {
-      setStatus("saving");
-      try {
-        const sent = latest.current;
-        const next = await update(currentRef.current, { note_content: sent });
-        currentRef.current = next;
-        setCurrent(next);
-        setStatus(latest.current === sent ? "saved" : "dirty");
-        return true;
-      } catch (reason) {
-        setStatus(reason instanceof ApiError && reason.code === 20008 ? "conflict" : "error");
-        return false;
-      } finally { /* the pending promise serializes writes */ }
-    })();
-    pending.current = operation;
-    const result = await operation;
-    if (pending.current === operation) pending.current = null;
-    return result;
+  const enqueue = <T,>(operation: () => Promise<T>): Promise<T> => {
+    const previous = pending.current ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(operation);
+    pending.current = next;
+    void next.finally(() => { if (pending.current === next) pending.current = null; }).catch(() => undefined);
+    return next;
   };
+  const persistDraft = async (): Promise<boolean> => {
+    if (latest.current === (currentRef.current.note_content ?? "")) return true;
+    setStatus("saving");
+    try {
+      const sent = latest.current;
+      const next = await update(currentRef.current, { note_content: sent });
+      currentRef.current = next;
+      setCurrent(next);
+      setStatus(latest.current === sent ? "saved" : "dirty");
+      return true;
+    } catch (reason) {
+      setStatus(reason instanceof ApiError && reason.code === 20008 ? "conflict" : "error");
+      return false;
+    }
+  };
+  const save = () => enqueue(persistDraft);
+  const changeColor = (color: AnnotationColor) => enqueue(async () => {
+    if (!(await persistDraft())) return;
+    try {
+      const next = await update(currentRef.current, { color });
+      currentRef.current = next;
+      setCurrent(next);
+      setStatus("saved");
+    } catch (reason) { setStatus(reason instanceof ApiError && reason.code === 20008 ? "conflict" : "error"); }
+  });
+  const deleteItem = () => enqueue(async () => {
+    if (!(await persistDraft())) return;
+    try { await remove(currentRef.current); }
+    catch (reason) { setStatus(reason instanceof ApiError && reason.code === 20008 ? "conflict" : "error"); }
+  });
   const reloadServer = async () => {
     if (!userId) return;
     try {
@@ -67,7 +82,7 @@ function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (it
     {changedPdf && <p className="text-xs text-muted">PDF 版本未知或已变化，标注位置待确认</p>}
     {item.kind === "note" && <textarea aria-label="批注内容" value={draft} maxLength={20000} onChange={(event) => { latest.current = event.target.value; setDraft(event.target.value); setStatus("dirty"); }} onBlur={() => void save()} className="min-h-20 w-full rounded-md border border-line bg-card p-2 text-ink" />}
     {(status === "error" || status === "conflict") && <div role="alert" className="flex gap-2 text-xs text-danger"><span>{status === "conflict" ? "其他位置已更新；本地草稿仍在此页。" : "保存失败，内容仍在此页。"}</span>{status === "error" && <button type="button" onClick={() => void save()}>重试</button>}{status === "conflict" && <button type="button" onClick={() => void reloadServer()}>载入服务端内容</button>}<button type="button" onClick={() => void navigator.clipboard.writeText(draft)}>复制内容</button></div>}
-    <div className="flex items-center gap-2"><select aria-label="标注颜色" value={current.color} onChange={(event) => { void save().then((saved) => { if (!saved) return; return update(currentRef.current, { color: event.target.value as AnnotationColor }).then((next) => { currentRef.current = next; setCurrent(next); }); }).catch(() => setStatus("error")); }}>{colors.map((color) => <option key={color} value={color}>{color}</option>)}</select><button type="button" className="text-danger" onClick={() => { if (!window.confirm("删除这条标注？")) return; void save().then((saved) => { if (saved) return remove(currentRef.current); }).catch(() => setStatus("error")); }}>删除</button></div>
+    <div className="flex items-center gap-2"><select aria-label="标注颜色" value={current.color} onChange={(event) => { void changeColor(event.target.value as AnnotationColor); }}>{colors.map((color) => <option key={color} value={color}>{color}</option>)}</select><button type="button" className="text-danger" onClick={() => { if (!window.confirm("删除这条标注？")) return; void deleteItem(); }}>删除</button></div>
   </article>;
 }
 

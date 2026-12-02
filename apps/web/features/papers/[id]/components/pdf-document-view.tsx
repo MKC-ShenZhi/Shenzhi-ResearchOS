@@ -239,21 +239,21 @@ export function PdfDocumentView({
   }, [targetSelection, readyTextPages, visiblePageCount, scrollRootRef, onSelectionLocated]);
 
   useEffect(() => {
-    if (!targetPage || targetPage > visiblePageCount) return;
+    if (!targetPage || targetPage > visiblePageCount || !readyTextPages[targetPage]) return;
     const root = scrollRootRef.current;
     const frame = Array.from(root?.querySelectorAll<HTMLElement>("[data-pdf-page-number]") ?? []).find((node) => node.dataset.pdfPageNumber === String(targetPage));
-    if (!frame) return;
-    const timer = window.setTimeout(() => {
+    if (!root || !frame || !frame.querySelector(".textLayer")) return;
+    const animation = window.requestAnimationFrame(() => {
       const rect = targetItem?.anchor.rects[0];
       const matches = Boolean(targetItem?.document_fingerprint && targetItem.document_fingerprint === fingerprintRef.current);
       frame.scrollIntoView({ block: "start", behavior: "smooth" });
-      if (rect && matches) root?.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
+      if (rect && matches) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
       frame.classList.add("outline", "outline-2", "outline-primary");
       window.setTimeout(() => frame.classList.remove("outline", "outline-2", "outline-primary"), 1800);
       clearLocation();
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [targetPage, targetItem, visiblePageCount, scrollRootRef, clearLocation]);
+    });
+    return () => window.cancelAnimationFrame(animation);
+  }, [targetPage, targetItem, visiblePageCount, readyTextPages, scrollRootRef, clearLocation]);
 
   const handleFirstPageReady = useCallback(() => {
     if (firstReadyFileRef.current === file) return;
@@ -266,7 +266,7 @@ export function PdfDocumentView({
   useEffect(() => {
     lastReadyRef.current = false;
     reachedEndRef.current = false;
-    const timer = window.setTimeout(() => { setSelection(null); setFingerprint(null); }, 0);
+    const timer = window.setTimeout(() => { setSelection(null); setReadyTextPages({}); setFingerprint(null); }, 0);
     return () => window.clearTimeout(timer);
   }, [file, setFingerprint]);
 

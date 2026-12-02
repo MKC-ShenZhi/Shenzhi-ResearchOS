@@ -8,7 +8,7 @@ type Undo = { kind: "created"; item: AnnotationItem } | { kind: "deleted"; item:
 type Context = {
   userId: string | null; paperId: string; fingerprint: string | null; setFingerprint: (value: string | null) => void;
   recentColor: AnnotationColor; setRecentColor: (value: AnnotationColor) => void;
-  create: (input: AnnotationCreate) => Promise<AnnotationItem>;
+  create: (input: AnnotationCreate, authenticatedUserId?: string) => Promise<AnnotationItem>;
   update: (item: AnnotationItem, changes: Omit<AnnotationUpdate, "expected_version">) => Promise<AnnotationItem>;
   remove: (item: AnnotationItem) => Promise<void>;
   undo: () => Promise<void>; canUndo: boolean;
@@ -48,13 +48,17 @@ export function PaperAnnotationsProvider({ userId, paperId, children }: { userId
       client.invalidateQueries({ queryKey: ["paper-annotation-overlay", userId, paperId, pageNumber] }),
     ]);
   }, [client, userId, paperId]);
-  const create = useCallback(async (input: AnnotationCreate) => {
-    if (!userId) throw new Error("请先登录");
-    const item = await createPaperAnnotation(userId, paperId, input);
+  const create = useCallback(async (input: AnnotationCreate, authenticatedUserId?: string) => {
+    const ownerId = authenticatedUserId ?? userId;
+    if (!ownerId || (userId && authenticatedUserId && userId !== authenticatedUserId)) throw new Error("登录状态已变化，请重试");
+    const item = await createPaperAnnotation(ownerId, paperId, input);
     setUndoItem({ kind: "created", item });
-    await refresh(item.page_number);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["paper-annotations", ownerId, paperId] }),
+      client.invalidateQueries({ queryKey: ["paper-annotation-overlay", ownerId, paperId, item.page_number] }),
+    ]);
     return item;
-  }, [userId, paperId, refresh]);
+  }, [client, userId, paperId]);
   const update = useCallback(async (item: AnnotationItem, changes: Omit<AnnotationUpdate, "expected_version">) => {
     if (!userId) throw new Error("请先登录");
     const next = await updatePaperAnnotation(userId, paperId, item.id, { expected_version: item.version, ...changes });
@@ -71,11 +75,14 @@ export function PaperAnnotationsProvider({ userId, paperId, children }: { userId
   const undo = useCallback(async () => {
     if (!userId || !undoItem) return;
     if (undoItem.kind === "created") await deletePaperAnnotation(userId, paperId, undoItem.item.id, undoItem.item.version);
-    if (undoItem.kind === "deleted") await createPaperAnnotation(userId, paperId, undoItem.item);
+    if (undoItem.kind === "deleted") {
+      const { page_number, kind, selected_text, note_content, color, document_fingerprint, anchor } = undoItem.item;
+      await create({ page_number, kind, selected_text, note_content, color, document_fingerprint, anchor });
+    }
     if (undoItem.kind === "updated") await updatePaperAnnotation(userId, paperId, undoItem.item.id, { expected_version: undoItem.item.version, color: undoItem.oldColor, note_content: undoItem.oldNote });
     await refresh(undoItem.item.page_number);
     setUndoItem(null);
-  }, [userId, paperId, undoItem, refresh]);
+  }, [userId, paperId, undoItem, refresh, create]);
   const value = useMemo(() => ({ userId, paperId, fingerprint, setFingerprint, recentColor, setRecentColor: chooseColor, create, update, remove, undo, canUndo: undoItem !== null, targetItem, requestLocation: setTargetItem, clearLocation: () => setTargetItem(null) }), [userId, paperId, fingerprint, recentColor, chooseColor, create, update, remove, undo, undoItem, targetItem]);
   return <AnnotationContext.Provider value={value}>{children}</AnnotationContext.Provider>;
 }

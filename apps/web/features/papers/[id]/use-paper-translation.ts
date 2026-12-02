@@ -75,8 +75,25 @@ export function usePaperTranslation(paperId: string) {
         onToolEnd: () => {},
         onResult: (response) => {
           if (abortRef.current !== controller || controller.signal.aborted) return;
-          const translatedText = response.final_text?.trim() || streamed.trim();
-          if (!translatedText) throw new Error("Agent 没有返回译文");
+          const translatedText = response.final_text?.trim() || (response.status === "done" ? streamed.trim() : "");
+          if (response.status !== "done" || !translatedText) {
+            setResultEntry(null);
+            setStatus("error");
+            setErrorEntry({
+              paperId,
+              key,
+              error: response.status === "timeout"
+                ? "翻译超时，请重试"
+                : response.status === "stopped"
+                  ? "翻译已停止，请重试"
+                  : response.status === "awaiting_input"
+                    ? "Agent 需要额外输入，暂未生成完整译文"
+                    : response.status === "failed"
+                      ? "Agent 翻译失败，请重试"
+                      : "Agent 没有返回完整译文，请重试",
+            });
+            return;
+          }
           const next = { sourceText, translatedText, targetLanguage: language, selection: input.selection, source: input.source } satisfies PaperTranslationResult;
           cacheRef.current.set(key, next);
           setResultEntry({ paperId, result: next });

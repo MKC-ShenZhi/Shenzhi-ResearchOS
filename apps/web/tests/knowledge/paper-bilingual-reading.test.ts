@@ -32,8 +32,10 @@ test("展开译文使用独立视图，助手保留挂载且关闭后恢复原�
   assert.match(rightPanel, /<PaperAssistantPanel paper=\{paper\} selectionForQuestion=/);
   assert.match(rightPanel, /expandedTranslation \? "hidden"/);
   assert.match(rightPanel, /<PaperTranslationView translation=\{expandedTranslation\} onClose=\{onCloseTranslation\}/);
-  assert.match(detailPage, /setRightPanelTab\(previousRightPanelTabRef\.current\)/);
-  assert.match(detailPage, /setExpandedTranslation\(translation\.result\)/);
+  assert.match(detailPage, /expandedTranslationUiRef\.current = \{ rightPanelTab, mobilePanel, focusReading \}/);
+  assert.match(detailPage, /setRightPanelTab\(previous\.rightPanelTab\)/);
+  assert.match(detailPage, /setFocusReading\(previous\.focusReading\)/);
+  assert.match(detailPage, /setExpandedTranslation\(result\)/);
   assert.match(translationView, /原文对照/);
   assert.match(translationView, /仅译文/);
 });

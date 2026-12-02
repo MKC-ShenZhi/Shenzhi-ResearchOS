@@ -11,6 +11,9 @@ import { PaperNotesPanel } from "../annotations/paper-notes-panel";
 import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 import type { PaperSelectionContext } from "../paper-agent";
 import type { PaperTranslationResult, TranslationMode } from "../paper-translation";
+import { useAuth } from "@/components/auth/auth-provider";
+import { usePaperAudioGuide } from "../use-paper-audio-guide";
+import { PaperAudioGuidePanel } from "./paper-audio-guide-panel";
 
 const PANEL_TAB_CLASS =
   "relative min-w-0 flex-1 rounded-none px-1 py-0 after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:after:opacity-100";
@@ -36,6 +39,7 @@ export function PaperRightPanel({
   tab,
   onTabChange,
   focusCitationToken,
+  focusAudioToken,
   onLocate,
   selectionForQuestion,
   onRemoveQuestionSelection,
@@ -51,6 +55,7 @@ export function PaperRightPanel({
   tab: string;
   onTabChange: (tab: string) => void;
   focusCitationToken: number;
+  focusAudioToken: number;
   onLocate: (item: AnnotationItem) => void;
   selectionForQuestion: PaperSelectionContext | null;
   onRemoveQuestionSelection: () => void;
@@ -61,6 +66,9 @@ export function PaperRightPanel({
   onTranslationModeChange: (mode: TranslationMode) => void;
 }) {
   const id = useId();
+  const { session } = useAuth();
+  const userId = session?.user?.id ?? null;
+  const audioGuide = usePaperAudioGuide(paper, userId);
   const tabIds = {
     info: `${id}-tab-info`,
     assistant: `${id}-tab-assistant`,
@@ -95,7 +103,7 @@ export function PaperRightPanel({
           <button type="button" aria-label="返回论文阅读" onClick={onMobileClose} className="inline-flex size-9 shrink-0 self-center items-center justify-center rounded-lg text-muted hover:bg-primary-soft lg:hidden"><PanelRightClose className="size-[18px]" /></button>
         </div>
         <div id={panelIds.info} role="tabpanel" aria-labelledby={tabIds.info} hidden={tab !== "info"} className={tab === "info" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-          <PaperInfoPanel paper={paper} focusCitationToken={focusCitationToken} translationMode={translationMode} onTranslationModeChange={onTranslationModeChange} />
+          <PaperInfoPanel paper={paper} focusCitationToken={focusCitationToken} focusAudioToken={focusAudioToken} audioGuide={<PaperAudioGuidePanel guide={audioGuide} authenticated={Boolean(userId)} />} translationMode={translationMode} onTranslationModeChange={onTranslationModeChange} />
         </div>
         {/* Keep the assistant mounted while switching tabs to preserve its session/stream. */}
         <div id={panelIds.assistant} role="tabpanel" aria-labelledby={tabIds.assistant} hidden={tab !== "assistant"} className={tab === "assistant" ? "min-h-0 flex-1" : "hidden"}>
