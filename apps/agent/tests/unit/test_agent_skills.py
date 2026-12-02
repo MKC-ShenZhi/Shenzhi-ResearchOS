@@ -72,7 +72,7 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(skill.body, '技能正文')
 
     def test_invalid_skill_skipped_not_fatal(self):
-        """pi harness/skills.ts 口径：诊断是 warning，坏的跳过、好的照常装载。"""
+        """外部 vendor 根：坏的跳过、好的照常装载；第一方根：严格拒绝（直接抛 ValueError）。"""
         cases = [
             ('Name Mismatch', dict(dirname='other-dir')),          # name ≠ 目录名
             ('Bad Case', dict(name='Alpha')),
@@ -90,8 +90,35 @@ class StoreTests(unittest.TestCase):
                 name = kwargs.pop('name', 'alpha')
                 make_skill(root, name, **kwargs)
                 make_skill(root, 'healthy', description='正常技能')
-                store = SkillStore.load([SkillRoot(root, executable=True)])
-                self.assertEqual(store.names(), ['healthy'])  # 坏的被跳过，好的照常
+                vendor_store = SkillStore.load([SkillRoot(root, executable=False)])
+                self.assertEqual(vendor_store.names(), ['healthy'])  # vendor 坏的被跳过，好的照常
+                with self.assertRaises(ValueError):
+                    SkillStore.load([SkillRoot(root, executable=True)])  # 第一方严格失败
+
+    def test_first_party_malformed_dependencies_rejected_on_load(self):
+        deps_root = self.base / 'deps-root'
+        deps_root.mkdir()
+        directory = deps_root / 'bad-deps'
+        directory.mkdir()
+        (directory / 'SKILL.md').write_text(
+            '---\nname: bad-deps\ndescription: 非法依赖格式\ndependencies: tool:paper_search\n---\n\n正文',
+            encoding='utf-8',
+        )
+        with self.assertRaises(ValueError) as raised:
+            SkillStore.load([SkillRoot(deps_root, executable=True)])
+        self.assertIn('dependencies 格式无效', str(raised.exception))
+
+        opt_root = self.base / 'opt-deps-root'
+        opt_root.mkdir()
+        opt_dir = opt_root / 'bad-opt-deps'
+        opt_dir.mkdir()
+        (opt_dir / 'SKILL.md').write_text(
+            '---\nname: bad-opt-deps\ndescription: 非法可选依赖\noptional_dependencies: 123\n---\n\n正文',
+            encoding='utf-8',
+        )
+        with self.assertRaises(ValueError) as opt_raised:
+            SkillStore.load([SkillRoot(opt_root, executable=True)])
+        self.assertIn('optional_dependencies 格式无效', str(opt_raised.exception))
 
     def test_duplicate_names_skipped(self):
         """重名：先装载的胜出，后来者跳过并告警（pi 诊断口径，不炸装载）。"""
@@ -213,8 +240,8 @@ class StoreTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_broken_skill_isolated_in_every_root(self):
-        """坏技能只影响它自己：任何根都不因单个技能失效而整体失败（pi 同口径）。"""
+    def test_broken_skill_isolated_in_vendor_and_strict_in_first_party(self):
+        """外部 vendor 根：坏技能跳过；第一方根：严格拒绝并抛出 ValueError。"""
         tmp = tempfile.mkdtemp()
         try:
             root = Path(tmp)
@@ -223,10 +250,10 @@ class StoreTests(unittest.TestCase):
             bad.mkdir()
             (bad / 'SKILL.md').write_text('---\nname: mismatch\ndescription: d\n---\n正文',
                                           encoding='utf-8')
-            for executable in (False, True):
-                with self.subTest(executable=executable):
-                    store = SkillStore.load([SkillRoot(root, executable=executable)])
-                    self.assertEqual(store.names(), ['good'])
+            store = SkillStore.load([SkillRoot(root, executable=False)])
+            self.assertEqual(store.names(), ['good'])
+            with self.assertRaises(ValueError):
+                SkillStore.load([SkillRoot(root, executable=True)])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -308,6 +335,34 @@ class RuntimeSkillTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(results[1].is_error)
         self.assertIn('<skill name="alpha"', results[1].content)   # 正文照常返回
         self.assertIn('AAAA', results[1].content)
+
+    def test_default_store_reloads_when_references_or_scripts_change(self):
+        from unittest.mock import patch
+        from agent_app.extensions import skills as skills_mod
+
+        vendor_dir = self.base / 'vendor'
+        vendor_dir.mkdir(exist_ok=True)
+        make_skill(self.first, 'alpha', references={'guide.md': 'v1'})
+        with patch.object(skills_mod, 'BUILTIN_SKILLS_DIR', self.first), \
+                patch.object(skills_mod, 'VENDOR_SKILLS_DIR', vendor_dir):
+            skills_mod._store_cache.clear()
+            s1 = skills_mod.default_store()
+            d1 = s1.get('alpha').resource_content_digest
+            (self.first / 'alpha' / 'references' / 'guide.md').write_text('v2-updated', encoding='utf-8')
+            s2 = skills_mod.default_store()
+            d2 = s2.get('alpha').resource_content_digest
+            self.assertNotEqual(d1, d2)
+
+            scripts_dir = self.first / 'alpha' / 'scripts'
+            scripts_dir.mkdir()
+            (scripts_dir / 'helper.py').write_text('print(1)\n', encoding='utf-8')
+            s3 = skills_mod.default_store()
+            d3 = s3.get('alpha').resource_content_digest
+            self.assertNotEqual(d2, d3)
+
+            (scripts_dir / 'helper.py').unlink()
+            s4 = skills_mod.default_store()
+            self.assertEqual(s4.get('alpha').resource_content_digest, d2)
 
 
 if __name__ == '__main__':

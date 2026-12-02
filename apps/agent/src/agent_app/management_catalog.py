@@ -110,35 +110,47 @@ def _registered_tools(store):
             registration='conditional' if required else 'base',
             states=States(registered=observed('yes', 'api_tool_factory')),
         )
+    tool_owners: dict[str, str] = {tool_id: 'builtin' for tool_id in tools}
     owned_by_skill: dict[str, list[str]] = {}
     inspection_by_skill: dict[str, str] = {}
+    conflict_errors: dict[str, str] = {}
     for skill_name in store.names():
         skill = store.get(skill_name)
         if skill is None:
             continue
+        if not skill.executable:
+            inspection_by_skill[skill_name] = 'not_applicable'
+            continue
         static_specs, status = inspect_skill_tool_specs(skill)
         inspection_by_skill[skill_name] = status
         owned: list[str] = []
+        conflicts: list[str] = []
         for tool_name, description in static_specs:
             tool_id = 'tool:' + tool_name
+            if tool_id in tool_owners:
+                conflicts.append(f'{tool_id}（与 {tool_owners[tool_id]} 冲突）')
+                continue
+            tool_owners[tool_id] = 'skill:' + skill_name
             owned.append(tool_id)
-            if tool_id not in tools:
-                tools[tool_id] = Tool(
-                    tool_id=tool_id, name=tool_name, description=description,
-                    source='skill:' + skill_name, layer='skill_local', owner_skill=skill_name,
-                    used_by_skills=[], parameters_schema=None, schema_digest=None,
-                    capability_version=None, conditions=['skill:' + skill_name],
-                    registration='conditional',
-                    states=States(registered=observed('yes', 'api_skill_tool_static')),
-                )
-        if owned:
+            tools[tool_id] = Tool(
+                tool_id=tool_id, name=tool_name, description=description,
+                source='skill:' + skill_name, layer='skill_local', owner_skill=skill_name,
+                used_by_skills=[], parameters_schema=None, schema_digest=None,
+                capability_version=None, conditions=['skill:' + skill_name],
+                registration='conditional',
+                states=States(registered=observed('yes', 'api_skill_tool_static')),
+            )
+        if conflicts:
+            inspection_by_skill[skill_name] = 'failed'
+            conflict_errors[skill_name] = '专属工具命名冲突：' + '；'.join(conflicts)
+        elif owned:
             owned_by_skill[skill_name] = sorted(owned)
-    return tools, owned_by_skill, inspection_by_skill
+    return tools, owned_by_skill, inspection_by_skill, conflict_errors
 
 
 def tool_catalog():
     store = default_store()
-    tools, _, _ = _registered_tools(store)
+    tools, _, _, _ = _registered_tools(store)
     used_by: dict[str, set[str]] = {}
     for skill_name in store.names():
         skill = store.get(skill_name)
@@ -158,7 +170,7 @@ def tool_catalog():
 
 def skill_catalog():
     store = default_store()
-    tools, owned_by_skill, inspection_by_skill = _registered_tools(store)
+    tools, owned_by_skill, inspection_by_skill, conflict_errors = _registered_tools(store)
     registered_ids = set(tools)
     return {
         name: skill_summary(
@@ -166,12 +178,13 @@ def skill_catalog():
             registered_tool_ids=registered_ids,
             owned_tools=owned_by_skill.get(name, []),
             tool_inspection_status=inspection_by_skill.get(name, 'not_applicable'),
+            conflict_error=conflict_errors.get(name),
         )
         for name in store.names()
     }
 
 
-def skill_summary(skill, *, registered_tool_ids=None, owned_tools=None, tool_inspection_status=None):
+def skill_summary(skill, *, registered_tool_ids=None, owned_tools=None, tool_inspection_status=None, conflict_error=None):
     resources = []
     integrity, metadata = _skill_frontmatter(skill)
     if integrity == 'yes':
@@ -196,6 +209,9 @@ def skill_summary(skill, *, registered_tool_ids=None, owned_tools=None, tool_ins
     if integrity != 'yes':
         dependency_healthy = 'unknown'
         dependency_error = None
+    elif conflict_error is not None:
+        dependency_healthy = 'no'
+        dependency_error = f'{dependency_error}；{conflict_error}' if dependency_error else conflict_error
     elif dependency_error is not None:
         dependency_healthy = 'no'
     elif not dependencies:

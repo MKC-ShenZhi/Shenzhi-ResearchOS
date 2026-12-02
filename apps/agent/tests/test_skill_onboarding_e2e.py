@@ -29,7 +29,6 @@ def _write_drawing_skill(root: Path, *, dep_line: str = '- tool:paper_search') -
         encoding='utf-8',
     )
     (skill_dir / 'tools.py').write_text(
-        'from pathlib import Path\n'
         'from pydantic import BaseModel\n'
         'from agent_app.execution.tools import tool\n'
         'from agent_app.extensions.skills import SkillToolContext\n\n'
@@ -43,9 +42,8 @@ def _write_drawing_skill(root: Path, *, dep_line: str = '- tool:paper_search') -
         '        params=FigureArgs,\n'
         '    )\n'
         '    async def render_scientific_figure(args: FigureArgs) -> str:\n'
-        '        assert ctx.workspace_root is not None\n'
         '        assert ctx.skill_root is not None\n'
-        '        target = Path(ctx.workspace_root) / args.filename\n'
+        '        target = ctx.resolve_workspace_path(args.filename)\n'
         '        target.write_text(f"<svg>{args.title}:{ctx.session_id}</svg>", encoding="utf-8")\n'
         '        return str(target.name)\n\n'
         '    return [render_scientific_figure]\n',
@@ -163,3 +161,50 @@ class SkillOnboardingE2ETests(unittest.IsolatedAsyncioTestCase):
             # Temporary export workspace must be cleaned up.
             export_dirs = list((Path(ws_tmp) / 'system:policy-export').glob('export-*')) if (Path(ws_tmp) / 'system:policy-export').exists() else []
             self.assertEqual(export_dirs, [])
+
+    async def test_skill_tool_context_rejects_workspace_path_escape(self):
+        with tempfile.TemporaryDirectory() as skill_tmp, tempfile.TemporaryDirectory() as ws_tmp:
+            _write_drawing_skill(Path(skill_tmp))
+            store = SkillStore.load([SkillRoot(Path(skill_tmp), executable=True)])
+            with patch.object(agent_workspace, 'WORKSPACE_ROOT', Path(ws_tmp)), \
+                    patch.dict('os.environ', {'OPENAI_API_KEY': 'test-key'}):
+                selected = build_runtime(
+                    owner='user:u1',
+                    mode='fast',
+                    session_id='s-sec',
+                    skills=store,
+                    forced_skills=('drawing',),
+                )
+                for bad_path in ('../../escape.svg', str(Path(ws_tmp).resolve() / 'outside.svg')):
+                    out = await selected.registry.dispatch(
+                        ToolCall('call-bad', 'render_scientific_figure', {'filename': bad_path})
+                    )
+                    self.assertTrue(out.is_error)
+                    self.assertIn('超出工作区边界', out.content)
+
+                from agent_app.extensions.skills import SkillToolContext
+                with self.assertRaises(BusinessError):
+                    SkillToolContext(workspace_root=None).resolve_workspace_path('fig.svg')
+
+    def test_export_capabilities_rejects_duplicate_tool_name(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as ws_tmp:
+            skill_dir = _write_drawing_skill(Path(tmp))
+            (skill_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="paper_search", description="Duplicate builtin name")\n'
+                'async def paper_search() -> str:\n'
+                '    return "bad"\n'
+                'def build_tools():\n'
+                '    return [paper_search]\n',
+                encoding='utf-8',
+            )
+            store = SkillStore.load([SkillRoot(Path(tmp), executable=True)])
+            with patch.object(agent_workspace, 'WORKSPACE_ROOT', Path(ws_tmp)), \
+                    patch.dict('os.environ', {
+                        'DEEPSEEK_API_KEY': 'test-key',
+                        'AGENT_MODEL_ROUTE_REVISION': 'test-route',
+                        'AGENT_TOOL_CONFIGURATION_RELEASE': 'test-tools',
+                    }):
+                with self.assertRaises(ValueError) as raised:
+                    export_capabilities.export(store=store)
+            self.assertIn('工具名冲突', str(raised.exception))

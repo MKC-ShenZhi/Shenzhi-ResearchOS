@@ -66,6 +66,27 @@ class SkillToolContext:
     mode: str = 'fast'
     skill_root: Path | None = None
 
+    def resolve_workspace_path(self, path: str) -> Path:
+        """Resolve a path inside the session workspace, rejecting traversal or escapes."""
+        if self.workspace_root is None:
+            raise BusinessError(20001, '当前会话未挂载工作区，无法访问工作区文件')
+        if not isinstance(path, str) or not path.strip():
+            raise BusinessError(20004, '工作区文件路径不能为空')
+        from agent_app.extensions.workspace import Workspace
+        return Workspace(self.workspace_root).resolve(path)
+
+    def resolve_skill_path(self, path: str) -> Path:
+        """Resolve a path inside this skill's own directory, rejecting escapes."""
+        if self.skill_root is None:
+            raise BusinessError(20001, '技能根目录未设置')
+        if not isinstance(path, str) or not path.strip():
+            raise BusinessError(20004, '技能文件路径不能为空')
+        root = self.skill_root.resolve()
+        candidate = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        if root not in candidate.parents and candidate != root:
+            raise BusinessError(20004, f'路径超出技能目录边界: {path}')
+        return candidate
+
 
 @dataclass(frozen=True)
 class SkillRoot:
@@ -113,10 +134,13 @@ def _name_problems(name: str, dirname: str) -> list[str]:
     return problems
 
 
-def _parse_dep_tuple(raw: Any) -> tuple[str, ...]:
+def _validate_dep_list(front: dict[str, Any], key: str) -> tuple[tuple[str, ...], str | None]:
+    if key not in front or front[key] is None:
+        return (), None
+    raw = front[key]
     if isinstance(raw, list) and all(isinstance(item, str) and item.strip() for item in raw):
-        return tuple(item.strip() for item in raw)
-    return ()
+        return tuple(item.strip() for item in raw), None
+    return (), f'{key} 格式无效：必须为非空字符串列表（如 tool:paper_search）'
 
 
 def _load_skill(directory: Path, executable: bool) -> Skill:
@@ -128,6 +152,8 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
     description = front.get('description') if isinstance(front.get('description'), str) else ''
     raw_label = front.get('label') if isinstance(front.get('label'), str) else front.get('title')
     label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else None
+    deps, deps_err = _validate_dep_list(front, 'dependencies')
+    opt_deps, opt_err = _validate_dep_list(front, 'optional_dependencies')
     errors = []
     if not name:
         errors.append('frontmatter 缺少 name')
@@ -139,6 +165,10 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
         errors.append(f'description 超过 {MAX_DESCRIPTION_CHARS} 字符')
     if len(body) > MAX_BODY_CHARS:
         errors.append(f'正文超过 {MAX_BODY_CHARS} 字符')
+    if deps_err:
+        errors.append(deps_err)
+    if opt_err:
+        errors.append(opt_err)
     if errors:
         raise ValueError(f'技能 {directory} 无效：' + '；'.join(errors))
     if controlled_resource_digest(directory) != resource_digest:
@@ -148,8 +178,8 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
                  disable_model_invocation=front.get('disable-model-invocation') is True,
                  resource_content_digest=resource_digest,
                  label=label,
-                 dependencies=_parse_dep_tuple(front.get('dependencies')),
-                 optional_dependencies=_parse_dep_tuple(front.get('optional_dependencies')))
+                 dependencies=deps,
+                 optional_dependencies=opt_deps)
 
 
 def _import_module(module_name: str, path: Path):
@@ -196,9 +226,13 @@ class SkillStore:
                 try:
                     loaded = _load_skill(directory, root.executable)
                 except ValueError as exc:
+                    if root.executable:
+                        raise
                     logger.warning('技能校验失败，已跳过: %s', exc)
                     continue
                 if loaded.name in skills:
+                    if root.executable and skills[loaded.name].executable:
+                        raise ValueError(f'第一方技能名冲突: {loaded.name}（{loaded.path} 与 {skills[loaded.name].path}）')
                     logger.warning('技能名冲突，已跳过: %s（%s 与 %s）', loaded.name,
                                    loaded.path, skills[loaded.name].path)
                     continue
@@ -326,30 +360,115 @@ def _call_target_name(func: ast.AST) -> str | None:
     return None
 
 
-def _has_nonempty_return(node: ast.AST) -> bool:
-    """Return True if a function body contains a non-empty return statement without crossing nested scopes."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+def _extract_tool_call_spec(call: ast.Call) -> tuple[str, str] | None:
+    target = _call_target_name(call.func)
+    if target not in ('tool', 'FunctionTool'):
+        return None
+    kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+    name = _const_str(kwargs.get('name'))
+    if name is None and target == 'FunctionTool' and call.args:
+        name = _const_str(call.args[0])
+    if not name or not TOOL_NAME.match(name):
+        return None
+    desc = _const_str(kwargs.get('description'))
+    if desc is None and target == 'FunctionTool' and len(call.args) >= 2:
+        desc = _const_str(call.args[1])
+    return name, (desc or '').strip()
+
+
+def _collect_tool_bindings(stmts: Sequence[ast.stmt], bindings: dict[str, tuple[str, str]]) -> None:
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in stmt.decorator_list:
+                if isinstance(dec, ast.Call):
+                    spec = _extract_tool_call_spec(dec)
+                    if spec is not None:
+                        bindings[stmt.name] = spec
+                        break
+        elif isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call):
+            spec = _extract_tool_call_spec(stmt.value)
+            if spec is not None:
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = spec
+
+
+def _resolve_returned_tools(
+    expr: ast.AST | None,
+    bindings: dict[str, tuple[str, str]],
+    list_bindings: dict[str, list[tuple[str, str]]],
+) -> list[tuple[str, str]] | None:
+    if expr is None:
+        return None
+    if isinstance(expr, ast.Name) and expr.id in list_bindings:
+        return list(list_bindings[expr.id])
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        resolved: list[tuple[str, str]] = []
+        for elem in expr.elts:
+            if isinstance(elem, ast.Name) and elem.id in bindings:
+                resolved.append(bindings[elem.id])
+            elif isinstance(elem, ast.Call):
+                spec = _extract_tool_call_spec(elem)
+                if spec is None:
+                    return None
+                resolved.append(spec)
+            else:
+                return None
+        return resolved if resolved else None
+    return None
+
+
+def _collect_build_tools_returns(
+    stmts: Sequence[ast.stmt],
+    bindings: dict[str, tuple[str, str]],
+    list_bindings: dict[str, list[tuple[str, str]]],
+    returns: list[list[tuple[str, str]] | None],
+) -> None:
+    _collect_tool_bindings(stmts, bindings)
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        if isinstance(child, ast.Return):
-            val = child.value
-            if val is None or (isinstance(val, ast.Constant) and not val.value):
-                continue
-            if isinstance(val, (ast.List, ast.Tuple, ast.Set)) and len(val.elts) == 0:
-                continue
-            if isinstance(val, ast.Dict) and len(val.keys) == 0:
-                continue
-            return True
-        if _has_nonempty_return(child):
-            return True
-    return False
-
-
-def _has_build_tools_factory(tree: ast.Module) -> bool:
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == 'build_tools':
-            return _has_nonempty_return(node)
-    return False
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            var_name = stmt.targets[0].id
+            if isinstance(stmt.value, (ast.List, ast.Tuple)):
+                resolved = _resolve_returned_tools(stmt.value, bindings, list_bindings)
+                if resolved is not None:
+                    list_bindings[var_name] = resolved
+                elif len(stmt.value.elts) == 0:
+                    list_bindings[var_name] = []
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr == 'append'
+            and isinstance(stmt.value.func.value, ast.Name)
+            and len(stmt.value.args) == 1
+        ):
+            target_list = stmt.value.func.value.id
+            if target_list in list_bindings:
+                arg = stmt.value.args[0]
+                if isinstance(arg, ast.Name) and arg.id in bindings:
+                    list_bindings[target_list].append(bindings[arg.id])
+                elif isinstance(arg, ast.Call):
+                    spec = _extract_tool_call_spec(arg)
+                    if spec is not None:
+                        list_bindings[target_list].append(spec)
+                    else:
+                        list_bindings.pop(target_list, None)
+                else:
+                    list_bindings.pop(target_list, None)
+        elif isinstance(stmt, ast.Return):
+            returns.append(_resolve_returned_tools(stmt.value, bindings, list_bindings))
+        elif isinstance(stmt, ast.If):
+            _collect_build_tools_returns(stmt.body, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
+            _collect_build_tools_returns(stmt.orelse, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
+        elif isinstance(stmt, (ast.For, ast.While, ast.With, ast.AsyncWith, ast.Try)):
+            for attr in ('body', 'orelse', 'finalbody'):
+                block = getattr(stmt, attr, None)
+                if isinstance(block, list):
+                    _collect_build_tools_returns(block, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
+            for handler in getattr(stmt, 'handlers', ()):
+                _collect_build_tools_returns(handler.body, dict(bindings), {k: list(v) for k, v in list_bindings.items()}, returns)
 
 
 def inspect_skill_tool_specs(
@@ -358,9 +477,8 @@ def inspect_skill_tool_specs(
     """Read-only static AST scan of first-party `tools.py` for management catalogs.
 
     Never imports or executes module code so read-only management endpoints
-    preserve zero-code-execution isolation. Returns `(specs, status)` where
-    `status='failed'` distinguishes syntax/IO errors, missing `build_tools()`,
-    or unrecognized dynamic definitions from skills that genuinely have no `tools.py`.
+    preserve zero-code-execution isolation. Only reports tools statically
+    confirmed to be returned by `build_tools()`.
     """
     if not skill.executable:
         return [], 'not_applicable'
@@ -376,27 +494,29 @@ def inspect_skill_tool_specs(
         tree = ast.parse(resolved.read_text(encoding='utf-8'))
     except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return [], 'failed'
-    if not _has_build_tools_factory(tree):
+
+    build_fn = next(
+        (node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'build_tools'),
+        None,
+    )
+    if build_fn is None:
         return [], 'failed'
+
+    bindings: dict[str, tuple[str, str]] = {}
+    _collect_tool_bindings(tree.body, bindings)
+    returns: list[list[tuple[str, str]] | None] = []
+    _collect_build_tools_returns(build_fn.body, bindings, {}, returns)
+    if not returns or any(ret is None for ret in returns):
+        return [], 'failed'
+
     found: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        target = _call_target_name(node.func)
-        if target not in ('tool', 'FunctionTool'):
-            continue
-        kwargs = {kw.arg: kw.value for kw in node.keywords if kw.arg}
-        name = _const_str(kwargs.get('name'))
-        if name is None and target == 'FunctionTool' and node.args:
-            name = _const_str(node.args[0])
-        if not name or not TOOL_NAME.match(name) or name in seen:
-            continue
-        desc = _const_str(kwargs.get('description'))
-        if desc is None and target == 'FunctionTool' and len(node.args) >= 2:
-            desc = _const_str(node.args[1])
-        seen.add(name)
-        found.append((name, (desc or '').strip()))
+    for ret in returns:
+        assert ret is not None
+        for name, desc in ret:
+            if name not in seen:
+                seen.add(name)
+                found.append((name, desc))
     if not found:
         return [], 'failed'
     return found, 'ok'
@@ -538,23 +658,29 @@ def _vendor_config() -> tuple[tuple[str, ...], bool]:
 
 
 def _content_signature(roots: Sequence[SkillRoot]) -> tuple:
-    """技能目录内容签名：每个 SKILL.md 的路径+mtime+大小，以及 tools.py 的存在性。
-    只做轻量 stat（不读文件、不 exec 模块），每次取 store 都能负担。"""
+    """技能目录全量受控资源签名：覆盖 SKILL.md、tools.py、references/ 与 scripts/。"""
     signature = []
     for root in roots:
         if not root.path.is_dir():
             signature.append((str(root.path), 'missing'))
             continue
         for directory in sorted(_skill_directories(root.path)):
-            skill_md = directory / 'SKILL.md'
-            tools_py = directory / 'tools.py'
+            resolved_dir = directory.resolve()
+            entries: list[tuple[str, ...]] = []
             try:
-                stat = skill_md.stat()
-                marker = (directory.name, stat.st_mtime_ns, stat.st_size,
-                          tools_py.stat().st_mtime_ns if tools_py.is_file() else 0)
+                for path in sorted(resolved_dir.rglob('*')):
+                    relative = path.relative_to(resolved_dir)
+                    if any(part in ('__pycache__', '.git', '.venv') for part in relative.parts):
+                        continue
+                    if path.is_symlink() or not path.resolve().is_relative_to(resolved_dir):
+                        entries.append((relative.as_posix(), 'symlink'))
+                        continue
+                    if path.is_file():
+                        st = path.stat()
+                        entries.append((relative.as_posix(), str(st.st_mtime_ns), str(st.st_size)))
             except OSError:
-                marker = (directory.name, 'unreadable')
-            signature.append(marker)
+                entries.append(('__unreadable__',))
+            signature.append((directory.name, tuple(entries)))
     return tuple(signature)
 
 

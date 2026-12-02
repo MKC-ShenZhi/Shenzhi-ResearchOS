@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 from agent_app.errors import BusinessError
+from agent_app.execution.metering import skill_identity
 from agent_app.extensions.skills import default_store
 from agent_app.extensions.workspace import (
     cleanup_session_workspace, copy_session_workspace, create_workspace,
@@ -13,11 +14,12 @@ from agent_app.extensions.workspace import (
 )
 from agent_app.integrations.llm.resolver import load_registry
 from agent_contracts import (
-    AgentConfigWire, SessionFileReadResponseWire, WorkspaceClaimCommitResponseWire,
+    AgentConfigWire, AgentSkillConfigWire, SessionFileReadResponseWire, WorkspaceClaimCommitResponseWire,
     WorkspaceClaimPrepareResponseWire, WorkspaceClaimRequestWire,
     WorkspaceCreateRequestWire, WorkspaceCreateResponseWire,
     WorkspaceFileWriteRequestWire, WorkspaceFileWriteResponseWire,
 )
+from agent_contracts.canonical import digest
 
 
 async def agent_config() -> dict:
@@ -25,15 +27,27 @@ async def agent_config() -> dict:
         return AgentConfigWire(
             models=[{'value': 'demo/m1', 'label': 'Mock 演示（无模型调用）',
                      'provider': 'platform', 'enabled': True}], default_model='demo/m1',
-            skills=[{'name': 'deep-research', 'label': '深度研究',
-                     'description': 'Mock 演示报告，不执行真实研究'}],
+            skills=[AgentSkillConfigWire(
+                name='deep-research',
+                label='深度研究',
+                description='Mock 演示报告，不执行真实研究',
+                capability_version=None,
+            )],
         ).model_dump(mode='json')
     registry = load_registry()
     store = default_store()
-    skills = [{'name': skill.name, 'label': skill.label or skill.name, 'description': skill.description}
-              for name in store.names()
-              for skill in [store.get(name)]
-              if skill and not skill.disable_model_invocation]
+    skills = []
+    for name in store.names():
+        skill = store.get(name)
+        if not skill or skill.disable_model_invocation:
+            continue
+        version = digest(skill_identity(skill).model_dump(mode='json'))
+        skills.append(AgentSkillConfigWire(
+            name=skill.name,
+            label=skill.label or skill.name,
+            description=skill.description,
+            capability_version=version,
+        ))
     return AgentConfigWire(
         models=registry.public_models('agent'),
         default_model=registry.public_default('agent'), skills=skills,

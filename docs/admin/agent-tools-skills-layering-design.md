@@ -141,7 +141,6 @@ flowchart TB
    ```
 2. **`tools.py`**（可选，仅当需要该 Skill 专属工具时提供）：
    ```python
-   from pathlib import Path
    from pydantic import BaseModel
    from agent_app.execution.tools import tool
    from agent_app.extensions.skills import SkillToolContext
@@ -156,13 +155,15 @@ flowchart TB
            params=FigureArgs,
        )
        async def render_scientific_figure(args: FigureArgs) -> str:
-           target = Path(ctx.workspace_root) / args.filename
+           target = ctx.resolve_workspace_path(args.filename)
            ...
            return target.name
 
        return [render_scientific_figure]
    ```
-   > 规范要求：专属工具必须使用静态可识别的 `@tool(name=..., description=...)` 或 `FunctionTool(...)` 字面量声明并由 `build_tools` 返回；`tools.py` 中的专属工具不要写进 `SKILL.md` 的 `dependencies`（系统会自动归属为 `owned_tools`）。
+   > 安全与规范要求：
+   > - 访问工作区或技能目录文件**必须**使用 `ctx.resolve_workspace_path(...)` / `ctx.resolve_skill_path(...)`（自动校验 `workspace_root is not None` 并阻断 `../`、符号链接逃逸与工作区外绝对路径），严禁直接 `Path(ctx.workspace_root) / args.filename`。
+   > - 专属工具必须使用静态可识别的 `@tool(name=..., description=...)` 或 `FunctionTool(...)` 字面量声明并由 `build_tools` 实际返回；`tools.py` 中的专属工具不要写进 `SKILL.md` 的 `dependencies`（系统会自动归属为 `owned_tools`）。
 3. **`references/` 与 `scripts/`**（可选）：存放领域规范、配色模板或脚本，运行期按需通过 `read_skill(name, file="references/...")` 读取。
 
 ### 第二步：本地校验与测试

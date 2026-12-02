@@ -42,9 +42,11 @@ def export(store: SkillStore | None = None):
         by_skill = resolved_store.tools_by_skill(export_ctx)
     finally:
         cleanup_session_workspace(export_owner, export_session_id)
-    for skill_tools in by_skill.values():
+    for skill_name, skill_tools in by_skill.items():
         for tool in skill_tools:
-            tools_by_id.setdefault(tool.spec.name, tool)
+            if tool.spec.name in tools_by_id:
+                raise ValueError(f'工具名冲突: tool:{tool.spec.name}（来自 skill:{skill_name}）与已注册工具重复，禁止导出')
+            tools_by_id[tool.spec.name] = tool
     identities.extend(tool_identity(tool) for tool in tools_by_id.values())
     skill_metadata: dict[str, dict[str, list[str]]] = {}
     for name in resolved_store.names():

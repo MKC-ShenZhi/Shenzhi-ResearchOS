@@ -56,6 +56,8 @@ def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill
     owned_to_skill: dict[str, str] = {}
     for skill_id, meta in skill_metadata.items():
         for tool_id in (meta or {}).get('owned_tools') or ():
+            if tool_id in owned_to_skill and owned_to_skill[tool_id] != skill_id:
+                raise ValueError(f'tool ownership conflict for {tool_id}: {owned_to_skill[tool_id]} vs {skill_id}')
             owned_to_skill[tool_id] = skill_id
 
     def _skill_allowed(plan: str, skill_id: str) -> bool:

@@ -213,3 +213,67 @@ class AgentConfigSkillPermissionTests(unittest.TestCase):
             skills = resp.json()['data']['skills']
             self.assertFalse(skills[0]['available'])
             self.assertEqual(skills[0]['unavailable_reason'], '当前账号套餐尚未生效')
+
+    def test_config_marks_skill_unavailable_on_capability_version_mismatch(self):
+        caps = _sample_capabilities()
+        bundle = plans.build(caps, release='20261202')
+        research_policy = EntitlementPolicy.model_validate(
+            next(p for p in bundle['policies'] if p['plan_id'] == 'research')
+        )
+
+        class _ResearchDb:
+            async def get(self, model_cls, _key):
+                name = getattr(model_cls, '__name__', '')
+                if name == 'OwnerEntitlementRow':
+                    return SimpleNamespace(
+                        owner_id='user:u-res',
+                        enabled=True,
+                        plan_id='research',
+                        expires_at=None,
+                        policy_revision=research_policy.policy_revision,
+                    )
+                if name == 'EntitlementPolicyRow':
+                    return SimpleNamespace(
+                        approved=True,
+                        test_only=False,
+                        payload=research_policy.model_dump(mode='json'),
+                    )
+                return None
+
+        @asynccontextmanager
+        async def fake_scope():
+            yield _ResearchDb()
+
+        gateway_mock = SimpleNamespace(
+            config=AsyncMock(return_value={
+                'models': [],
+                'default_model': None,
+                'skills': [
+                    {
+                        'name': 'drawing',
+                        'label': '科研绘图',
+                        'description': '科研绘图描述',
+                        'capability_version': 'sha256:' + 'f' * 64,
+                    },
+                ],
+            })
+        )
+
+        with patch.dict(os.environ, {
+            'BACKEND_BFF_SECRET': 'bff-secret',
+            'AGENT_V2_ADMISSION': 'authorized',
+            'CHAT_DATABASE_URL': 'postgresql+asyncpg://test/db',
+        }), patch('app.api.agent.submission_gateway', return_value=gateway_mock), \
+                patch('app.core.database.session_scope', fake_scope):
+            client = TestClient(app)
+            resp = client.get(
+                '/api/v2/agent/config',
+                headers={
+                    'x-shenzhi-bff-secret': 'bff-secret',
+                    'x-shenzhi-user-id': 'u-res',
+                },
+            )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            skills = resp.json()['data']['skills']
+            self.assertFalse(skills[0]['available'])
+            self.assertIn('版本尚未发布', skills[0]['unavailable_reason'])

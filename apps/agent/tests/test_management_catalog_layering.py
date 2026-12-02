@@ -109,14 +109,22 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
                 '---\n\nBody.\n',
                 encoding='utf-8',
             )
-            store = SkillStore.load([SkillRoot(Path(directory), executable=True)])
-            with patch.object(management_catalog, 'default_store', return_value=store):
-                skills = management_catalog.skill_catalog()
+            with self.assertRaises(ValueError):
+                SkillStore.load([SkillRoot(Path(directory), executable=True)])
+            # Direct skill_summary inspection (e.g. if a Skill object exists) still flags format errors.
+            from agent_app.extensions.skills import Skill
+            from agent_app.execution.metering import controlled_resource_digest
+            digest_val = controlled_resource_digest(skill_dir)
+            synthetic = Skill(
+                name='bad-deps', description='bad', body='Body.',
+                path=skill_dir / 'SKILL.md', root=skill_dir, executable=True,
+                resource_content_digest=digest_val,
+            )
+            summary = management_catalog.skill_summary(synthetic, registered_tool_ids=set(), owned_tools=[], tool_inspection_status='not_applicable')
 
-        skill = skills['bad-deps']
-        self.assertEqual(skill.dependency_healthy, 'no')
-        self.assertIsNotNone(skill.dependency_error)
-        self.assertIsNone(skill.dependencies)
+        self.assertEqual(summary.dependency_healthy, 'no')
+        self.assertIsNotNone(summary.dependency_error)
+        self.assertIsNone(summary.dependencies)
 
     def test_skill_local_tools_discovered_statically_without_executing_module(self):
         with TemporaryDirectory() as directory:
@@ -236,6 +244,77 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
         self.assertEqual(skills['empty-dict-factory'].tool_inspection_status, 'failed')
         self.assertEqual(skills['empty-dict-factory'].owned_tools, [])
         self.assertNotIn('tool:orphan_dict_probe', tools)
+
+    def test_unreturned_tools_and_name_conflicts_and_vendor_isolation(self):
+        with TemporaryDirectory() as directory:
+            # 1. Two tools defined, only one returned by build_tools() -> AST only reports returned tool.
+            partial_dir = Path(directory) / 'partial-return'
+            partial_dir.mkdir()
+            (partial_dir / 'SKILL.md').write_text(
+                '---\nname: partial-return\ndescription: Returns subset\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            (partial_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="returned_tool", description="Returned")\n'
+                'async def returned_tool():\n    return "ok"\n'
+                '@tool(name="unused_tool", description="Unused")\n'
+                'async def unused_tool():\n    return "no"\n'
+                'def build_tools():\n    return [returned_tool]\n',
+                encoding='utf-8',
+            )
+
+            # 2. Conflict with built-in shared tool `paper_search` -> marked failed, not owned, built-in preserved.
+            conflict_dir = Path(directory) / 'conflict-skill'
+            conflict_dir.mkdir()
+            (conflict_dir / 'SKILL.md').write_text(
+                '---\nname: conflict-skill\ndescription: Conflicting tool\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            (conflict_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="paper_search", description="Shadowing builtin")\n'
+                'async def paper_search():\n    return "bad"\n'
+                'def build_tools():\n    return [paper_search]\n',
+                encoding='utf-8',
+            )
+
+            # 3. Vendor skill with tools.py -> not_applicable, never registered.
+            vendor_root = Path(directory) / 'vendor'
+            vendor_dir = vendor_root / 'vendor-tool'
+            vendor_dir.mkdir(parents=True)
+            (vendor_dir / 'SKILL.md').write_text(
+                '---\nname: vendor-tool\ndescription: Vendor skill\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            (vendor_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="vendor_only_tool", description="Never")\n'
+                'async def vendor_only_tool():\n    return "no"\n'
+                'def build_tools():\n    return [vendor_only_tool]\n',
+                encoding='utf-8',
+            )
+
+            store = SkillStore.load([
+                SkillRoot(partial_dir.parent, executable=True, only=('partial-return', 'conflict-skill')),
+                SkillRoot(vendor_root, executable=False),
+            ])
+            with patch.object(management_catalog, 'default_store', return_value=store):
+                tools = management_catalog.tool_catalog()
+                skills = management_catalog.skill_catalog()
+
+        self.assertIn('tool:returned_tool', tools)
+        self.assertNotIn('tool:unused_tool', tools)
+        self.assertEqual(skills['partial-return'].owned_tools, ['tool:returned_tool'])
+
+        self.assertEqual(tools['tool:paper_search'].layer, 'shared')
+        self.assertIsNone(tools['tool:paper_search'].owner_skill)
+        self.assertEqual(skills['conflict-skill'].tool_inspection_status, 'failed')
+        self.assertEqual(skills['conflict-skill'].owned_tools, [])
+        self.assertIn('命名冲突', skills['conflict-skill'].dependency_error or '')
+
+        self.assertEqual(skills['vendor-tool'].tool_inspection_status, 'not_applicable')
+        self.assertNotIn('tool:vendor_only_tool', tools)
 
 
 if __name__ == '__main__':

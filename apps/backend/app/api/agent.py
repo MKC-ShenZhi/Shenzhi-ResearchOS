@@ -200,7 +200,7 @@ async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> l
     from app.services.agent_entitlements.service import entitlement_active
 
     user_id = request.headers.get('x-shenzhi-user-id')
-    allowed_skills: set[str] | None = None
+    allowed_skill_versions: dict[str, str] | None = None
     default_reason = '当前套餐暂未开放该能力'
 
     if (
@@ -215,7 +215,7 @@ async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> l
             revision: str | None = None
             if owner_row is not None:
                 if not entitlement_active(owner_row):
-                    allowed_skills = set()
+                    allowed_skill_versions = {}
                     default_reason = '当前账号权益暂不可用'
                 elif (
                     owner_row.plan_id in ('pro', 'research')
@@ -228,29 +228,43 @@ async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> l
             else:
                 revision = await basic_release(db)
 
-            if allowed_skills is None:
+            if allowed_skill_versions is None:
                 policy_row = await db.get(EntitlementPolicyRow, revision) if revision is not None else None
                 if policy_row is not None and policy_row.approved and not policy_row.test_only:
                     policy = EntitlementPolicy.model_validate(policy_row.payload)
-                    allowed_skills = {
-                        cap.capability_id
+                    allowed_skill_versions = {
+                        cap.capability_id: cap.capability_version
                         for cap in policy.permission_snapshot.capabilities
                         if cap.capability_id.startswith('skill:')
                     }
                 else:
-                    allowed_skills = set()
+                    allowed_skill_versions = {}
                     default_reason = '当前账号套餐尚未生效'
 
     annotated: list[dict] = []
     for item in raw_skills:
         name = item.get('name', '')
-        available = True if allowed_skills is None else (f'skill:{name}' in allowed_skills)
+        cap_id = f'skill:{name}'
+        current_version = item.get('capability_version')
+        if allowed_skill_versions is None:
+            available = True
+            reason = None
+        elif cap_id not in allowed_skill_versions:
+            available = False
+            reason = default_reason
+        elif current_version and allowed_skill_versions[cap_id] != current_version:
+            available = False
+            reason = '能力版本尚未发布，请重新生成并发布套餐包'
+        else:
+            available = True
+            reason = None
         annotated.append({
             'name': name,
             'label': item.get('label') or name,
             'description': item.get('description', ''),
+            'capability_version': current_version,
             'available': available,
-            'unavailable_reason': None if available else default_reason,
+            'unavailable_reason': reason,
         })
     return annotated
 

@@ -11,7 +11,7 @@ from .knowledge import (
 from .runs import ExecutionReport, RunRecord, RunRequest, RunStatus
 from .tasks import TaskRecord, TaskStatus, TaskSubmission
 from .wire import (
-    AgentConfigWire, BudgetLimitsWire, EventIngestWire, ExecutionReportWire,
+    AgentConfigWire, AgentSkillConfigWire, BudgetLimitsWire, EventIngestWire, ExecutionReportWire,
     OwnerQueryWire, PlatformEventWire, ReportIngestWire, RunEventsQueryWire,
     RunRecordWire, RunSteerRequestWire, RunSteerResponseWire,
     SessionFileReadRequestWire, SessionFileReadResponseWire, TaskRecordWire,
@@ -33,7 +33,7 @@ __all__ = [
     'KnowledgePaperDetailWire',
     'KnowledgePaperGraphWire', 'KnowledgePaperResultWire', 'KnowledgeProvenanceWire',
     'KnowledgeSearchRequestWire', 'KnowledgeSearchResponseWire',
-    'AgentConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
+    'AgentConfigWire', 'AgentSkillConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
     'OwnerQueryWire', 'RunEventsQueryWire', 'SessionFileReadRequestWire',
     'SessionFileReadResponseWire', 'WorkspaceClaimCommitResponseWire',
     'WorkspaceClaimPrepareResponseWire', 'WorkspaceClaimRequestWire',

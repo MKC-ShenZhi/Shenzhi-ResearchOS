@@ -20,10 +20,19 @@ class BudgetLimitsWire(WireModel):
     max_model_tokens: int | None = Field(default=None, ge=0)
 
 
+class AgentSkillConfigWire(WireModel):
+    name: str = Field(min_length=1, max_length=64)
+    label: str | None = None
+    description: str = ''
+    capability_version: str | None = None
+    available: bool = True
+    unavailable_reason: str | None = None
+
+
 class AgentConfigWire(WireModel):
     models: list[dict[str, Any]] = Field(default_factory=list)
     default_model: str | None = None
-    skills: list[dict[str, Any]] = Field(default_factory=list)
+    skills: list[AgentSkillConfigWire] = Field(default_factory=list)
 
 
 class OwnerQueryWire(WireModel):
