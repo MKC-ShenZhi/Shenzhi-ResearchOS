@@ -13,10 +13,10 @@ OPS_LARK_SIGN_SECRET="${OPS_LARK_SIGN_SECRET:-}"
 OPS_COMPOSE_FILE="${OPS_COMPOSE_FILE:-}"
 OPS_HTTP_URL="${OPS_HTTP_URL:-http://127.0.0.1/}"
 OPS_STATE_FILE="${OPS_STATE_FILE:-/var/lib/shenzhi/ops-alert-state.json}"
+OPS_ALERT_CPU_PCT="${OPS_ALERT_CPU_PCT:-90}"
 OPS_ALERT_MEM_AVAIL_PCT="${OPS_ALERT_MEM_AVAIL_PCT:-10}"
 OPS_ALERT_DISK_USE_PCT="${OPS_ALERT_DISK_USE_PCT:-90}"
 OPS_ALERT_LOAD_FACTOR="${OPS_ALERT_LOAD_FACTOR:-2}"
-OPS_ALERT_COOLDOWN_SEC="${OPS_ALERT_COOLDOWN_SEC:-1800}"
 OPS_HOST_LABEL="${OPS_HOST_LABEL:-$(hostname -s 2>/dev/null || echo host)}"
 OPS_SOURCE_SERVICE="${OPS_SOURCE_SERVICE:-monitoring}"
 OPS_SOURCE_COMPONENT="${OPS_SOURCE_COMPONENT:-host-probe}"
@@ -129,52 +129,6 @@ PY
     -d "$payload" >/dev/null
 }
 
-cooldown_active() {
-  local key="$1"
-  local now last
-  now=$(date +%s)
-  if [[ ! -f "$OPS_STATE_FILE" ]]; then
-  return 1
-  fi
-  last=$(python3 - "$OPS_STATE_FILE" "$key" <<'PY' 2>/dev/null || echo 0
-import json, sys
-path, key = sys.argv[1], sys.argv[2]
-try:
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-except (FileNotFoundError, json.JSONDecodeError):
-    print(0)
-else:
-    print(int(data.get(key, 0)))
-PY
-)
-  if (( now - last < OPS_ALERT_COOLDOWN_SEC )); then
-  return 0
-  fi
-  return 1
-}
-
-record_event_ts() {
-  local key="$1"
-  local now
-  now=$(date +%s)
-  mkdir -p "$(dirname "$OPS_STATE_FILE")"
-  python3 - "$OPS_STATE_FILE" "$key" "$now" <<'PY'
-import json, os, sys
-path, key, ts = sys.argv[1], sys.argv[2], int(sys.argv[3])
-data = {}
-if os.path.isfile(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except json.JSONDecodeError:
-        data = {}
-data[key] = ts
-with open(path, "w", encoding="utf-8") as f:
-    json.dump(data, f)
-PY
-}
-
 read_active_alerts() {
   if [[ ! -f "$OPS_STATE_FILE" ]]; then
   return
@@ -219,9 +173,9 @@ PY
 }
 
 build_report() {
-  local cpu pct mem_used mem_avail swap_used disk load cores code dkr
+  local cpu mem_used mem_avail swap_used disk load cores code dkr
   cpu=$(cpu_usage_pct)
-  read -r pct mem_used mem_avail swap_used < <(mem_stats)
+  read -r mem_used mem_avail swap_used < <(mem_stats)
   disk=$(disk_root_use_pct)
   load=$(load_1min)
   cores=$(cpu_cores)
@@ -240,14 +194,17 @@ EOF
 
 collect_alerts() {
   local alerts=()
-  local cpu pct mem_used mem_avail swap_used disk load cores code
+  local cpu mem_used mem_avail swap_used disk load cores code
   cpu=$(cpu_usage_pct)
-  read -r pct mem_used mem_avail swap_used < <(mem_stats)
+  read -r mem_used mem_avail swap_used < <(mem_stats)
   disk=$(disk_root_use_pct)
   load=$(load_1min)
   cores=$(cpu_cores)
   code=$(http_code)
 
+  if (( cpu >= OPS_ALERT_CPU_PCT )); then
+    alerts+=("cpu")
+  fi
   if (( mem_avail < OPS_ALERT_MEM_AVAIL_PCT )); then
     alerts+=("mem_avail")
   fi
@@ -257,9 +214,8 @@ collect_alerts() {
   if (( disk >= OPS_ALERT_DISK_USE_PCT )); then
     alerts+=("disk")
   fi
-  load_int=${load%.*}
-  if [[ -z "$load_int" ]]; then load_int=0; fi
-  if (( load_int > cores * OPS_ALERT_LOAD_FACTOR )); then
+  if awk -v load_avg="$load" -v cores="$cores" -v factor="$OPS_ALERT_LOAD_FACTOR" \
+    'BEGIN { exit !(load_avg > cores * factor) }'; then
     alerts+=("load")
   fi
   if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" && "$code" != "304" ]]; then
@@ -297,16 +253,10 @@ main() {
       [[ "$k" == "$key" ]] && found=1 && break
     done
   if (( found == 0 )); then
-    local rkey="recovery:${key}"
-    if cooldown_active "$rkey"; then
-      log "cooldown skip $rkey"
-    else
-      send_feishu_text "[恢复] 告警项 ${key} 已恢复正常
+    send_feishu_text "[恢复] 告警项 ${key} 已恢复正常
 ${body}"
-      record_event_ts "$rkey"
-      sent=1
-      log "recovery sent $key"
-    fi
+    sent=1
+    log "recovery sent $key"
   fi
   done
 
@@ -319,7 +269,6 @@ ${body}"
     if (( found == 0 )); then
       send_feishu_text "[告警] ${key}
 ${body}"
-      record_event_ts "alert:${key}"
       sent=1
       log "alert sent (new) $key"
     fi

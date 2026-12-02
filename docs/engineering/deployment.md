@@ -101,7 +101,7 @@ Vercel Postgres (Neon):Auth 表与业务表共存于同一库
 
 | 文件 | 说明 |
 |------|------|
-| `scripts/ops/health-report.sh` | `daily` 日报；`probe` 阈值告警 + **恢复通知** |
+| `scripts/ops/health-report.sh` | `daily` 日报；`probe` CPU / 内存 / Swap / 磁盘 / 负载 / HTTP 告警 + **恢复通知** |
 | `scripts/ops/ops.env.example` | 复制为服务器上 `/opt/shenzhi/.env.ops`（**Webhook 不入库**） |
 | `scripts/verify_feishu_webhook.py` | 测试群 Webhook 签名校验（见 `docs/logging/README.md` §15） |
 
@@ -114,7 +114,7 @@ set -a && . /opt/shenzhi/.env.ops && set +a
 /opt/shenzhi/bin/health-report.sh daily
 ```
 
-cron：每天 08:00 `daily`；每 5 分钟 `probe`（**仅状态变化时推送**：刚出现异常发 `[告警]`，恢复正常发 `[恢复]`；持续异常期间不重复）。索引见 [server-health-monitoring-plan.md](./server-health-monitoring-plan.md)。
+cron：每天 08:00 `daily`；每 5 分钟 `probe`（默认 CPU ≥ 90%、可用内存 < 10%、Swap ≥ 95%、根分区 ≥ 90%、1 分钟负载 > CPU 核数 × 2 或 HTTP 异常时告警；**仅状态变化时推送**，恢复消息不受冷却抑制）。索引见 [server-health-monitoring-plan.md](./server-health-monitoring-plan.md)。
 
 ---
 
