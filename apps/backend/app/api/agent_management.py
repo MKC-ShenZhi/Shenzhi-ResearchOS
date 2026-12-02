@@ -1,16 +1,21 @@
 """Same-origin read-only Agent Registry catalog & usage summary, protected by existing Admin auth."""
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from pydantic import BaseModel, ValidationError
 from agent_contracts.management import CatalogQuery, Document, Key, Model, Page, Provider, Skill, Tool
-from app.core.admin_auth import PATH, require_admin
+from app.core.admin_auth import PATH, require_admin, require_admin_write
 from app.core.database import session_scope
 from app.core.errors import BusinessError
 from app.core.responses import ok
 from app.integrations import agent_management as agent
+from app.schemas.model_metadata import ModelMetadataRefreshRequest
 from app.services import agent_usage_cost
-from app.services.model_metadata import get_model_metadata
+from app.services.model_metadata import (
+    get_model_metadata,
+    get_model_metadata_catalog,
+    refresh_provider_metadata,
+)
 
 router = APIRouter(prefix=PATH + '/agent', tags=['agent-catalog'], dependencies=[Depends(require_admin)])
 
@@ -19,6 +24,16 @@ def response(data):
     result = ok(data.model_dump(mode='json'))
     result.headers['Cache-Control'] = 'no-store'
     return result
+
+
+@router.get('/model-metadata')
+async def list_model_metadata():
+    return response(get_model_metadata_catalog())
+
+
+@router.post('/model-metadata/refresh', dependencies=[Depends(require_admin_write)])
+async def refresh_model_metadata_batch(body: ModelMetadataRefreshRequest | None = Body(default=None)):
+    return response(await refresh_provider_metadata(body.provider_id if body else None))
 
 
 @router.get('/model-metadata/{model_id:path}')

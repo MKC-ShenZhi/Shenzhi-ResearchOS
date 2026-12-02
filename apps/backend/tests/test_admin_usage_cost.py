@@ -362,9 +362,10 @@ class UsageApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(PATH + '/agent/usage/summary?purpose=invalid').status_code, 422)
         self.assertEqual(self.client.get(PATH + '/agent/usage/users?sort_by=bad').status_code, 422)
 
-        # POST rejected -> 405
+        # Usage endpoints remain strictly GET-only (POST -> 405); refresh requires X-Admin-Request (403 without header).
         self.assertEqual(self.client.post(PATH + '/agent/usage/summary', json={}).status_code, 405)
-        self.assertEqual(self.client.post(PATH + '/agent/model-metadata/refresh', json={}).status_code, 405)
+        self.assertEqual(self.client.post(PATH + '/agent/usage/users', json={}).status_code, 405)
+        self.assertEqual(self.client.post(PATH + '/agent/model-metadata/refresh', json={}).status_code, 403)
 
         fake_db = _FakeUsageDb(projections=[])
 

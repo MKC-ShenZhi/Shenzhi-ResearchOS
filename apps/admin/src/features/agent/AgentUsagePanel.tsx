@@ -1,7 +1,21 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { api } from '../../api';
 import { useResource } from '../../useResource';
 
+type SourceState = 'live' | 'stale' | 'snapshot';
+type ProviderRefreshStatus = {
+  provider_id: string;
+  status: 'updated' | 'cached' | 'failed';
+  source_state: SourceState;
+  updated_models: number;
+  skipped_models: number;
+  error?: string | null;
+};
+type ModelMetadataRefreshResponse = {
+  refreshed_at: string;
+  providers: ProviderRefreshStatus[];
+};
 type UsageWindow = { from_at: string; to_at: string; granularity: string };
 type PricingBasis = {
   currency: string;
@@ -9,6 +23,7 @@ type PricingBasis = {
   price_mode: 'member' | 'standard';
   provider_groups: Record<string, string>;
   unpriced_models: string[];
+  source_states?: Record<string, SourceState>;
   disclaimer: string;
 };
 type UsageSummary = {
@@ -222,6 +237,35 @@ export function AgentUsagePanel() {
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'estimated_cost_cny' | 'total_tokens' | 'calls'>('estimated_cost_cny');
   const [page, setPage] = useState(1);
+  const [syncingPrices, setSyncingPrices] = useState(false);
+  const [syncNotice, setSyncNotice] = useState('');
+  const [syncWarn, setSyncWarn] = useState(false);
+
+  async function syncOnlinePrices() {
+    setSyncingPrices(true);
+    setSyncNotice('');
+    setSyncWarn(false);
+    try {
+      const result = await api<ModelMetadataRefreshResponse>('/agent/model-metadata/refresh', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const parts = result.providers.map(p => {
+        if (p.status === 'updated') return `${p.provider_id} 已更新（${p.updated_models} 个模型）`;
+        if (p.status === 'cached') return `${p.provider_id} 冷却中沿用缓存`;
+        return `${p.provider_id} 刷新失败（已回退${p.source_state === 'live' ? '在线缓存' : p.source_state === 'stale' ? '过期缓存' : '静态快照'}：${p.error || '未知原因'}）`;
+      });
+      setSyncNotice(parts.join('；') || '已完成在线价格同步');
+      setSyncWarn(result.providers.some(p => p.status === 'failed'));
+      summary.refresh();
+      users.refresh();
+    } catch (failure) {
+      setSyncNotice((failure as Error).message);
+      setSyncWarn(true);
+    } finally {
+      setSyncingPrices(false);
+    }
+  }
 
   const sharedParams = useMemo(() => {
     const params = new URLSearchParams({
@@ -274,6 +318,12 @@ export function AgentUsagePanel() {
     ? (totals.estimated_cost_cny > 0 ? totals.estimated_cost_cny : totals.total_tokens)
     : 0;
   const shareValueOf = (cost: number, tokens: number) => (totals && totals.estimated_cost_cny > 0 ? cost : tokens);
+  const priceSourceLabel = useMemo(() => {
+    const states = Object.values(basis?.source_states ?? {});
+    if (states.includes('live')) return '在线缓存';
+    if (states.includes('stale')) return '过期缓存';
+    return '静态快照';
+  }, [basis?.source_states]);
 
   return (
     <div className="usage-panel">
@@ -300,6 +350,13 @@ export function AgentUsagePanel() {
           </button>
           <button
             type="button"
+            disabled={syncingPrices}
+            onClick={syncOnlinePrices}
+          >
+            {syncingPrices ? '同步中…' : '同步在线价格'}
+          </button>
+          <button
+            type="button"
             disabled={summary.loading || users.loading}
             onClick={() => { summary.refresh(); users.refresh(); }}
           >
@@ -309,9 +366,16 @@ export function AgentUsagePanel() {
         </div>
       </div>
 
+      {syncNotice && (
+        <p className={`agent-refresh-notice${syncWarn ? ' is-warn' : ''}`} role={syncWarn ? 'alert' : 'status'}>
+          {syncNotice}
+        </p>
+      )}
+
       <div className="usage-basis-bar">
         <span>
           当前试算口径：<strong>{priceMode === 'member' ? '会员价优先' : '标准价优先'}</strong>
+          {' · '}价格来源 <strong>{priceSourceLabel}</strong>
           {' · '}汇率 <strong>1 USD = {basis?.usd_to_cny ?? usdToCny} CNY</strong>
           {' · '}用途 <strong>{purpose || '全部'}</strong>
           {providerGroup.trim() && <> · 分组 <strong>{providerGroup.trim()}</strong></>}

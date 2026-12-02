@@ -10,7 +10,7 @@ from app.core.admin_auth import PATH
 from app.core.errors import BusinessError
 from app.integrations import agent_management as agent
 from app.services.agent_entitlements import reconciliation
-from app.services.model_metadata import get_model_metadata
+from app.services.model_metadata import get_model_metadata, reset_model_metadata_cache
 from agent_contracts.management import Document
 
 
@@ -64,6 +64,8 @@ class CatalogTransportTests(unittest.IsolatedAsyncioTestCase):
 
 class CatalogApiTests(unittest.TestCase):
     def setUp(self):
+        reset_model_metadata_cache()
+        self.addCleanup(reset_model_metadata_cache)
         self.env = patch.dict(os.environ, {'ADMIN_AUTH_MODE': 'local_password', 'ADMIN_LOCAL_USERNAME': 'admin',
             'ADMIN_LOCAL_PASSWORD': 'test-password', 'ADMIN_SESSION_SECRET': 's' * 40, 'ADMIN_AUTH_LOCAL_ONLY': 'true'})
         self.env.start()
@@ -74,19 +76,45 @@ class CatalogApiTests(unittest.TestCase):
     def login(self):
         self.assertEqual(self.client.post(PATH + '/auth/login', json={'username': 'admin', 'password': 'test-password'}).status_code, 200)
 
-    def test_auth_static_metadata_and_no_refresh_or_write_apis(self):
+    def test_auth_static_metadata_and_refresh_apis(self):
         self.assertEqual(self.client.get(PATH + '/agent/providers').status_code, 401)
         self.login()
+        catalog_resp = self.client.get(PATH + '/agent/model-metadata')
+        self.assertEqual(catalog_resp.status_code, 200, catalog_resp.text)
+        self.assertEqual(catalog_resp.headers['cache-control'], 'no-store')
+        self.assertIn('autodl', catalog_resp.json()['data']['refreshable_providers'])
         response = self.client.get(PATH + '/agent/model-metadata/deepseek/deepseek-chat')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers['cache-control'], 'no-store')
-        self.assertIn('pricing', response.json()['data'])
+        data = response.json()['data']
+        self.assertIn('pricing', data)
+        self.assertEqual(data['source_state'], 'snapshot')
+        self.assertFalse(data['refreshable'])
+        autodl_resp = self.client.get(PATH + '/agent/model-metadata/autodl/DeepSeek-V4.1-Flash-1017')
+        self.assertEqual(autodl_resp.status_code, 200)
+        self.assertTrue(autodl_resp.json()['data']['refreshable'])
         self.assertEqual(self.client.post(PATH + '/agent/model-metadata/deepseek/deepseek-chat', json={}).status_code, 405)
+        self.assertEqual(
+            self.client.post(PATH + '/agent/model-metadata/refresh', json={'provider_id': 'deepseek'}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                PATH + '/agent/model-metadata/refresh',
+                json={'provider_id': 'deepseek'},
+                headers={'X-Admin-Request': '1'},
+            ).status_code,
+            422,
+        )
         for path in ['config/preview', 'workers', 'tasks', 'overview', 'alerts']:
             self.assertEqual(self.client.get(PATH + '/agent/' + path).status_code, 404)
         paths = {p: methods for p, methods in app.openapi()['paths'].items() if p.startswith(PATH + '/agent/')}
-        self.assertEqual(len(paths), 12)
-        self.assertTrue(all(set(methods) == {'get'} for methods in paths.values()))
+        self.assertEqual(len(paths), 14)
+        for p, methods in paths.items():
+            if p == PATH + '/agent/model-metadata/refresh':
+                self.assertEqual(set(methods), {'post'})
+            else:
+                self.assertEqual(set(methods), {'get'})
 
     def test_query_validation_and_document_transport(self):
         self.login()

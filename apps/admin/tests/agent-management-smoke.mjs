@@ -147,7 +147,7 @@ try {
   }
   await navigate('#/capabilities', '供应商与模型目录', 'deepseek');
   await navigate('#/agent/models', '供应商与模型目录', 'deepseek');
-  assert.equal(await evaluate("document.body.innerText.includes('配置管理') || document.body.innerText.includes('刷新官网数据')"), false);
+  assert.equal(await evaluate("document.body.innerText.includes('配置管理')"), false);
   await send('Page.captureScreenshot', { format: 'png' }).then(async result => {
     if (process.env.ADMIN_SMOKE_SCREENSHOT) {
       const { writeFile } = await import('node:fs/promises');
