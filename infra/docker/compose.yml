@@ -25,6 +25,25 @@ x-agent: &agent
     - ./secrets/agent:/run/secrets/agent:ro
 
 services:
+  payment:
+    profiles: [app, full]
+    image: ${IMAGE_PREFIX:-shenzhi}/payment:${IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: apps/payment/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: env/payment.env
+        format: raw
+    volumes:
+      - ./secrets/payment:/run/secrets/payment:ro
+    healthcheck:
+      test: [CMD, /payment, healthcheck]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging: *logging
+
   postgres:
     image: postgres:16-bookworm
     restart: unless-stopped
@@ -46,6 +65,8 @@ services:
     logging: *logging
 
   auth-migrate:
+    environment:
+      AGENT_MANAGEMENT_TOKEN: ''
     <<: *python
     profiles: [app, full]
     image: ${IMAGE_PREFIX:-shenzhi}/backend:${IMAGE_TAG:-local}
@@ -61,6 +82,8 @@ services:
       postgres: {condition: service_healthy}
 
   backend-migrate:
+    environment:
+      AGENT_MANAGEMENT_TOKEN: ''
     <<: *python
     profiles: [app, full]
     image: ${IMAGE_PREFIX:-shenzhi}/backend:${IMAGE_TAG:-local}
@@ -125,6 +148,8 @@ services:
     logging: *logging
 
   agent-migrate:
+    environment:
+      AGENT_MANAGEMENT_TOKEN: ''
     <<: *agent
     profiles: [agent, full, usage]
     restart: 'no'
@@ -144,6 +169,8 @@ services:
       retries: 12
 
   agent-worker:
+    environment:
+      AGENT_MANAGEMENT_TOKEN: ''
     <<: *agent
     profiles: [agent, full]
     command: [python, -m, agent_app.worker_main]
@@ -151,6 +178,8 @@ services:
       agent-api: {condition: service_healthy}
 
   agent-usage-worker:
+    environment:
+      AGENT_MANAGEMENT_TOKEN: ''
     <<: *agent
     profiles: [usage, full]
     command: [python, -m, agent_app.usage_worker]

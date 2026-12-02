@@ -119,7 +119,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--from-local', action='store_true')
     args = parser.parse_args(argv)
-    paths = {name: HERE / 'env' / f'{name}.env' for name in ('web', 'backend', 'agent')}
+    paths = {name: HERE / 'env' / f'{name}.env' for name in ('web', 'backend', 'agent', 'payment')}
     existing = {name: read(path) for name, path in paths.items()}
     originals = {name: read(ROOT / 'apps' / name / ('.env.local' if name == 'web' else '.env'))
                  if args.from_local else {} for name in paths}
@@ -130,6 +130,9 @@ def main(argv=None):
                         for key, value in defaults.items()}
         values[name].update({key: value for key, value in existing[name].items()
                              if nonempty(value) or key not in values[name]})
+    # These controls belonged to the retired V1 admission/dual-protocol worker.
+    values['agent'].pop('AGENT_V1_ADMISSION', None)
+    values['agent'].pop('AGENT_WORKER_PROTOCOL', None)
     # Empty BASE_URL overrides disable the registry default, so import only
     # explicitly configured nonempty Provider overrides.
     # Import only the optional nonempty overrides declared in the template.
@@ -172,10 +175,13 @@ def main(argv=None):
                 values[n][key] = value
 
     paired('BACKEND_BFF_SECRET', ('web', 'backend'))
-    for key in ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN'):
+    paired('PAYMENT_SERVICE_TOKEN', ('backend', 'payment'))
+    for key in ('WECHAT_APP_ID', 'WECHAT_MCH_ID'):
+        paired(key, ('backend', 'payment'), generate=False)
+    for key in ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_MANAGEMENT_TOKEN'):
         paired(key, ('backend', 'agent'))
     agent['AGENT_WORKER_TOKEN'] = agent['AGENT_WORKER_TOKEN'] or secrets.token_urlsafe(48)
-    if len({agent[k] for k in ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_WORKER_TOKEN')}) != 5:
+    if len({agent[k] for k in ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_WORKER_TOKEN', 'AGENT_MANAGEMENT_TOKEN')}) != 6:
         raise ValueError('Agent role credentials must be distinct')
     for key in ('AGENT_AUDIENCE', 'AGENT_GRANT_ISSUER'):
         # Existing configured admission identity is authoritative; never synthesize
@@ -192,10 +198,11 @@ def main(argv=None):
                     BETTER_AUTH_TRUSTED_ORIGINS=f"http://localhost:{compose['WEB_PORT']}",
                     BACKEND_ALLOW_INSECURE_LOCAL_BFF='false'),
         'backend': dict(CHAT_DATABASE_URL=dsn + compose['POSTGRES_DB'], AGENT_INTERNAL_URL='http://agent-api:8101',
+                        PAYMENT_SERVICE_URL='http://payment:8090',
                         BACKEND_ALLOW_INSECURE_LOCAL_BFF='false', AGENT_ALLOW_TEST_POLICY='false',
                         BACKGROUND_JOBS_ENABLED='false'),
         'agent': dict(AGENT_DATABASE_URL=dsn.replace('postgresql://', 'postgresql+asyncpg://') + compose['AGENT_DB'],
-                      AGENT_INTERNAL_URL='http://agent-api:8101', BACKEND_INTERNAL_URL='http://backend:8000/api/v1/agent',
+                      AGENT_INTERNAL_URL='http://agent-api:8101', BACKEND_INTERNAL_URL='http://backend:8000/api/v2/agent',
                       BACKEND_ENTITLEMENTS_URL='http://backend:8000', AGENT_WORKSPACE_ROOT='/var/lib/shenzhi/workspace',
                       AGENT_USAGE_SPOOL_ROOT='/var/lib/shenzhi/usage-spool', AGENT_DEMO_MODE='0'),
     }
@@ -244,8 +251,6 @@ def main(argv=None):
                 files[destination] = content
             values[name][key] = f'/run/secrets/{name}/{filename}'
     if backend['AGENT_V2_ADMISSION'] != 'disabled':
-        if agent['AGENT_V1_ADMISSION'] != 'drain_only' or agent['AGENT_WORKER_PROTOCOL'] != '2':
-            raise ValueError('V2 requires drain_only and protocol=2; configure explicitly')
         if not backend['AGENT_GRANT_PRIVATE_KEY_FILE'] or not agent['AGENT_GRANT_PUBLIC_KEYS_FILE']:
             raise ValueError('V2 signing keys required; no admission downgrade performed')
     # Public values must agree with the production image build configuration.
@@ -256,7 +261,7 @@ def main(argv=None):
         files[path] = render(values[name], template=path.with_suffix('.env.example'))
     files[HERE / '.env'] = render(compose, compose=True, template=HERE / '.env.example')
     # No environment or signing file is changed before every validation passes.
-    for name in ('backend', 'agent'):
+    for name in ('backend', 'agent', 'payment'):
         (HERE / 'secrets' / name).mkdir(mode=0o700, parents=True, exist_ok=True)
     publish(files)
     print('Docker env prepared; native files untouched. Existing Docker values retained.')

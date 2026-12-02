@@ -6,6 +6,7 @@ services:
   backend:
     environment:
       ENVIRONMENT: production
+      BILLING_MOCK_ENABLED: 'false'
       BACKEND_ALLOW_INSECURE_LOCAL_BFF: 'false'
       AGENT_ALLOW_TEST_POLICY: 'false'
       AGENT_V2_ADMISSION: authorized
@@ -22,8 +23,6 @@ services:
   agent-api:
     environment:
       AGENT_DEMO_MODE: '0'
-      AGENT_V1_ADMISSION: drain_only
   agent-worker:
     environment:
       AGENT_DEMO_MODE: '0'
-      AGENT_WORKER_PROTOCOL: '2'

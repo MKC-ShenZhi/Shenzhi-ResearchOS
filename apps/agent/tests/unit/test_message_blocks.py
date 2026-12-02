@@ -188,6 +188,35 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([block.content for block in result.message.blocks], ['超时前', '收尾'])
         self.assertEqual(replay(events), result.message)
 
+    async def test_cancellation_during_grace_turn_seals_message(self):
+        for user_stop in (False, True):
+            with self.subTest(user_stop=user_stop):
+                events = []
+                ready, stop = asyncio.Event(), asyncio.Event()
+
+                def observe(event):
+                    events.append(event)
+                    if event.name == 'block_delta':
+                        ready.set()
+
+                runtime = AgentRuntime(provider=FakeProvider([
+                    [HANG], [TextDelta('收尾内容'), HANG],
+                ]), deadline_s=0.02)
+                task = asyncio.create_task(runtime.run('q', stop=stop, on_event=observe))
+                await asyncio.wait_for(ready.wait(), 1)
+                if user_stop:
+                    stop.set()
+                    result = await asyncio.wait_for(task, 1)
+                    self.assertEqual(result.status, 'stopped')
+                    self.assertEqual(replay(events), result.message)
+                else:
+                    task.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await task
+                self.assertEqual(replay(events).status, 'stopped')
+                self.assertEqual(replay(events).blocks[0].content, '收尾内容')
+                self.assertEqual(events[-1].name, 'run_end')
+
     async def test_question_and_empty_response_keep_existing_behavior(self):
         @tool(name='question', description='test')
         async def question():

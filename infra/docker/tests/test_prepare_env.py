@@ -13,6 +13,16 @@ DOCKER = Path(__file__).resolve().parents[1]
 
 
 class PrepareEnvTests(unittest.TestCase):
+    def test_payment_secret_is_paired_and_preserved(self):
+        self.run_setup(local=False)
+        first = self.read('payment')['PAYMENT_SERVICE_TOKEN']
+        self.assertTrue(first)
+        self.assertEqual(first, self.read('backend')['PAYMENT_SERVICE_TOKEN'])
+        self.assertEqual(self.read('payment')['WECHAT_ENABLED'], 'false')
+        self.assertEqual(self.read('backend')['PAYMENT_SERVICE_URL'], 'http://payment:8090')
+        self.run_setup(local=False)
+        self.assertEqual(first, self.read('payment')['PAYMENT_SERVICE_TOKEN'])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -57,7 +67,6 @@ class PrepareEnvTests(unittest.TestCase):
             'AGENT_AUDIENCE': 'fixture-audience', 'AGENT_GRANT_ISSUER': 'fixture-issuer',
         })
         self.native('agent', {
-            'AGENT_V1_ADMISSION': 'drain_only', 'AGENT_WORKER_PROTOCOL': '2',
             'AGENT_GRANT_PUBLIC_KEYS_FILE': 'fixture-public.json',
             'AGENT_AUDIENCE': 'fixture-audience', 'AGENT_GRANT_ISSUER': 'fixture-issuer',
         })
@@ -103,7 +112,7 @@ class PrepareEnvTests(unittest.TestCase):
 
     def test_empty_credentials_are_generated_and_shared(self):
         self.docker('web', {'BETTER_AUTH_SECRET': '', 'BACKEND_BFF_SECRET': ''})
-        roles = ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN')
+        roles = ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_MANAGEMENT_TOKEN')
         self.docker('backend', dict.fromkeys((*roles, 'BACKEND_BFF_SECRET'), ''))
         self.docker('agent', dict.fromkeys((*roles, 'AGENT_WORKER_TOKEN'), ''))
         self.run_setup()
@@ -111,11 +120,36 @@ class PrepareEnvTests(unittest.TestCase):
         for key in roles:
             self.assertTrue(agent[key])
             self.assertEqual(agent[key], self.read('backend')[key])
-        self.assertEqual(len({agent[key] for key in (*roles, 'AGENT_WORKER_TOKEN')}), 5)
+        self.assertEqual(len({agent[key] for key in (*roles, 'AGENT_WORKER_TOKEN')}), 6)
         self.assertTrue(self.read('web')['BETTER_AUTH_SECRET'])
         before = self.snapshot()
         self.run_setup()
         self.assertEqual(before, self.snapshot())
+
+    def test_management_token_syncs_existing_peer_without_rotating_credentials(self):
+        self.run_setup(local=False)
+        key = 'AGENT_MANAGEMENT_TOKEN'
+        original = {name: self.read(name) for name in ('backend', 'agent')}
+        for name in ('backend', 'agent'):
+            with self.subTest(name=name):
+                self.docker(name, {**original[name], key: ''})
+                self.run_setup(local=False)
+                for peer, values in original.items():
+                    self.assertEqual(self.read(peer), values)
+
+    def test_management_token_cannot_reuse_any_agent_role(self):
+        roles = ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN',
+                 'AGENT_CONTROL_TOKEN', 'AGENT_WORKER_TOKEN')
+        self.run_setup(local=False)
+        original = self.read('agent')
+        for role in roles:
+            with self.subTest(role=role):
+                self.docker('agent', {**original, 'AGENT_MANAGEMENT_TOKEN': original[role]})
+                self.docker('backend', {**self.read('backend'), 'AGENT_MANAGEMENT_TOKEN': original[role]})
+                before = self.snapshot()
+                with self.assertRaisesRegex(ValueError, 'Agent role credentials must be distinct'):
+                    self.run_setup(local=False)
+                self.assertEqual(before, self.snapshot())
 
     def test_empty_values_import_native_without_modifying_native_files(self):
         self.native('web', {'BETTER_AUTH_SECRET': 'fixture-secret-auth', 'BACKEND_BFF_SECRET': 'fixture-secret-bff'})
@@ -167,7 +201,7 @@ class PrepareEnvTests(unittest.TestCase):
         self.assertEqual((self.root / 'apps/agent/.env').read_bytes(), native_before)
 
     def test_all_role_tokens_import_native_into_empty_docker_values(self):
-        roles = ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN')
+        roles = ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_MANAGEMENT_TOKEN')
         fixtures = {key: f'fixture-secret-{index}' for index, key in enumerate(roles)}
         self.native('backend', fixtures)
         self.native('agent', {**fixtures, 'AGENT_WORKER_TOKEN': 'fixture-secret-worker'})
@@ -187,7 +221,7 @@ class PrepareEnvTests(unittest.TestCase):
 
     def test_shared_credential_conflicts_fail_without_writes(self):
         for key in ('BACKEND_BFF_SECRET', 'AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN',
-                    'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_AUDIENCE', 'AGENT_GRANT_ISSUER'):
+                    'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_MANAGEMENT_TOKEN', 'AGENT_AUDIENCE', 'AGENT_GRANT_ISSUER'):
             with self.subTest(key=key):
                 other = 'web' if key == 'BACKEND_BFF_SECRET' else 'agent'
                 self.docker('backend', {key: 'fixture-secret-one'})
@@ -229,7 +263,7 @@ class PrepareEnvTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text('fixture-existing-signing-file')
         self.docker('backend', {'AGENT_V2_ADMISSION': 'authorized', 'AGENT_GRANT_PRIVATE_KEY_FILE': ''})
-        self.docker('agent', {'AGENT_V1_ADMISSION': 'drain_only', 'AGENT_WORKER_PROTOCOL': '2', 'AGENT_GRANT_PUBLIC_KEYS_FILE': ''})
+        self.docker('agent', {'AGENT_GRANT_PUBLIC_KEYS_FILE': ''})
         self.run_setup()
         self.assertEqual(self.read('backend')['AGENT_GRANT_PRIVATE_KEY_FILE'], '/run/secrets/backend/grant-private.pem')
         before = self.snapshot()
@@ -278,19 +312,19 @@ class PrepareEnvTests(unittest.TestCase):
         self.run_setup()
         self.assertEqual(self.read('backend')['AGENT_GRANT_PRIVATE_KEY_FILE'], '')
         self.docker('backend', {'AGENT_V2_ADMISSION': 'authorized'})
-        self.docker('agent', {'AGENT_V1_ADMISSION': 'drain_only', 'AGENT_WORKER_PROTOCOL': '2'})
+        self.docker('agent', {})
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, 'V2 signing keys required'):
             self.run_setup()
         self.assertEqual(before, self.snapshot())
 
-    def test_late_protocol_validation_failure_does_not_publish_signing_files(self):
+    def test_retired_protocol_settings_are_dropped_from_generated_environment(self):
         self.v2_native()
-        self.docker('agent', {'AGENT_WORKER_PROTOCOL': '1'})
-        before = self.snapshot()
-        with self.assertRaisesRegex(ValueError, 'V2 requires'):
-            self.run_setup()
-        self.assertEqual(before, self.snapshot())
+        self.docker('agent', {'AGENT_V1_ADMISSION': 'legacy', 'AGENT_WORKER_PROTOCOL': '1'})
+        self.run_setup()
+        generated = self.read('agent')
+        self.assertNotIn('AGENT_V1_ADMISSION', generated)
+        self.assertNotIn('AGENT_WORKER_PROTOCOL', generated)
 
     def test_publication_io_failure_restores_existing_files(self):
         self.run_setup()
