@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from agent_app.errors import BusinessError
 from agent_app.integrations.public_web.fetch import fetch_public
 from agent_app.integrations.public_web.security import BlockedUrlError
-from agent_app.capabilities.html import html_text
+from agent_app.capabilities.html import html_metadata, html_text
 from agent_app.execution.tools import Tool, ToolOutput, tool
 from agent_app.capabilities.reference_adapters import document_references
 
@@ -71,4 +71,6 @@ def _fetch_url_sync(args: FetchUrlArgs, max_chars: int,
         'truncated': bool(len(text) > max_chars),
         'text': clipped,
     }
+    if 'html' in content_type or not content_type:
+        payload.update(html_metadata(raw))
     return json.dumps(payload, ensure_ascii=False)

@@ -78,6 +78,14 @@ Runtime 注册和去重后，将规范 citation_id 绑定回工具内容，并�
 
 失败、停止、超时均闭合已开始的块，发送完整终态消息。外部任务取消也先发出终态快照，再继续传播 `CancelledError`。反问仍通过既有问题制品通道返回，消息状态为 `awaiting_input`。
 
+## 外部论文的来源元数据
+
+`read_paper` 和 `fetch_url` 从实际返回的 HTML 提取声明的书目信息：优先使用 `citation_*`，兼容 Dublin Core、Open Graph 标题和网页 `<title>`。作者保留页面声明的列表，不按逗号拆分人名；年份取声明日期中的年份；venue 仅取明确声明的期刊或会议字段，DOI 只接收合法格式。未知字段省略，不让模型根据正文补造。带 `citation_title` 的网页结果可作为论文来源；外部论文没有知识库 ID 时仍不生成 `entity_id`。
+
+PDF 保留已有正文分页、截断和 URL 行为。对于可识别的官方 arXiv abs/PDF 地址，`read_paper` 先复用本工具实例已获得的书目信息；标题、作者、年份仍缺失时，最多增加一次摘要页元数据请求，使用版本无关的论文标识匹配来源。不扫描全文猜标题，也不为一般 PDF 猜测出版商详情地址。该补充请求通过现有 `fetch_public` 执行，沿用逐跳 SSRF 检查，配置 8 秒请求超时和 1 MB 响应上限；只有带论文元数据的响应才用于补全，错误或登录页的普通标题不作为论文标题。
+
+书目信息缓存仅在当前 `read_paper` 工具实例内复用，最多保存 64 篇，不缓存正文；缓存是请求优化，不替代持久候选注册器。候选池继续负责跨历史/断点恢复的来源合并、稳定 ID 和首次引用编号。完整知识库元数据优先，已知标题不会被后续 URL 兜底覆盖。补全超时、HTTP 错误、超限或被安全网关拒绝时保留成功读取的 PDF 正文和原来源，缺失标题最后才使用 URL。没有新工具或额外 LLM 调用，不改变 Agent loop 的选择和调度。
+
 ## 历史与扩展
 
 执行报告的 result.message 保存同一个 AIMessage；final_text 为规范后的正文，messages 保留 transcript，output 沿用原制品通道。新工具 transcript 保存完整候选元数据及已绑定的 citation_id。恢复历史时先注册这些来源；旧工具记录缺少 references 时，仅调用该工具已声明的纯适配器，从原有结构化内容恢复候选和 ID，不解析任意工具文本、不采纳助手旧 JSON，也不再次联网。失败的工具结果不作为来源。
@@ -115,13 +123,15 @@ MessageRenderer 跨全部 Markdown Block 收集首次引用顺序，角标和来
 
 来源标题和主跳转入口按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 字段仍保留独立的原始来源入口。正文角标继续定位到本消息的来源条目。
 
-工具来源适配器将知识库返回的真实 paper_id 原样保留到 entity_id；外部来源没有知识库 ID 时省略该字段，不根据标题或 arXiv 编号猜测。站内链接由 Web 构造，不改写协议中的原始 url，不新增检索、外部抓取或工具调用，不改变 Agent loop 的执行策略。
+工具来源适配器将知识库返回的真实 paper_id 原样保留到 entity_id；外部来源没有知识库 ID 时省略该字段，不根据标题或 arXiv 编号猜测。站内链接由 Web 构造，不改写协议中的原始 url；链接选择本身不新增检索、外部抓取或工具调用，不改变 Agent loop 的执行策略。
 
 ## 验证
 
 在 `apps/agent` 执行 `uv run --locked python -m pytest tests -q`；共享契约在 `packages/agent-contracts` 执行 `uv run --group dev python -m pytest tests -q`。
 
 `test_reference_candidates.py` 使用脚本化 Provider、MockTransport 和内存 Checkpoint 验证预注册 ID 与工具资料绑定、未引用候选过滤、来源详情/URL 去重、外部获取、旧历史恢复、失效来源隔离、断点候选池恢复及代码示例分片。`test_message_blocks.py` 验证事件重建/去重、终态校准、停止/异常保留、反问及 Worker 报告；`test_model_output.py` 保留旧 JSON 拦截的兼容性用例。上述用例不调用真实模型或真实检索服务。`test_worker_takeover.py` 的 SQLite 测试不代表生产 PostgreSQL 并发验收。
+
+`test_external_reference_metadata.py` 使用 MockTransport、模拟 DNS 和脚本化 Provider 验证 HTML 书目提取、摘要页/PDF 元数据复用、arXiv 按需补全、知识库信息优先、失败保留正文、已有来源不降级及最终 AIMessage 引用组装；不访问真实网页或模型。
 
 Backend 的 `tests/test_agent_message_blocks.py` 验证 Gateway v1/v2、产品 SSE、断线游标、重试和历史接口的数据一致性；`tests/test_agent_message_postgres.py` 在显式配置 `TEST_AGENT_MESSAGE_DATABASE_URL` 的隔离测试库中验证真实 JSONB 往返、连接重建、旧数据迁移和无效载荷不落库。测试库须先应用 Backend 迁移，禁止将该测试变量指向业务数据库。
 

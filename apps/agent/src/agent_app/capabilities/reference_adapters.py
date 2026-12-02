@@ -52,9 +52,9 @@ def document_references(content: str) -> ToolOutput:
     url = payload.get('url')
     if not url:
         return ToolOutput(content=content)
-    paper = bool(payload.get('pdf')) or bool(payload.get('paper_id')) or urlsplit(url).hostname in {
-        'arxiv.org', 'www.arxiv.org', 'export.arxiv.org',
-    }
+    paper = (bool(payload.get('pdf')) or bool(payload.get('paper_id'))
+             or payload.get('document_type') == 'paper'
+             or urlsplit(url).hostname in {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'})
     reference = source_reference(type='paper' if paper else 'webpage',
         title=payload.get('title') or url, url=url,
         entity_id=payload.get('paper_id'),
