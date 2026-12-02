@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ import {
   initialRenderedPageCount,
   isFinalPageVisible,
   nextRenderedPageCount,
+  renderedPageCountForTarget,
 } from "./pdf-pagination";
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
   "pdfjs-dist/build/pdf.worker.min.mjs",
@@ -45,7 +46,7 @@ function readScrollAnchor(root: HTMLElement): ScrollAnchor | null {
  * 页面框按页面比例固定尺寸，避免布局塌陷；宽度变化时把旧画布内容复制到覆盖层上，
  * 拉伸显示直到新画布渲染完成，使缩放过程保持连续。
  */
-function PdfPageFrame({
+const PdfPageFrame = memo(function PdfPageFrame({
   pageNumber,
   width,
   scrollRootRef,
@@ -57,7 +58,7 @@ function PdfPageFrame({
   width: number;
   scrollRootRef: RefObject<HTMLElement | null>;
   inputRef?: RefObject<HTMLDivElement | null>;
-  onRenderSuccess: () => void;
+  onRenderSuccess: (pageNumber: number) => void;
   onTextLayerReady: (pageNumber: number) => void;
 }) {
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
@@ -117,18 +118,28 @@ function PdfPageFrame({
     snapshot.hidden = false;
   }, [scrollRootRef, width]);
 
-  const handleRenderSuccess = () => {
+  const attachCanvas = useCallback((canvas: HTMLCanvasElement | null) => { liveCanvasRef.current = canvas; }, []);
+  const handleTextLayerReady = useCallback(() => {
+    setTextLayerReady((value) => value + 1);
+    onTextLayerReady(pageNumber);
+  }, [onTextLayerReady, pageNumber]);
+
+  const handleRenderSuccess = useCallback(() => {
     renderedCanvasRef.current = liveCanvasRef.current;
     renderedWidthRef.current = width;
     const snapshot = snapshotRef.current;
     if (snapshot && !snapshot.hidden) {
       snapshot.hidden = true;
-      // 释放快照占用的位图内存。
       snapshot.width = 0;
       snapshot.height = 0;
     }
-    onRenderSuccess();
-  };
+    onRenderSuccess(pageNumber);
+  }, [onRenderSuccess, pageNumber, width]);
+  const handlePageLoadSuccess = useCallback((page: { getViewport: (options: { scale: number }) => { width: number; height: number; rotation: number }; width: number; height: number }) => {
+    const viewport = page.getViewport({ scale: 1 });
+    setDimensions({ width: viewport.width, height: viewport.height, rotation: viewport.rotation });
+    if (page.width > 0) setAspectRatio(page.height / page.width);
+  }, []);
 
   return (
     <div
@@ -147,24 +158,18 @@ function PdfPageFrame({
         devicePixelRatio={Math.min(window.devicePixelRatio || 1, 2)}
         className="pdf-viewer-page isolate"
         inputRef={inputRef}
-        canvasRef={(canvas) => {
-          if (canvas) liveCanvasRef.current = canvas;
-        }}
+        canvasRef={attachCanvas}
         renderTextLayer={true}
         renderAnnotationLayer={false}
-        onLoadSuccess={(page) => {
-          const viewport = page.getViewport({ scale: 1 });
-          setDimensions({ width: viewport.width, height: viewport.height, rotation: viewport.rotation });
-          if (page.width > 0) setAspectRatio(page.height / page.width);
-        }}
+        onLoadSuccess={handlePageLoadSuccess}
         onRenderSuccess={handleRenderSuccess}
-        onRenderTextLayerSuccess={() => { setTextLayerReady((value) => value + 1); onTextLayerReady(pageNumber); }}
+        onRenderTextLayerSuccess={handleTextLayerReady}
       />}
       <canvas ref={snapshotRef} hidden aria-hidden="true" className="pdf-viewer-snapshot" />
       {isNearViewport && dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
     </div>
   );
-}
+});
 
 export function PdfDocumentView({
   file,
@@ -203,9 +208,17 @@ export function PdfDocumentView({
     initialRenderedPageCount(numPages ?? INITIAL_PAGE_COUNT)
   ));
   const [selection, setSelection] = useState<PdfSelection | null>(null);
-  const [readyTextPages, setReadyTextPages] = useState<Record<number, number>>({});
-  const { setFingerprint, targetItem, clearLocation } = usePaperAnnotations();
-  const targetPage = targetItem?.page_number ?? null;
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
+  const readyPagesRef = useRef(new Map<number, number>());
+  const [locationRevision, setLocationRevision] = useState(0);
+  const locationRequestRef = useRef<{ id: string; page: number } | null>(null);
+  const handleTextPageReady = useCallback((page: number) => {
+    readyPagesRef.current.set(page, (readyPagesRef.current.get(page) ?? 0) + 1);
+    if (locationRequestRef.current && page === locationRequestRef.current.page) {
+      setLocationRevision((revision) => revision + 1);
+    }
+  }, []);
+  const { paperId, setFingerprint, targetItem, clearLocation } = usePaperAnnotations();
   const sentinelRef = useRef<HTMLDivElement>(null);
   const firstReadyFileRef = useRef<string | null>(null);
   const fingerprintRef = useRef<string | null>(null);
@@ -229,7 +242,8 @@ export function PdfDocumentView({
       const range = selection.getRangeAt(0);
       const start = textLayerFor(range.startContainer);
       const end = textLayerFor(range.endContainer);
-      if (!start || start !== end || !root.contains(start)) return;
+      if (!start || !root.contains(start)) return;
+      if (start !== end) { setSelection(null); setSelectionNotice("目前一次只能选择同一页中的文字"); return; }
       const frame = start.closest<HTMLElement>("[data-pdf-frame]");
       const selectedText = selection.toString().trim();
       const pageNumber = Number(frame?.dataset.pdfPageNumber);
@@ -237,16 +251,33 @@ export function PdfDocumentView({
       const pageHeight = Number(frame?.dataset.pdfPageHeight);
       const rotation = Number(frame?.dataset.pdfRotation) as 0 | 90 | 180 | 270;
       if (!frame || !selectedText || !pageNumber || !pageWidth || !pageHeight) return;
-      const rects = normalizeSelectionRects(Array.from(range.getClientRects()), frame.getBoundingClientRect());
+      if (selectedText.length > 20_000) { setSelection(null); setSelectionNotice("所选文字过长，请缩小选区后重试"); return; }
+      const rawRects = Array.from(range.getClientRects());
+      if (rawRects.length > 100) { setSelection(null); setSelectionNotice("选区跨越内容过多，请缩小选区后重试"); return; }
+      const rects = normalizeSelectionRects(rawRects, frame.getBoundingClientRect());
       if (!rects.length) return;
+      setSelectionNotice(null);
       const before = document.createRange();
       before.selectNodeContents(start);
       before.setEnd(range.startContainer, range.startOffset);
       const context = selectionContext(start.textContent ?? "", selectedText, before.toString().length);
-      const location = range.getBoundingClientRect();
-      setSelection({ pageNumber, selectedText, anchor: { version: 1, ...context, pageWidth, pageHeight, rotation, rects }, left: location.left, top: location.top });
+      setSelection({ paperId, pageNumber, selectedText, documentFingerprint: fingerprintRef.current, anchor: { version: 1, ...context, pageWidth, pageHeight, rotation, rects } });
     };
-    const onPointerUp = () => readSelection();
+    const onPointerUp = (event: PointerEvent) => window.requestAnimationFrame(() => {
+        const current = window.getSelection();
+        if (current && !current.isCollapsed) { readSelection(); return; }
+        const target = event.target instanceof Element ? event.target : null;
+        const frame = target?.closest<HTMLElement>("[data-pdf-frame]");
+        if (frame && !frame.querySelector(".textLayer span")) {
+          setSelection(null);
+          setSelectionNotice("此页没有可选文本，可能是扫描版 PDF；当前不支持 OCR。");
+          return;
+        }
+        if (root.contains(target)) {
+          setSelection(null);
+          setSelectionNotice(null);
+        }
+    });
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === "Shift" || event.shiftKey) readSelection();
     };
@@ -256,69 +287,64 @@ export function PdfDocumentView({
       document.removeEventListener("pointerup", onPointerUp);
       document.removeEventListener("keyup", onKeyUp);
     };
-  }, [scrollRootRef]);
+  }, [scrollRootRef, paperId]);
 
+  const locationRequest = useMemo(() => targetSelection
+    ? { kind: "selection" as const, page: targetSelection.pageNumber, anchor: targetSelection.anchor, fingerprint: targetSelection.documentFingerprint, id: `${targetSelection.paperId}:${targetSelection.pageNumber}:${targetSelection.selectedText.slice(0, 40)}` }
+    : targetItem ? { kind: "annotation" as const, page: targetItem.page_number, anchor: targetItem.anchor, fingerprint: targetItem.document_fingerprint, id: `annotation:${targetItem.id}:${targetItem.version}` }
+      : null, [targetSelection, targetItem]);
   useEffect(() => {
-    if (!targetPage || !numPages || targetPage > numPages) return;
-    const timer = window.setTimeout(() => setRenderCount((current) => Math.max(current, targetPage)), 0);
-    return () => window.clearTimeout(timer);
-  }, [targetPage, numPages]);
-
-  useEffect(() => {
-    const page = targetSelection?.pageNumber;
-    if (!page || !numPages || page > numPages) return;
-    const timer = window.setTimeout(() => setRenderCount((current) => Math.max(current, page)), 0);
-    return () => window.clearTimeout(timer);
-  }, [targetSelection, numPages]);
-
-  useEffect(() => {
-    const page = targetSelection?.pageNumber;
-    if (!targetSelection || !page || !readyTextPages[page] || page > visiblePageCount) return;
+    const request = locationRequest;
+    locationRequestRef.current = request ? { id: request.id, page: request.page } : null;
+    if (!request) return;
+    if (numPages === null) return;
+    if (request.page < 1 || request.page > numPages) {
+      if (request.kind === "annotation") clearLocation();
+      else onSelectionLocated();
+      return;
+    }
     const root = scrollRootRef.current;
-    const frame = Array.from(root?.querySelectorAll<HTMLElement>("[data-pdf-page-number]") ?? []).find((node) => node.dataset.pdfPageNumber === String(page));
-    if (!root || !frame || !frame.querySelector(".textLayer")) return;
-    const animation = window.requestAnimationFrame(() => {
+    if (!root) return;
+    if (request.page > visiblePageCount) {
+      const frame = window.requestAnimationFrame(() => {
+        if (locationRequestRef.current?.id === request.id) {
+          setRenderCount((current) => renderedPageCountForTarget(current, request.page, numPages));
+        }
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    const frame = root.querySelector<HTMLElement>(`[data-pdf-page-number="${request.page}"]`);
+    if (!frame) return;
+    if (!readyPagesRef.current.has(request.page) || !frame.querySelector(".textLayer")) {
       frame.scrollIntoView({ block: "start", behavior: "smooth" });
-      const rect = targetSelection.anchor.rects[0];
-      if (rect && targetSelection.documentFingerprint === fingerprintRef.current) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
+      return;
+    }
+    const animation = window.requestAnimationFrame(() => {
+      if (locationRequestRef.current?.id !== request.id || !frame.isConnected || !root.isConnected) return;
+      const currentFingerprint = fingerprintRef.current;
+      if (request.fingerprint && currentFingerprint && request.fingerprint !== currentFingerprint) {
+        setSelectionNotice("论文文件已变化，请从当前 PDF 重新定位或选择原文。");
+        if (request.kind === "annotation") clearLocation();
+        else onSelectionLocated();
+        return;
+      }
+      frame.scrollIntoView({ block: "start", behavior: "smooth" });
+      const rect = request.anchor.rects[0];
+      if (rect) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
       frame.classList.add("outline", "outline-2", "outline-primary");
       window.setTimeout(() => frame.classList.remove("outline", "outline-2", "outline-primary"), 1800);
-      onSelectionLocated();
+      if (request.kind === "annotation") clearLocation();
+      else onSelectionLocated();
     });
     return () => window.cancelAnimationFrame(animation);
-  }, [targetSelection, readyTextPages, visiblePageCount, scrollRootRef, onSelectionLocated]);
+  }, [locationRequest, locationRevision, numPages, visiblePageCount, scrollRootRef, clearLocation, onSelectionLocated]);
 
   useEffect(() => {
-    if (!targetPage || targetPage > visiblePageCount || !readyTextPages[targetPage]) return;
-    const root = scrollRootRef.current;
-    const frame = Array.from(root?.querySelectorAll<HTMLElement>("[data-pdf-page-number]") ?? []).find((node) => node.dataset.pdfPageNumber === String(targetPage));
-    if (!root || !frame || !frame.querySelector(".textLayer")) return;
-    const animation = window.requestAnimationFrame(() => {
-      const rect = targetItem?.anchor.rects[0];
-      const matches = Boolean(targetItem?.document_fingerprint && targetItem.document_fingerprint === fingerprintRef.current);
-      frame.scrollIntoView({ block: "start", behavior: "smooth" });
-      if (rect && matches) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
-      frame.classList.add("outline", "outline-2", "outline-primary");
-      window.setTimeout(() => frame.classList.remove("outline", "outline-2", "outline-primary"), 1800);
-      clearLocation();
-    });
-    return () => window.cancelAnimationFrame(animation);
-  }, [targetPage, targetItem, visiblePageCount, readyTextPages, scrollRootRef, clearLocation]);
-
-  const handleFirstPageReady = useCallback(() => {
-    if (firstReadyFileRef.current === file) return;
-    firstReadyFileRef.current = file;
-    const root = scrollRootRef.current;
-    if (root) scrollAnchorRef.current = readScrollAnchor(root);
-    onFirstPageReady();
-  }, [file, onFirstPageReady, scrollRootRef]);
-
-  useEffect(() => {
+    readyPagesRef.current.clear();
+    fingerprintRef.current = null;
     lastReadyRef.current = false;
     reachedEndRef.current = false;
-    const timer = window.setTimeout(() => { setSelection(null); setReadyTextPages({}); setFingerprint(null); }, 0);
-    return () => window.clearTimeout(timer);
-  }, [file, setFingerprint]);
+  }, [file]);
 
   const checkReachedEnd = useCallback(() => {
     const root = scrollRootRef.current;
@@ -329,10 +355,18 @@ export function PdfDocumentView({
     onReachedEnd();
   }, [onReachedEnd, scrollRootRef]);
 
-  const handleLastPageReady = useCallback(() => {
-    lastReadyRef.current = true;
-    checkReachedEnd();
-  }, [checkReachedEnd]);
+  const handlePageRenderSuccess = useCallback((pageNumber: number) => {
+    if (pageNumber === 1 && firstReadyFileRef.current !== file) {
+      firstReadyFileRef.current = file;
+      const root = scrollRootRef.current;
+      if (root) scrollAnchorRef.current = readScrollAnchor(root);
+      onFirstPageReady();
+    }
+    if (pageNumber === numPages) {
+      lastReadyRef.current = true;
+      checkReachedEnd();
+    }
+  }, [file, numPages, onFirstPageReady, scrollRootRef, checkReachedEnd]);
 
   useEffect(() => {
     const root = scrollRootRef.current;
@@ -411,6 +445,9 @@ export function PdfDocumentView({
 
         .pdf-viewer-page .textLayer {
           z-index: 1;
+          pointer-events: auto;
+          user-select: text;
+          -webkit-user-select: text;
         }
 
         .pdf-viewer-page .textLayer span,
@@ -419,6 +456,9 @@ export function PdfDocumentView({
           text-shadow: none !important;
         }
 
+
+        .pdf-viewer-page .textLayer { pointer-events: auto; user-select: text; -webkit-user-select: text; }
+
         .pdf-viewer-page .textLayer ::selection {
           background: rgb(96 165 250 / 0.22);
         }
@@ -426,7 +466,11 @@ export function PdfDocumentView({
       <Document
         file={file}
         className={cn("flex min-w-full flex-col gap-6", className)}
-        onLoadSuccess={(document) => { fingerprintRef.current = document.fingerprints[0] ?? null; setFingerprint(fingerprintRef.current); onLoadSuccess({ numPages: document.numPages, fingerprints: document.fingerprints }); }}
+        onLoadSuccess={useCallback((document: { fingerprints: (string | null)[]; numPages: number }) => {
+          fingerprintRef.current = document.fingerprints[0] ?? null;
+          setFingerprint(fingerprintRef.current);
+          onLoadSuccess({ numPages: document.numPages, fingerprints: document.fingerprints });
+        }, [onLoadSuccess, setFingerprint])}
         onLoadError={onLoadError}
         loading={null}
         error={null}
@@ -438,18 +482,15 @@ export function PdfDocumentView({
             width={width}
             scrollRootRef={scrollRootRef}
             inputRef={pageNumber === numPages ? lastPageRef : undefined}
-            onRenderSuccess={() => {
-              if (pageNumber === 1) handleFirstPageReady();
-              if (pageNumber === numPages) handleLastPageReady();
-            }}
-            onTextLayerReady={(page) => setReadyTextPages((current) => ({ ...current, [page]: (current[page] ?? 0) + 1 }))}
+            onRenderSuccess={handlePageRenderSuccess}
+            onTextLayerReady={handleTextPageReady}
           />
         ))}
         {numPages !== null && renderCount < numPages && (
           <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
         )}
       </Document>
-      <PdfSelectionToolbar selection={selection} paperTitle={paperTitle} onAskAI={onAskAI} onTranslate={onTranslate} onClose={() => { setSelection(null); window.getSelection()?.removeAllRanges(); }} onCreated={(kind) => onAnnotationCreated?.(kind)} />
+      <PdfSelectionToolbar notice={selectionNotice} selection={selection} paperTitle={paperTitle} onAskAI={onAskAI} onTranslate={onTranslate} onClose={() => { setSelection(null); setSelectionNotice(null); window.getSelection()?.removeAllRanges(); }} onCreated={(kind) => onAnnotationCreated?.(kind)} />
     </>
   );
 }

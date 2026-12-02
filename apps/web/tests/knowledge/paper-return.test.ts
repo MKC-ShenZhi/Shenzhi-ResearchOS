@@ -11,6 +11,7 @@ import {
   initialRenderedPageCount,
   isFinalPageVisible,
   nextRenderedPageCount,
+  renderedPageCountForTarget,
 } from "../../features/papers/[id]/components/pdf-pagination.js";
 
 
@@ -258,6 +259,10 @@ test("PDF reader pagination starts small and grows in bounded batches", () => {
   assert.equal(nextRenderedPageCount(3, 20), 6);
   assert.equal(nextRenderedPageCount(6, 8), 8);
   assert.equal(nextRenderedPageCount(8, 8), 8);
+  assert.equal(renderedPageCountForTarget(3, 30, 40), 30);
+  assert.equal(renderedPageCountForTarget(30, 12, 40), 30);
+  assert.equal(renderedPageCountForTarget(3, 41, 40), 3);
+  assert.equal(renderedPageCountForTarget(3, 0, 40), 3);
   assert.equal(isFinalPageVisible(
     { top: 800, bottom: 1800, height: 1000 },
     { top: 0, bottom: 900, height: 900 },

@@ -180,6 +180,7 @@ export function PaperPdfViewer({
       {showViewer && (
         <div
           ref={contentRef}
+          data-pdf-reader-root
           className="relative min-h-0 flex-1 overflow-auto p-4"
         >
           {(state === "loading" || state === "rendering") && (
@@ -191,7 +192,7 @@ export function PaperPdfViewer({
           )}
           {contentWidth > 0 && (
             <PdfDocumentView
-              key={`${paperId}-${retryKey}`}
+              key={`${paperId}-${retryKey}-${pdfPath}`}
               file={pdfPath}
               numPages={numPages}
               width={pageWidth}

@@ -2,6 +2,34 @@ import type { AnnotationAnchor, AnnotationRect } from "@/clients/backend/paper-a
 
 export type Rect = { left: number; top: number; width: number; height: number };
 
+export type PdfToolbarPosition = { left: number; top: number };
+
+export function getSelectionToolbarPosition(
+  selectionRect: AnnotationRect,
+  pageRect: Rect,
+  toolbarSize: { width: number; height: number },
+  viewport: { width: number; height: number },
+): PdfToolbarPosition | null {
+  const values = [
+    selectionRect.x, selectionRect.y, selectionRect.width, selectionRect.height,
+    pageRect.left, pageRect.top, pageRect.width, pageRect.height,
+    toolbarSize.width, toolbarSize.height, viewport.width, viewport.height,
+  ];
+  if (!values.every(Number.isFinite) || pageRect.width <= 0 || pageRect.height <= 0 || toolbarSize.width <= 0 || toolbarSize.height <= 0) return null;
+
+  const gap = 8;
+  const selectionLeft = pageRect.left + selectionRect.x * pageRect.width;
+  const selectionTop = pageRect.top + selectionRect.y * pageRect.height;
+  const selectionBottom = pageRect.top + (selectionRect.y + selectionRect.height) * pageRect.height;
+  const maxLeft = Math.max(gap, viewport.width - toolbarSize.width - gap);
+  const maxTop = Math.max(gap, viewport.height - toolbarSize.height - gap);
+  const left = Math.max(gap, Math.min(maxLeft, selectionLeft));
+  const preferredTop = selectionTop - toolbarSize.height - gap;
+  const top = Math.max(gap, Math.min(maxTop, preferredTop >= gap ? preferredTop : selectionBottom + gap));
+
+  return { left, top };
+}
+
 export function normalizeSelectionRects(clientRects: Iterable<Rect>, pageRect: Rect): AnnotationRect[] {
   if (!(pageRect.width > 0 && pageRect.height > 0)) return [];
   const result: AnnotationRect[] = [];

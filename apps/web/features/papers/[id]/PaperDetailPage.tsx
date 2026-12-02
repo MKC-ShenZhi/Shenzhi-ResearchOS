@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -295,7 +296,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     };
   }, [loadedPaperId, mobilePanel, userId, viewMode, viewerState]);
 
-  const handleReachedEnd = () => {
+  const handleReachedEnd = useCallback(() => {
     if (!loadedPaperId || !userId || isIdentityPending) return;
     void apiJson<{ success: boolean; user_id: string }>("/papers/read", {
       method: "POST",
@@ -305,7 +306,8 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
       queryClient.setQueryData(paperReadStatusQueryKey(userId, loadedPaperId), "read");
       publishPaperRead(userId, loadedPaperId, "read");
     }).catch(() => {});
-  };
+  }, [isIdentityPending, loadedPaperId, queryClient, userId]);
+  const handleSelectionLocated = useCallback(() => setSelectionToLocate(null), []);
 
   return (
     <div ref={viewportRef} className="flex h-[var(--visual-viewport-height,100dvh)] min-h-0 flex-col overflow-hidden bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:h-dvh lg:p-0">
@@ -415,7 +417,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         onExpandTranslation={expandTranslation}
                         onCloseTranslation={() => { translation.cancel(); setTranslationSelection(null); }}
                         targetSelection={selectionToLocate}
-                        onSelectionLocated={() => setSelectionToLocate(null)}
+                        onSelectionLocated={handleSelectionLocated}
                       />
                     </div>
                   )}
