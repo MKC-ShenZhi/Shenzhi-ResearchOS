@@ -335,6 +335,7 @@ export function AgentUsagePanel() {
   const effectiveProviderGroup = providerGroupOverride !== null
     ? providerGroupOverride
     : formatProviderGroups(basis?.provider_groups);
+  const activeProviderGroups = formatProviderGroups(basis?.provider_groups);
   const abnormalCount = totals ? totals.unknown_calls + totals.estimated_calls + totals.unpriced_calls : 0;
   const inputRatioPct = totals && totals.total_tokens > 0 ? (totals.prompt_tokens / totals.total_tokens) * 100 : 50;
   const totalShareDenominator = totals
@@ -342,13 +343,18 @@ export function AgentUsagePanel() {
     : 0;
   const shareValueOf = (cost: number, tokens: number) => (totals && totals.estimated_cost_cny > 0 ? cost : tokens);
   const priceSourceLabel = useMemo(() => {
-    const states = new Set(Object.values(basis?.source_states ?? {}));
+    const stateMap = basis?.source_states ?? {};
+    const activeProviders = summary.data?.by_provider.map(row => row.provider_id) ?? [];
+    const relevantStates = activeProviders.length > 0
+      ? activeProviders.map(pid => stateMap[pid]).filter((s): s is SourceState => Boolean(s))
+      : Object.values(stateMap);
+    const states = new Set(relevantStates);
     if (states.size === 0) return '静态快照';
     if (states.size > 1) return '混合来源';
     if (states.has('live')) return '在线缓存';
     if (states.has('stale')) return '过期缓存';
     return '静态快照';
-  }, [basis?.source_states]);
+  }, [basis?.source_states, summary.data?.by_provider]);
 
   return (
     <div className="usage-panel">
@@ -403,7 +409,7 @@ export function AgentUsagePanel() {
           {' · '}价格来源 <strong>{priceSourceLabel}</strong>
           {' · '}汇率 <strong>1 USD = {basis?.usd_to_cny ?? (effectiveUsdToCny || '—')} CNY</strong>
           {' · '}用途 <strong>{purpose || '全部'}</strong>
-          {effectiveProviderGroup.trim() && <> · 分组 <strong>{effectiveProviderGroup.trim()}</strong></>}
+          {activeProviderGroups && <> · 分组 <strong>{activeProviderGroups}</strong></>}
         </span>
         <button type="button" className="usage-link-btn" onClick={() => setShowAdvanced(prev => !prev)}>
           {showAdvanced ? '收起参数' : '调整试算参数'}
@@ -447,7 +453,12 @@ export function AgentUsagePanel() {
           </label>
           <label>渠道分组（可选）
             <input placeholder="如 openlux:Self-Deployed-2" maxLength={120} value={effectiveProviderGroup}
-              onChange={e => { setProviderGroupOverride(e.target.value); setPage(1); }} />
+              onChange={e => { setProviderGroupOverride(e.target.value); setPage(1); }}
+              onBlur={() => {
+                if (providerGroupOverride !== null && !providerGroupOverride.trim()) {
+                  setProviderGroupOverride(null);
+                }
+              }} />
           </label>
           <div>
             <button type="button" onClick={resetFilters}>重置默认</button>

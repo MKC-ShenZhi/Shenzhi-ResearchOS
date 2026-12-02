@@ -341,10 +341,14 @@ async def fetch_autodl_catalog() -> ProviderFetchResult:
             rows = data['list']
             all_rows.extend(rows)
             total = data.get('result_total')
-            if not rows or len(rows) < _AUTODL_PAGE_SIZE:
-                completed = True
-                break
-            if isinstance(total, int) and not isinstance(total, bool) and len(all_rows) >= total:
+            has_valid_total = isinstance(total, int) and not isinstance(total, bool) and total >= 0
+            if has_valid_total:
+                if len(all_rows) >= total:
+                    completed = True
+                    break
+                if not rows:
+                    break
+            elif not rows or len(rows) < _AUTODL_PAGE_SIZE:
                 completed = True
                 break
     if not completed:

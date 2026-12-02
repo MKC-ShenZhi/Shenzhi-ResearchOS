@@ -278,9 +278,11 @@ def _has_nonempty_return(node: ast.AST) -> bool:
             continue
         if isinstance(child, ast.Return):
             val = child.value
-            if val is None or (isinstance(val, ast.Constant) and val.value is None):
+            if val is None or (isinstance(val, ast.Constant) and not val.value):
                 continue
             if isinstance(val, (ast.List, ast.Tuple, ast.Set)) and len(val.elts) == 0:
+                continue
+            if isinstance(val, ast.Dict) and len(val.keys) == 0:
                 continue
             return True
         if _has_nonempty_return(child):

@@ -54,7 +54,6 @@ class UsageTotalsView(BaseModel):
     estimated_cost_cny: float
     partial_calls: int
     unknown_calls: int
-    estimated_calls: int = 0
     estimated_calls: int
     unpriced_calls: int
 

@@ -186,6 +186,50 @@ class AdapterHardeningTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(integration.UpstreamMetadataError):
                 await integration.fetch_autodl_catalog()
 
+    async def test_autodl_short_page_with_unmet_total_fails_and_preserves_cache(self):
+        reset_model_metadata_cache()
+        self.addCleanup(reset_model_metadata_cache)
+
+        seed_fetch = integration.ProviderFetchResult(models={
+            'Kimi-K2.5': {
+                'source_url': 'https://www.autodl.art/large-model/market/6',
+                'pricing': [{'label': '全天 · 会员价', 'currency': 'CNY', 'input_min_tokens': 0, 'input_max_tokens': None, 'input': 9.0, 'output': 18.0}],
+            }
+        })
+        with (
+            patch.dict(os.environ, {'ADMIN_MODEL_METADATA_MIN_REFRESH_INTERVAL_SECONDS': '0'}),
+            patch('app.services.model_metadata.fetch_provider_metadata', new=AsyncMock(return_value=seed_fetch)),
+        ):
+            first = await refresh_provider_metadata('autodl')
+        self.assertEqual(first.providers[0].status, 'updated')
+
+        # Case A: Page 1 returns 80 rows (< page_size=100) with result_total=200; Page 2 returns [].
+        def handler_empty_p2(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode('utf-8'))
+            if body['page_index'] == 1:
+                rows = [_autodl_row(i, f'Model-{i}') for i in range(1, 81)]
+                return httpx.Response(200, json={'data': {'result_total': 200, 'list': rows}})
+            return httpx.Response(200, json={'data': {'result_total': 200, 'list': []}})
+
+        original = httpx.AsyncClient
+        with (
+            patch.dict(os.environ, {'ADMIN_MODEL_METADATA_MIN_REFRESH_INTERVAL_SECONDS': '0'}),
+            patch.object(integration.httpx, 'AsyncClient', side_effect=lambda **kw: original(**kw, transport=httpx.MockTransport(handler_empty_p2))),
+        ):
+            failed = await refresh_provider_metadata('autodl')
+
+        self.assertEqual(failed.providers[0].status, 'failed')
+        self.assertEqual(failed.providers[0].source_state, 'live')
+        self.assertEqual(get_model_metadata('autodl/Kimi-K2.5').pricing[0].input, 9.0)
+
+        # Case B: Page 1 returns 80 rows with result_total=200 and max pages=1 -> must raise.
+        with (
+            patch.object(integration, '_AUTODL_MAX_PAGES', 1),
+            patch.object(integration.httpx, 'AsyncClient', side_effect=lambda **kw: original(**kw, transport=httpx.MockTransport(handler_empty_p2))),
+        ):
+            with self.assertRaises(integration.UpstreamMetadataError):
+                await integration.fetch_autodl_catalog()
+
 
 class RefreshServiceAndUsageTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

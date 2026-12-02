@@ -210,6 +210,32 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
         self.assertEqual(skills['no-factory'].owned_tools, [])
         self.assertNotIn('tool:orphan_probe', tools)
 
+    def test_empty_dict_build_tools_factory_reports_inspection_failed(self):
+        with TemporaryDirectory() as directory:
+            skill_dir = Path(directory) / 'empty-dict-factory'
+            skill_dir.mkdir()
+            (skill_dir / 'SKILL.md').write_text(
+                '---\nname: empty-dict-factory\ndescription: Skill tools.py returning {}\n---\n\nBody.\n',
+                encoding='utf-8',
+            )
+            (skill_dir / 'tools.py').write_text(
+                'from agent_app.execution.tools import tool\n'
+                '@tool(name="orphan_dict_probe", description="Orphan tool")\n'
+                'async def orphan_dict_probe():\n'
+                '    return "ok"\n\n'
+                'def build_tools():\n'
+                '    return {}\n',
+                encoding='utf-8',
+            )
+            store = SkillStore.load([SkillRoot(Path(directory), executable=True)])
+            with patch.object(management_catalog, 'default_store', return_value=store):
+                tools = management_catalog.tool_catalog()
+                skills = management_catalog.skill_catalog()
+
+        self.assertEqual(skills['empty-dict-factory'].tool_inspection_status, 'failed')
+        self.assertEqual(skills['empty-dict-factory'].owned_tools, [])
+        self.assertNotIn('tool:orphan_dict_probe', tools)
+
 
 if __name__ == '__main__':
     unittest.main()
