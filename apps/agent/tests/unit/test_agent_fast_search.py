@@ -36,9 +36,10 @@ class FastSearchRuntimeTests(unittest.TestCase):
         for mode in ('deep', 'idea', 'doubt'):
             with self.subTest(mode=mode):
                 runtime = service.build_run_runtime(owner='u1', mode=mode)
-                self.assertTrue({'ask_user', 'citation_graph', 'read_skill'}
+                self.assertTrue({'ask_user', 'citation_graph'}
                                 <= set(runtime.registry.tools))
-                self.assertIn('available_skills', runtime.system)
+                self.assertNotIn('read_skill', runtime.registry.tools)
+                self.assertNotIn('available_skills', runtime.system)
                 self.assertNotIn('智能搜索」快速模式', runtime.system)
                 self.assertEqual(runtime.deadline_s, 1800)
                 self.assertEqual(runtime.max_tool_calls, 150)

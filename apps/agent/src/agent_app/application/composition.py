@@ -8,21 +8,18 @@ from typing import Any
 from agent_app.execution.runtime import PINNED_CONTEXT_RATIO, AgentRuntime
 from agent_app.execution.tools import Tool, ToolPolicy
 from agent_app.errors import BusinessError
-from agent_app.extensions.skills import SkillPolicy, SkillStore, default_store, read_skill_tool
+from agent_app.extensions.skills import (
+    SkillPolicy, SkillStore, SkillToolContext, default_store, read_skill_tool,
+    sync_loaded_skill_scripts, sync_skill_scripts,
+)
 from agent_app.application.policies import (
     TEMPERATURE, MAX_EXECUTION_TURNS, compose_agent_system, run_deadline_s, tool_call_budget,
 )
+from agent_app.application.tool_registry import RuntimeToolContext, build_runtime_builtin_tools
 from agent_app.capabilities.ask_user import ask_user_tool
-from agent_app.capabilities.fetch_url import fetch_url_tool
-from agent_app.capabilities.read_paper import read_paper_tool
-from agent_app.capabilities.web_search import web_search_tool
-from agent_app.capabilities.knowledge import knowledge_tools
-from agent_app.capabilities.chart_tools import chart_tool, image_search_tool
 from agent_app.extensions.workspace import (
-    Workspace, build_workspace_tools, ensure_session_workspace, mount_workspace,
-    mount_workspace_into,
+    Workspace, ensure_session_workspace, mount_workspace, mount_workspace_into,
 )
-from agent_app.extensions.skills import sync_loaded_skill_scripts
 from agent_app.integrations.llm.agent_stream import OpenAICompatProvider
 from agent_app.integrations.llm.resolver import load_registry
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
@@ -50,6 +47,7 @@ def assemble_capabilities(
     *,
     tools: Sequence[Tool] = (),
     skills: SkillStore | None = None,
+    skill_tool_ctx: SkillToolContext | None = None,
     ask_user: bool = False,
     tool_policy: ToolPolicy | None = None,
     system_suffix: str = '',
@@ -63,7 +61,7 @@ def assemble_capabilities(
     pinned_budget = (max_pinned_chars if max_pinned_chars is not None
                      else int(max_context_chars * PINNED_CONTEXT_RATIO))
     if skills is not None and skills.names():
-        assembled_tools.extend(skills.tools())
+        assembled_tools.extend(skills.tools(skill_tool_ctx))
         assembled_tools.append(read_skill_tool(skills))
         if resolved_policy is None:
             resolved_policy = SkillPolicy(skills, pinned_budget)
@@ -79,6 +77,7 @@ def assemble_runtime(
     *,
     runtime_cls: Callable[..., AgentRuntime] = AgentRuntime,
     skills: SkillStore | None = None,
+    skill_tool_ctx: SkillToolContext | None = None,
     ask_user: bool = False,
     **overrides: Any,
 ) -> AgentRuntime:
@@ -89,6 +88,7 @@ def assemble_runtime(
     assembled_tools, resolved_policy, suffix = assemble_capabilities(
         tools=tools,
         skills=skills,
+        skill_tool_ctx=skill_tool_ctx,
         ask_user=ask_user,
         tool_policy=tool_policy,
         system_suffix=system_suffix,
@@ -129,25 +129,27 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
                   forced_skills: Sequence[str] = (),
                   **overrides: Any) -> AgentRuntime:
     """Assemble Agent-owned web evidence tools; product data adapters are injected separately."""
+    forced_skills = tuple(dict.fromkeys(forced_skills))
     fast = mode == 'fast' and not forced_skills
-    store = skills if skills is not None else (SkillStore({}) if fast else default_store())
+    source_store = skills if skills is not None else default_store()
+    if forced_skills:
+        for name in forced_skills:
+            if source_store.get(name) is None:
+                raise BusinessError(20001, f'技能不存在: {name}')
+        active_store = source_store.subset(forced_skills)
+    else:
+        active_store = SkillStore({})
     knowledge = BackendKnowledgeClient()
-    tools: list[Tool] = [web_search_tool(), read_paper_tool(knowledge=knowledge), fetch_url_tool()]
-    tools.extend(item for item in knowledge_tools(knowledge)
-                 if not fast or item.spec.name != 'citation_graph')
     root = None
     after_tool_call = None
     sections = []
     if session_id or workspace_id:
         root = (ensure_session_workspace(owner, session_id) if session_id
                 else mount_workspace(workspace_id, owner).root)
-        workspace = Workspace(root)
-        tools.extend(build_workspace_tools(workspace, allow_shell=allow_shell))
         mounted_files = mount_workspace_into(root, workspace_id, owner) if workspace_id else 0
-        after_tool_call = sync_loaded_skill_scripts(store, root)
-        if not fast:
-            tools.extend((chart_tool(workspace_root=root, session_id=session_id),
-                          image_search_tool(workspace_root=root, session_id=session_id)))
+        if forced_skills:
+            sync_skill_scripts(active_store, root, forced_skills)
+        after_tool_call = sync_loaded_skill_scripts(active_store, root)
         project_context = load_project_context(root)
         capabilities = 'read_file / write_file / edit_file'
         if allow_shell:
@@ -160,10 +162,17 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
             + '\n技能脚本在装载该技能后同步到 <技能名>/scripts/（在工作区根下执行）。'
             + (f'\n\n{project_context}' if project_context else '')
         )
+    tools = build_runtime_builtin_tools(RuntimeToolContext(
+        fast=fast,
+        knowledge=knowledge,
+        workspace_root=root,
+        session_id=session_id,
+        allow_shell=allow_shell,
+    ))
     if forced_skills:
         selected = []
         for name in forced_skills:
-            skill = store.get(name)
+            skill = active_store.get(name)
             if skill is None:
                 raise BusinessError(20001, f'技能不存在: {name}')
             selected.append(f'用户显式选择了技能「{name}」，本轮必须遵循：\n\n{skill.body}')
@@ -189,15 +198,31 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
     overrides.setdefault('max_tool_calls', tool_call_budget(mode))
     overrides.setdefault('tool_budget', tool_call_budget(mode))
     overrides.setdefault('compaction', True)
+    skill_tool_ctx = SkillToolContext(
+        workspace_root=root,
+        session_id=session_id,
+        owner=owner,
+        mode=mode,
+    )
     assembled_tools, tool_policy, system_suffix = assemble_capabilities(
         tools=tools,
-        skills=store,
+        skills=active_store,
+        skill_tool_ctx=skill_tool_ctx,
         ask_user=ask_user,
         tool_policy=overrides.pop('tool_policy', None),
         system_suffix=overrides.pop('system_suffix', ''),
         max_context_chars=overrides.get('max_context_chars', 180_000),
         max_pinned_chars=overrides.get('max_pinned_chars'),
     )
+    if forced_skills:
+        assembled_ids = {'tool:' + tool.spec.name for tool in assembled_tools}
+        for name in forced_skills:
+            skill = active_store.get(name)
+            if skill is None:
+                continue
+            missing = [dep for dep in skill.dependencies if dep not in assembled_ids]
+            if missing:
+                raise BusinessError(20001, f'技能「{name}」缺少必需工具依赖: {", ".join(missing)}')
     kernel_kwargs = dict(
         system=system,
         tools=assembled_tools,

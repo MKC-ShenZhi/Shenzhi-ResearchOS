@@ -48,7 +48,7 @@
         "schema_version": 1,
         "permission_snapshot_id": "basic-v1-docker-openlux-dev-20261124-r1:snapshot",
         "policy_revision": "basic-v1-docker-openlux-dev-20261124-r1",
-        "catalog_revision": "sha256:37874726919329cc346a5e6ec4fc2801fb7b8b44e6b492063146662a09a3cd41",
+        "catalog_revision": "sha256:a26f0c7b94f2184f29fa36aa324bcdd2097eafa38d2cf3c866830f263ca3a482",
         "capabilities": [
           {
             "schema_version": 1,
@@ -441,7 +441,7 @@
         "schema_version": 1,
         "permission_snapshot_id": "pro-v1-docker-openlux-dev-20261124-r1:snapshot",
         "policy_revision": "pro-v1-docker-openlux-dev-20261124-r1",
-        "catalog_revision": "sha256:37874726919329cc346a5e6ec4fc2801fb7b8b44e6b492063146662a09a3cd41",
+        "catalog_revision": "sha256:a26f0c7b94f2184f29fa36aa324bcdd2097eafa38d2cf3c866830f263ca3a482",
         "capabilities": [
           {
             "schema_version": 1,
@@ -834,7 +834,7 @@
         "schema_version": 1,
         "permission_snapshot_id": "research-v1-docker-openlux-dev-20261124-r1:snapshot",
         "policy_revision": "research-v1-docker-openlux-dev-20261124-r1",
-        "catalog_revision": "sha256:37874726919329cc346a5e6ec4fc2801fb7b8b44e6b492063146662a09a3cd41",
+        "catalog_revision": "sha256:a26f0c7b94f2184f29fa36aa324bcdd2097eafa38d2cf3c866830f263ca3a482",
         "capabilities": [
           {
             "schema_version": 1,
@@ -1115,7 +1115,7 @@
           {
             "schema_version": 1,
             "capability_id": "skill:deep-research",
-            "capability_version": "sha256:ab8b84687917715bdfc557c09e7b324f4d149e67425465636cfa435a4aaea027",
+            "capability_version": "sha256:5decfee4aadc29b8e6ec6fa4c072904c91e7a19ec7eaf0a9d15346d7895ae223",
             "invocation_modes": [
               "internal",
               "model_selected",
@@ -1425,10 +1425,10 @@
           "schema_version": 1,
           "kind": "skill",
           "capability_id": "skill:deep-research",
-          "resource_content_digest": "sha256:e0d791ce88308bc18528de444634745930a28dcda7d4cc10968aec4b29fd299a",
+          "resource_content_digest": "sha256:0f69d1dcaf893346c136538492d50d471058854c4986b3e6a4f4395a9ea44d15",
           "dependency_digests": []
         },
-        "version": "sha256:ab8b84687917715bdfc557c09e7b324f4d149e67425465636cfa435a4aaea027"
+        "version": "sha256:5decfee4aadc29b8e6ec6fa4c072904c91e7a19ec7eaf0a9d15346d7895ae223"
       }
     ]
   }

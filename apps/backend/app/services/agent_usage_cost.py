@@ -21,11 +21,10 @@ from app.services.model_metadata import (
     load_all_model_metadata,
     match_price_tier,
     parse_provider_groups,
-    provider_source_states,
 )
 
 DISCLAIMER_TEXT = (
-    '参考花销优先基于在线刷新缓存单价（未刷新或失败时自动回退随包静态价格快照）与已观测输入/输出 Token（measured + partial）估算；'
+    '参考花销基于随包静态价格快照与已观测输入/输出 Token（measured + partial）估算；'
     'unknown 与 estimated 用量调用不参与当前核价，未扣除缓存折扣，缺单价或未命中档位模型按 ¥0 折算，实际费用以供应商账单为准。'
 )
 
@@ -42,7 +41,6 @@ class PricingBasisView(BaseModel):
     price_mode: Literal['member', 'standard']
     provider_groups: dict[str, str]
     unpriced_models: list[str]
-    source_states: dict[str, Literal['live', 'stale', 'snapshot']] = Field(default_factory=dict)
     disclaimer: str = DISCLAIMER_TEXT
 
 
@@ -492,7 +490,6 @@ async def usage_summary(
             price_mode=mode,
             provider_groups=groups,
             unpriced_models=unpriced_models,
-            source_states=provider_source_states(),
         ),
         totals=UsageTotalsView(
             calls=len(calls),
@@ -634,7 +631,6 @@ async def usage_users(
             price_mode=mode,
             provider_groups=groups,
             unpriced_models=unpriced_models,
-            source_states=provider_source_states(),
         ),
         items=page_items,
         total=total,

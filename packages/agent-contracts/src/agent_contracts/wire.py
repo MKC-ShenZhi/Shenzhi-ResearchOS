@@ -23,7 +23,7 @@ class BudgetLimitsWire(WireModel):
 class AgentConfigWire(WireModel):
     models: list[dict[str, Any]] = Field(default_factory=list)
     default_model: str | None = None
-    skills: list[dict[str, str]] = Field(default_factory=list)
+    skills: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class OwnerQueryWire(WireModel):

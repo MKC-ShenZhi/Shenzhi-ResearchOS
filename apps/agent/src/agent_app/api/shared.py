@@ -25,11 +25,12 @@ async def agent_config() -> dict:
         return AgentConfigWire(
             models=[{'value': 'demo/m1', 'label': 'Mock 演示（无模型调用）',
                      'provider': 'platform', 'enabled': True}], default_model='demo/m1',
-            skills=[{'name': 'deep-research', 'description': 'Mock 演示报告，不执行真实研究'}],
+            skills=[{'name': 'deep-research', 'label': '深度研究',
+                     'description': 'Mock 演示报告，不执行真实研究'}],
         ).model_dump(mode='json')
     registry = load_registry()
     store = default_store()
-    skills = [{'name': skill.name, 'description': skill.description}
+    skills = [{'name': skill.name, 'label': skill.label or skill.name, 'description': skill.description}
               for name in store.names()
               for skill in [store.get(name)]
               if skill and not skill.disable_model_invocation]

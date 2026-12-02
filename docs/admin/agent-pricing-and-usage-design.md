@@ -1,23 +1,19 @@
-# Admin Token 用量、参考花销与在线定价刷新设计
+# Admin Token 用量与参考花销设计
 
-本文描述 Admin 控制台「用量与花销（`#/agent/usage`）」与「模型展示资料及在线定价刷新」的当前实现与口径约定。该模块以 **0 新建数据库表、0 Alembic 迁移、不改动 Agent 运行与计量契约** 的轻量方式交付：浏览查询（`GET`）严格非阻塞读取本地缓存或随包快照，在线定价同步通过显式 `POST /api/v1/admin-console/agent/model-metadata/refresh` 按需触发并具备完整容错回退。
+本文描述 Admin 控制台「用量与花销（`#/agent/usage`）」与「模型展示资料（静态价格快照）」的当前实现与口径约定。该模块以 **0 新建数据库表、0 Alembic 迁移、0 外部网络请求、不改动 Agent 运行与计量契约** 的轻量方式交付：所有查询（`GET`）严格非阻塞读取随包静态快照 `apps/backend/app/data/model_metadata.json`（每周/半个月人工维护更新一次）。
 
 ## 1. 架构与接口边界
 
 - **前端入口**：
-  - `apps/admin/src/features/agent/AgentUsagePanel.tsx`（挂载于 `#/agent/usage`）：支持「同步在线价格」手动触发与实时试算参数调整。
-  - `apps/admin/src/features/agent/AgentManagement.tsx`：在供应商与模型目录及模型详情抽屉中展示资料来源状态徽章（`在线缓存` / `过期缓存` / `静态快照`）与按需刷新入口。
+  - `apps/admin/src/features/agent/AgentUsagePanel.tsx`（挂载于 `#/agent/usage`）：展示用量趋势、消费构成、用户排行及实时试算参数调整。
+  - `apps/admin/src/features/agent/AgentManagement.tsx`：在模型详情抽屉中展示随包静态价格资料与核验时间。
 - **Backend 接口**（前缀 `/api/v1/admin-console/agent`，统一携带 `Cache-Control: no-store`）：
-  - `GET /model-metadata` & `GET /model-metadata/{model_id:path}`（`require_admin`）：纯本地读取内存缓存与 `apps/backend/app/data/model_metadata.json` 合并视图，**绝不在 `GET` 中发起外网请求**。
-  - `POST /model-metadata/refresh`（`require_admin_write`）：显式触发全部或指定 `provider_id` 供应商在线价格刷新；单个供应商失败时仅在该供应商状态中标记 `failed` 并自动保留旧缓存/静态快照，绝不返回 500/503 打断管理台。
+  - `GET /model-metadata` & `GET /model-metadata/{model_id:path}`（`require_admin`）：纯本地读取随包 `apps/backend/app/data/model_metadata.json`。
   - `GET /usage/summary`（`require_admin`）：返回时间窗总量 KPI、按上海时区自然日聚合的趋势序列，以及按模型 / 供应商 / 用途维度的消费构成。
   - `GET /usage/users`（`require_admin`）：按 `owner_id` 聚合用户 Token 与参考花销，关联 `agent_owner_entitlements.plan_id` 及用户信息，支持 `search`、`sort_by`、`order` 与分页。
-- **核心适配器与服务**：
-  - `apps/backend/app/integrations/model_metadata.py`：内置白名单适配器（`autodl` 与 `openlux`），禁用环境变量代理（`trust_env=False`）和重定向（`follow_redirects=False`），严格限时（连接 5s / 读取 10s）与单次瞬态重试（429/5xx/超时）。
-    - `autodl`：支持 `page_size=100` 自动翻页拉全（上限 10 页），单行异常隔离跳过。
-    - `openlux`（NewAPI 兼容）：支持 `/api/pricing_new` 失败后回退 `/api/pricing`，对存在 `group_model_ratio` 覆写的特定分组单独隔离跳过，避免拖垮整批模型。
-  - `apps/backend/app/services/model_metadata.py`：按供应商维护 `asyncio.Lock` 并发去重、TTL 过期判断（`live` / `stale` / `snapshot`）与最短刷新冷却间隔；优先合并在线缓存与 `model_metadata.json` 中的中文说明/文档链接，提供 `match_price_tier` 与 `estimate_call_cost_cny`。
-  - `apps/backend/app/services/agent_usage_cost.py`：只读查询 `agent_usage_projections`（仅统计 `capability_identity.kind == 'model'`），自动优先使用在线刷新缓存单价（未刷新或失败时无缝回退静态快照）。
+- **核心服务**：
+  - `apps/backend/app/services/model_metadata.py`：读取静态快照 `model_metadata.json`，提供 `match_price_tier` 与 `estimate_call_cost_cny`。
+  - `apps/backend/app/services/agent_usage_cost.py`：只读查询 `agent_usage_projections`（仅统计 `capability_identity.kind == 'model'`），使用静态快照单价估算参考花销。
 
 ## 2. 查询参数与默认配置
 
@@ -30,8 +26,6 @@
 
 | 查询参数 / 配置项 | 环境变量默认值 | 说明 |
 | --- | --- | --- |
-| 在线缓存有效期 | `ADMIN_MODEL_METADATA_TTL_SECONDS`（默认 `21600`） | 内存缓存有效秒数（范围 `60–604800`），超期后标记 `stale` |
-| 刷新冷却间隔 | `ADMIN_MODEL_METADATA_MIN_REFRESH_INTERVAL_SECONDS`（默认 `10`） | 同供应商最短连续刷新间隔秒数（范围 `0–3600`），冷却期内返回 `cached` |
 | `price_mode` | `ADMIN_USAGE_DEFAULT_PRICE_MODE`（默认 `member`） | `member`（会员价优先）或 `standard`（标准价优先） |
 | `usd_to_cny` | `ADMIN_USAGE_USD_TO_CNY`（默认 `7.2`） | 美元单价折算人民币汇率，取值范围 `(0, 1000]` |
 | `provider_groups` | `ADMIN_USAGE_PROVIDER_GROUPS`（默认空） | 逗号分隔的 `provider_id:group_name` 映射（如 `openlux:Self-Deployed-2`）；多渠道模型未指定唯一分组时 fail-closed 按未核价处理 |
@@ -54,7 +48,6 @@
   - 不计入 `prompt_tokens` / `completion_tokens`，**不参与核价**，不计入 `unpriced_calls`，单独统计在 `unknown_calls` 中。
   - 若某个模型在时间窗内只有 `unknown` 调用，其 `by_model[].priced` 为 `False`，避免被误报为“已按 ¥0 核价”。
 
-## 4. 价格基准回退与安全原则
+## 4. 价格基准维护约定
 
-- 随包 `apps/backend/app/data/model_metadata.json` 始终作为静态基线与未接入在线抓取供应商（如 `dashscope`、`zhipu`、`deepseek`）的兜底数据源。
-- 在线刷新仅允许访问后端白名单内置地址，不接收前端传入 URL，且刷新失败或格式校验不通过时绝不污染现有有效缓存，保证管理看板与用量统计在断网或上游波动时依然可用。
+- 已移除在线自动刷新与内存缓存逻辑，所有供应商统一以随包 `apps/backend/app/data/model_metadata.json` 作为唯一价格基准，每周/半个月人工核对更新一次，保证管理看板与用量统计在任何网络环境下稳定、零外网依赖运行。

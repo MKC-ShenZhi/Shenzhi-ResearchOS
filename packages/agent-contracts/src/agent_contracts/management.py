@@ -115,6 +115,7 @@ class Skill(Wire):
     executable: State
     dependency_healthy: State = 'unknown'
     dependencies: list[str] | None = None
+    optional_dependencies: list[str] = Field(default_factory=list)
     owned_tools: list[str] = Field(default_factory=list)
     missing_dependencies: list[str] = Field(default_factory=list)
     dependency_error: str | None = None

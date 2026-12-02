@@ -190,14 +190,80 @@ async def agent_knowledge_graph(paper_id: str, depth: int = Query(default=1, ge=
     ).model_dump(mode='json', by_alias=True)
 
 
+async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> list[dict]:
+    from app.core.database import database_url, session_scope
+    from app.core.identity import _valid_user_id
+    from app.core.time import utc_now
+    from app.models.agent_entitlements import EntitlementPolicyRow, OwnerEntitlementRow
+    from app.services.agent_entitlements.lifecycle import basic_release
+    from app.services.agent_entitlements.policy import EntitlementPolicy
+    from app.services.agent_entitlements.service import entitlement_active
+
+    user_id = request.headers.get('x-shenzhi-user-id')
+    allowed_skills: set[str] | None = None
+    default_reason = '当前套餐暂未开放该能力'
+
+    if (
+        os.getenv('AGENT_V2_ADMISSION', 'disabled') == 'authorized'
+        and user_id is not None
+        and _valid_user_id(user_id)
+        and database_url()
+    ):
+        owner_id = f'user:{user_id}'
+        async with session_scope() as db:
+            owner_row = await db.get(OwnerEntitlementRow, owner_id)
+            revision: str | None = None
+            if owner_row is not None:
+                if not entitlement_active(owner_row):
+                    allowed_skills = set()
+                    default_reason = '当前账号权益暂不可用'
+                elif (
+                    owner_row.plan_id in ('pro', 'research')
+                    and owner_row.expires_at is not None
+                    and utc_now() >= owner_row.expires_at
+                ):
+                    revision = await basic_release(db)
+                else:
+                    revision = owner_row.policy_revision
+            else:
+                revision = await basic_release(db)
+
+            if allowed_skills is None:
+                policy_row = await db.get(EntitlementPolicyRow, revision) if revision is not None else None
+                if policy_row is not None and policy_row.approved and not policy_row.test_only:
+                    policy = EntitlementPolicy.model_validate(policy_row.payload)
+                    allowed_skills = {
+                        cap.capability_id
+                        for cap in policy.permission_snapshot.capabilities
+                        if cap.capability_id.startswith('skill:')
+                    }
+                else:
+                    allowed_skills = set()
+                    default_reason = '当前账号套餐尚未生效'
+
+    annotated: list[dict] = []
+    for item in raw_skills:
+        name = item.get('name', '')
+        available = True if allowed_skills is None else (f'skill:{name}' in allowed_skills)
+        annotated.append({
+            'name': name,
+            'label': item.get('label') or name,
+            'description': item.get('description', ''),
+            'available': available,
+            'unavailable_reason': None if available else default_reason,
+        })
+    return annotated
+
+
 @router.get('/config')
-async def config(_credential: None = Depends(require_bff)):
-    """运行配置：可选模型、技能清单、附件限制。"""
-    config = await submission_gateway().config()
+async def config(request: Request, _credential: None = Depends(require_bff)):
+    """运行配置：可选模型、技能清单（含展示名与套餐可用态）、附件限制。"""
+    config_data = await submission_gateway().config()
+    skills = await _annotate_config_skills(request, list(config_data.get('skills', [])))
     return ok({
-        'models': config.get('models', []),
-        'default_model': config.get('default_model'),
-        'skills': config.get('skills', []),
+        'models': config_data.get('models', []),
+        'default_model': config_data.get('default_model'),
+        'skills': skills,
         'upload': {'max_size_mb': 20, 'max_files': MAX_FILES, 'accept': UPLOAD_ACCEPT},
     })
 

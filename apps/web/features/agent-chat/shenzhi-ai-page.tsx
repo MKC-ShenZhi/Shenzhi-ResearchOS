@@ -470,7 +470,7 @@ export function ShenzhiAiPage() {
   const toggleSkill = useCallback((name: string) => {
     setSelectedSkills((previous) => previous.some((skill) => skill.name === name)
       ? previous.filter((skill) => skill.name !== name)
-      : [...previous, ...agentConfig.skills.filter((skill) => skill.name === name)]);
+      : [...previous, ...agentConfig.skills.filter((skill) => skill.name === name && skill.available !== false)]);
   }, [agentConfig]);
 
   /** All normal sends and the home-page launch use this exact persisted run path. */
@@ -566,6 +566,10 @@ export function ShenzhiAiPage() {
       const skill = agentConfig.skills.find((item) => item.name === "deep-research");
       if (!skill) {
         setRunError("深度研究技能尚未安装，请直接提问或使用基础检索工具");
+        return;
+      }
+      if (skill.available === false) {
+        setRunError(skill.unavailable_reason ?? "当前套餐暂未开放深度研究技能");
         return;
       }
       const topic = prompt.slice("/research ".length).trim();

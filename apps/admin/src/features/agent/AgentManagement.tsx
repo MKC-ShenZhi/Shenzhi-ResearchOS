@@ -21,7 +21,7 @@ type CatalogEntry = {
   description?: string; source?: string; request_params?: Record<string, unknown>;
   layer?: ToolLayer; owner_skill?: string | null; used_by_skills?: string[];
   resource_digest?: string | null; integrity?: State; dependency_healthy?: State;
-  dependencies?: string[] | null; owned_tools?: string[]; missing_dependencies?: string[];
+  dependencies?: string[] | null; optional_dependencies?: string[]; owned_tools?: string[]; missing_dependencies?: string[];
   dependency_error?: string | null; tool_inspection_status?: ToolInspectionStatus;
   resources?: { name: string; size: number; kind: string }[]; configuration_source?: string;
 };
@@ -61,7 +61,6 @@ const fieldHelp: Record<string, string> = {
   '流式输出': '是否支持在生成过程中逐步返回内容。',
   '默认用途': '该模型被显式指定为默认模型的用途。未指定时按 Registry 规则自动选择。',
   '数据来源': '参考价格资料的来源页面，点击可核对供应商公布的信息。',
-  '资料状态': '在线缓存表示当前读取内存中的实时价格缓存；过期缓存表示刷新失败时降级保留的旧缓存；静态快照表示使用随包预置资料。',
   '核验时间': '最近一次核对价格资料的时间。尚未核验表示没有已核验资料。',
   '生效时间': '这份价格资料开始适用的时间。',
   '来源': '工具或技能目录记录的来源。',
@@ -134,29 +133,6 @@ function ProviderCatalog() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [order, setOrder] = useState('asc');
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshNotice, setRefreshNotice] = useState('');
-  const [refreshWarn, setRefreshWarn] = useState(false);
-
-  async function syncOnlineMetadata() {
-    setRefreshing(true);
-    setRefreshNotice('');
-    setRefreshWarn(false);
-    try {
-      const result = await api<ModelMetadataRefreshResponse>('/agent/model-metadata/refresh', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      const feedback = formatRefreshFeedback(result);
-      setRefreshNotice(feedback.text);
-      setRefreshWarn(feedback.hasFailure);
-    } catch (failure) {
-      setRefreshNotice((failure as Error).message);
-      setRefreshWarn(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -203,15 +179,7 @@ function ProviderCatalog() {
         setError('');
         setRevision(value => value + 1);
       }}>刷新</button>
-      <button type="button" disabled={refreshing} onClick={syncOnlineMetadata}>
-        {refreshing ? '同步中…' : '同步在线价格'}
-      </button>
     </div>
-    {refreshNotice && (
-      <p className={`agent-refresh-notice${refreshWarn ? ' is-warn' : ''}`} role={refreshWarn ? 'alert' : 'status'}>
-        {refreshNotice}
-      </p>
-    )}
     {loading && <p role="status">正在读取…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {results && (visible.length ? <div className="agent-provider-groups">{visible.map(({ id, provider, models: entries }) =>
@@ -231,7 +199,7 @@ function ProviderCatalog() {
 
 function SkillResources({ entry }: { entry: CatalogEntry }) {
   const [open, setOpen] = useState(false);
-  const deps = entry.dependencies ?? [];
+  const deps = [...(entry.dependencies ?? []), ...(entry.optional_dependencies ?? [])];
   const missingSet = new Set(entry.missing_dependencies ?? []);
   const owned = entry.owned_tools ?? [];
   return <>
@@ -336,51 +304,15 @@ function InlineModelDetails({ model }: { model: Model }) {
   </div>;
 }
 
-type SourceState = 'live' | 'stale' | 'snapshot';
-type ProviderRefreshStatus = {
-  provider_id: string;
-  status: 'updated' | 'cached' | 'failed';
-  source_state: SourceState;
-  updated_models: number;
-  skipped_models: number;
-  verified_at?: string | null;
-  error?: string | null;
-};
-type ModelMetadataRefreshResponse = {
-  refreshed_at: string;
-  providers: ProviderRefreshStatus[];
-};
 type ModelMetadata = {
   context_length_display?: string; notes: string[];
   description?: string; documentation_url?: string; source_url?: string;
   verified_at?: string; effective_from?: string; valid_until?: string;
-  source_state?: SourceState; refreshable?: boolean;
   pricing: {
     label: string; currency: string; input_min_tokens?: number; input_max_tokens?: number;
     schedule?: string; input?: number; cache_read?: number; cache_write?: number; output?: number;
   }[];
 };
-
-function sourceStateBadge(state?: SourceState) {
-  if (state === 'live') return <span className="cap-badge is-ok">在线缓存</span>;
-  if (state === 'stale') return <span className="cap-badge is-danger">过期缓存</span>;
-  return <span className="cap-badge is-muted">静态快照</span>;
-}
-
-function formatRefreshFeedback(result: ModelMetadataRefreshResponse): { text: string; hasFailure: boolean } {
-  const parts = result.providers.map(p => {
-    if (p.status === 'updated') {
-      const skippedNote = p.skipped_models > 0 ? `，跳过 ${p.skipped_models} 个` : '';
-      return `${p.provider_id} 已更新（${p.updated_models} 个模型${skippedNote}）`;
-    }
-    if (p.status === 'cached') return `${p.provider_id} 冷却中沿用缓存（${p.updated_models} 个模型）`;
-    return `${p.provider_id} 刷新失败（已回退${p.source_state === 'live' ? '在线缓存' : p.source_state === 'stale' ? '过期缓存' : '静态快照'}：${p.error || '未知原因'}）`;
-  });
-  return {
-    text: parts.join('；') || '已完成在线价格同步',
-    hasFailure: result.providers.some(p => p.status === 'failed'),
-  };
-}
 
 function ModelPrices({ prices }: { prices: ModelMetadata['pricing'] }) {
   const memberLabels = new Set(prices.filter(price => price.label.endsWith(' · 会员价')).map(price => price.label.replace(' · 会员价', '')));
@@ -414,35 +346,10 @@ function ExternalLink({ url, children }: { url?: string; children: ReactNode }) 
 
 function ModelDetails({ item, id }: { item: CatalogEntry; id: string }) {
   const metadata = useResource<ModelMetadata>('/agent/model-metadata/' + segment(id));
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshNotice, setRefreshNotice] = useState('');
-  const [refreshWarn, setRefreshWarn] = useState(false);
   const caps = item.capabilities ?? {};
   const support = (value: unknown) => typeof value === 'boolean' ? value ? '支持' : '不支持' : UNKNOWN;
   const info = metadata.data;
   const stale = info?.valid_until && Date.parse(info.valid_until) < Date.now();
-
-  async function refreshProvider() {
-    if (!item.provider_id) return;
-    setRefreshing(true);
-    setRefreshNotice('');
-    setRefreshWarn(false);
-    try {
-      const result = await api<ModelMetadataRefreshResponse>('/agent/model-metadata/refresh', {
-        method: 'POST',
-        body: JSON.stringify({ provider_id: item.provider_id }),
-      });
-      const feedback = formatRefreshFeedback(result);
-      setRefreshNotice(feedback.text);
-      setRefreshWarn(feedback.hasFailure);
-      metadata.refresh();
-    } catch (failure) {
-      setRefreshNotice((failure as Error).message);
-      setRefreshWarn(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }
 
   return <>
     <Fields rows={[
@@ -461,22 +368,9 @@ function ModelDetails({ item, id }: { item: CatalogEntry; id: string }) {
     {info?.description && <p>{info.description}</p>}
     {info?.documentation_url && <ExternalLink url={info.documentation_url}>查看官方文档</ExternalLink>}
     {info?.notes.map(note => <p className="note" key={note}>{note}</p>)}
-    <div className="agent-section-head">
-      <h3>参考价格</h3>
-      {info?.refreshable && (
-        <button type="button" disabled={refreshing} onClick={refreshProvider}>
-          {refreshing ? '刷新中…' : '刷新官网价格'}
-        </button>
-      )}
-    </div>
-    {refreshNotice && (
-      <p className={`agent-refresh-notice${refreshWarn ? ' is-warn' : ''}`} role={refreshWarn ? 'alert' : 'status'}>
-        {refreshNotice}
-      </p>
-    )}
-    <p className="note">M = 10⁶ Token，价格仅供参考，实际费用以供应商账单为准。</p>
+    <h3>参考价格</h3>
+    <p className="note">M = 10⁶ Token，价格仅供参考（随包静态快照定期人工更新），实际费用以供应商账单为准。</p>
     <Fields rows={[
-      ['资料状态', sourceStateBadge(info?.source_state)],
       ['数据来源', <ExternalLink url={info?.source_url}>查看价格来源</ExternalLink>],
       ['核验时间', info?.verified_at ? new Date(info.verified_at).toLocaleString('zh-CN') : '尚未核验'],
       ...(info?.effective_from ? [['生效时间', new Date(info.effective_from).toLocaleString('zh-CN')] as [string, ReactNode]] : []),

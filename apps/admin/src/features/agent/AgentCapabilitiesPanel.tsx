@@ -26,6 +26,7 @@ export type LayeredSkill = {
   integrity?: State;
   dependency_healthy?: State;
   dependencies?: string[] | null;
+  optional_dependencies?: string[];
   owned_tools?: string[];
   missing_dependencies?: string[];
   dependency_error?: string | null;
@@ -154,6 +155,7 @@ export function AgentCapabilitiesPanel({ initialFocus }: { initialFocus?: 'tools
     if (!selectedSkillEntry) return null;
     return new Set([
       ...(selectedSkillEntry.dependencies ?? []),
+      ...(selectedSkillEntry.optional_dependencies ?? []),
       ...(selectedSkillEntry.owned_tools ?? []),
     ]);
   }, [selectedSkillEntry]);
@@ -168,6 +170,7 @@ export function AgentCapabilitiesPanel({ initialFocus }: { initialFocus?: 'tools
         skill.description,
         skill.source,
         ...(skill.dependencies ?? []),
+        ...(skill.optional_dependencies ?? []),
         ...(skill.owned_tools ?? []),
       ];
       return haystacks.some(value => value.toLowerCase().includes(term));
@@ -299,7 +302,10 @@ export function AgentCapabilitiesPanel({ initialFocus }: { initialFocus?: 'tools
                 <div className="cap-skill-list">
                   {visibleSkills.map(skill => {
                     const isFiltered = selectedSkill === skill.name;
-                    const deps = skill.dependencies ?? [];
+                    const deps = [
+                      ...(skill.dependencies ?? []),
+                      ...(skill.optional_dependencies ?? []),
+                    ];
                     const missingSet = new Set(skill.missing_dependencies ?? []);
                     const owned = skill.owned_tools ?? [];
                     const defaultOpen = visibleSkills.length <= 2 || !!term || isFiltered;

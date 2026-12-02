@@ -60,7 +60,8 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
 
         for tool_id, entry in tools.items():
             for skill_name in entry.used_by_skills:
-                self.assertIn(tool_id, skills[skill_name].dependencies or [])
+                declared = (skills[skill_name].dependencies or []) + (skills[skill_name].optional_dependencies or [])
+                self.assertIn(tool_id, declared)
             if entry.layer == 'skill_local':
                 self.assertIsNotNone(entry.owner_skill)
                 self.assertIn(tool_id, skills[entry.owner_skill].owned_tools)

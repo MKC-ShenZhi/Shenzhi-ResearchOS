@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import logging
 import os
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any, Literal
@@ -50,6 +51,20 @@ class Skill:
     executable: bool  # 第一方=True；vendor 永为 False
     disable_model_invocation: bool = False  # pi 扩展字段：不进清单，仅可常驻
     resource_content_digest: str | None = None
+    label: str | None = None
+    dependencies: tuple[str, ...] = ()
+    optional_dependencies: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SkillToolContext:
+    """Lightweight read-only runtime context passed to first-party skill `build_tools(ctx)`."""
+
+    workspace_root: Path | None = None
+    session_id: str | None = None
+    owner: str = 'system'
+    mode: str = 'fast'
+    skill_root: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +113,12 @@ def _name_problems(name: str, dirname: str) -> list[str]:
     return problems
 
 
+def _parse_dep_tuple(raw: Any) -> tuple[str, ...]:
+    if isinstance(raw, list) and all(isinstance(item, str) and item.strip() for item in raw):
+        return tuple(item.strip() for item in raw)
+    return ()
+
+
 def _load_skill(directory: Path, executable: bool) -> Skill:
     from agent_app.execution.metering import controlled_resource_digest
     resource_digest = controlled_resource_digest(directory)
@@ -105,6 +126,8 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
     front, body = _parse_frontmatter(skill_md.read_text(encoding='utf-8'))
     name = front.get('name') if isinstance(front.get('name'), str) else ''
     description = front.get('description') if isinstance(front.get('description'), str) else ''
+    raw_label = front.get('label') if isinstance(front.get('label'), str) else front.get('title')
+    label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else None
     errors = []
     if not name:
         errors.append('frontmatter 缺少 name')
@@ -123,7 +146,10 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
     return Skill(name=name, description=description.strip(), body=body, path=skill_md,
                  root=directory, executable=executable,
                  disable_model_invocation=front.get('disable-model-invocation') is True,
-                 resource_content_digest=resource_digest)
+                 resource_content_digest=resource_digest,
+                 label=label,
+                 dependencies=_parse_dep_tuple(front.get('dependencies')),
+                 optional_dependencies=_parse_dep_tuple(front.get('optional_dependencies')))
 
 
 def _import_module(module_name: str, path: Path):
@@ -230,22 +256,51 @@ class SkillStore:
             raise BusinessError(20004, f'文件超过 {MAX_FILE_CHARS} 字符上限: {file}')
         return content
 
-    def tools(self) -> list[Tool]:
+    def subset(self, names: Sequence[str]) -> 'SkillStore':
+        """Return a new SkillStore containing only the requested skill names."""
+        allowed = set(names)
+        return SkillStore({name: skill for name, skill in self._skills.items() if name in allowed})
+
+    def tools_for(self, name: str, ctx: SkillToolContext | None = None) -> list[Tool]:
+        """Load first-party skill tools for a single skill via explicit path import."""
+        skill = self._skills.get(name)
+        if skill is None or not skill.executable:
+            return []
+        tools_py = skill.root / 'tools.py'
+        if not tools_py.is_file():
+            return []
+        module_name = f"shenzhi_skill_{skill.name.replace('-', '_')}"
+        module = _import_module(module_name, tools_py)
+        factory = getattr(module, 'build_tools', None)
+        if not callable(factory):
+            raise ValueError(f'{skill.name}/tools.py 缺少 build_tools()')
+        sig = inspect.signature(factory)
+        if len(sig.parameters) == 0:
+            built = factory()
+        else:
+            resolved_ctx = (
+                replace(ctx, skill_root=skill.root)
+                if ctx is not None
+                else SkillToolContext(skill_root=skill.root)
+            )
+            built = factory(resolved_ctx)
+        if not built:
+            raise ValueError(f'{skill.name}/build_tools() 未返回工具')
+        return list(built)
+
+    def tools_by_skill(self, ctx: SkillToolContext | None = None) -> dict[str, list[Tool]]:
+        """Return `{skill_name: [Tool, ...]}` for first-party skills that define tools.py."""
+        by_skill: dict[str, list[Tool]] = {}
+        for skill in sorted(self._skills.values(), key=lambda s: s.name):
+            built = self.tools_for(skill.name, ctx)
+            if built:
+                by_skill[skill.name] = built
+        return by_skill
+
+    def tools(self, ctx: SkillToolContext | None = None) -> list[Tool]:
         """第一方技能的 tools.py 经 importlib 显式路径加载（build_tools 工厂）；vendor 永不到这里。"""
         result: list[Tool] = []
-        for skill in sorted(self._skills.values(), key=lambda s: s.name):
-            if not skill.executable:
-                continue
-            tools_py = skill.root / 'tools.py'
-            if not tools_py.is_file():
-                continue
-            module = _import_module(f'shenzhi_skill_{skill.name}', tools_py)
-            factory = getattr(module, 'build_tools', None)
-            if not callable(factory):
-                raise ValueError(f'{skill.name}/tools.py 缺少 build_tools()')
-            built = factory()
-            if not built:
-                raise ValueError(f'{skill.name}/build_tools() 未返回工具')
+        for built in self.tools_by_skill(ctx).values():
             result.extend(built)
         return result
 

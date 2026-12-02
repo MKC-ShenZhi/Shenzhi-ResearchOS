@@ -1,5 +1,4 @@
 """Display-only model information for the Admin catalog."""
-from typing import Literal
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, model_validator
 
 
@@ -31,8 +30,6 @@ class ModelMetadata(BaseModel):
     effective_from: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None
     pricing: list[PriceTier] = Field(default_factory=list)
-    source_state: Literal['live', 'stale', 'snapshot'] = 'snapshot'
-    refreshable: bool = False
 
     @model_validator(mode='after')
     def price_source(self):
@@ -43,23 +40,3 @@ class ModelMetadata(BaseModel):
 
 class ModelMetadataCatalogResponse(BaseModel):
     items: dict[str, ModelMetadata]
-    refreshable_providers: list[str]
-
-
-class ModelMetadataRefreshRequest(BaseModel):
-    provider_id: str | None = Field(default=None, max_length=100)
-
-
-class ProviderRefreshStatus(BaseModel):
-    provider_id: str
-    status: Literal['updated', 'cached', 'failed']
-    source_state: Literal['live', 'stale', 'snapshot']
-    updated_models: int = 0
-    skipped_models: int = 0
-    verified_at: AwareDatetime | None = None
-    error: str | None = None
-
-
-class ModelMetadataRefreshResponse(BaseModel):
-    refreshed_at: AwareDatetime
-    providers: list[ProviderRefreshStatus]

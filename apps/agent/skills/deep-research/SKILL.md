@@ -1,5 +1,6 @@
 ---
 name: deep-research
+label: 深度研究
 description: 论文深度研究总控（含检索、分层批读、全文精读、证据评估、成稿与交付审计全部工序）。
   判断问题性质与所需深度，调度知识库与开放网络取证，核实、对账，交付带引用标记的答案。
 dependencies:
@@ -9,9 +10,10 @@ dependencies:
   - tool:web_search
   - tool:read_paper
   - tool:fetch_url
+  - tool:ask_user
+optional_dependencies:
   - tool:draw_chart
   - tool:image_search
-  - tool:ask_user
   - tool:read_file
   - tool:write_file
   - tool:edit_file
