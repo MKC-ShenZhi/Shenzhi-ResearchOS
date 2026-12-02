@@ -270,6 +270,10 @@ class ManagementCatalogLayeringTests(unittest.TestCase):
                 (early_return + '    empty = []\n    return empty\n', []),
                 (early_return + '    return [probe]\n', ['tool:branch_probe']),
                 (early_return + '    else:\n        return [probe]\n    return None\n', ['tool:branch_probe']),
+                ('    mode = ctx.mode\n    return [probe]\n', ['tool:branch_probe']),
+                ('    tools = [probe]\n    tools = ctx.tools\n    return tools\n', []),
+                ('    probe = ctx.probe\n    return [probe]\n', []),
+                ('    mode = ctx.configure()\n    return [probe]\n', []),
                 (
                     '    tools = [probe]\n'
                     '    if ctx:\n'

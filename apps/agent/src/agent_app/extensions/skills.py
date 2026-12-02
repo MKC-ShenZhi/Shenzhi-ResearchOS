@@ -425,6 +425,15 @@ _ToolBindings = dict[str, tuple[str, str]]
 _ToolListBindings = dict[str, Sequence[tuple[str, str]]]
 
 
+def _is_plain_assignment_value(value: ast.expr) -> bool:
+    """Recognize ordinary assignment values without following dynamic expressions."""
+    if isinstance(value, ast.Attribute):
+        return _is_plain_assignment_value(value.value)
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return all(_is_plain_assignment_value(item) for item in value.elts)
+    return isinstance(value, (ast.Name, ast.Constant))
+
+
 def _collect_build_tools_returns(
     stmts: Sequence[ast.stmt],
     bindings: _ToolBindings,
@@ -452,7 +461,7 @@ def _collect_build_tools_returns(
                 list_bindings[var_name] = tuple(resolved) if isinstance(stmt.value, ast.Tuple) else resolved
             else:
                 _collect_tool_bindings([stmt], bindings)
-                if var_name not in bindings:
+                if var_name not in bindings and not _is_plain_assignment_value(stmt.value):
                     returns.append(None)
                     return []
         elif (
