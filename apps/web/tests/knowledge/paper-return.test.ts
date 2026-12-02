@@ -186,7 +186,7 @@ test("paper journey uses one real detail and graph implementation with compatibi
   assert.match(pdf, /当前论文暂无可用 PDF 链接/);
   assert.match(pdf, /\/paper-resource\/pdf\?paperId=/);
   assert.match(rightPanel, /相似论文能力正在接入/);
-  assert.match(rightPanel, /暂不支持保存笔记/);
+  assert.match(rightPanel, /PaperNotesPanel onLocate=\{onLocate\}/);
   assert.match(graphRoute, /KnowledgeRelationGraphPage/);
   assert.match(legacyDetail, /redirect\(paperHref/);
   assert.match(legacyGraph, /redirect\(paperHref/);

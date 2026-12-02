@@ -60,6 +60,7 @@ export function PaperPdfViewer({
   setZoom,
   onViewerStateChange,
   onReachedEnd,
+  onAnnotationCreated,
 }: {
   paperId: string;
   pdfUrl: string | null;
@@ -68,6 +69,7 @@ export function PaperPdfViewer({
   setZoom: Dispatch<SetStateAction<number>>;
   onViewerStateChange: (state: ViewerState) => void;
   onReachedEnd: () => void;
+  onAnnotationCreated?: (kind: "note" | "highlight") => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
   const [state, setState] = useState<ViewerState>(() => {
@@ -177,6 +179,7 @@ export function PaperPdfViewer({
               onLoadError={handleDocumentError}
               onFirstPageReady={handleFirstPageReady}
               onReachedEnd={onReachedEnd}
+              onAnnotationCreated={onAnnotationCreated}
             />
           )}
         </div>

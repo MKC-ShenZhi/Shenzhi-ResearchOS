@@ -1,11 +1,13 @@
 "use client";
 
 import { useId } from "react";
-import { Layers, NotebookPen, PanelRightClose, type LucideIcon } from "lucide-react";
+import { Layers, PanelRightClose, type LucideIcon } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PaperAssistantPanel } from "./paper-assistant-panel";
 import { PaperInfoPanel } from "./paper-info-panel";
+import { PaperNotesPanel } from "../annotations/paper-notes-panel";
+import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 
 const PANEL_TAB_CLASS =
   "relative min-w-0 flex-1 rounded-none px-1 py-0 after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:after:opacity-100";
@@ -31,6 +33,7 @@ export function PaperRightPanel({
   tab,
   onTabChange,
   focusCitationToken,
+  onLocate,
 }: {
   paper: KnowledgePaperDetail;
   onCollapse: () => void;
@@ -38,6 +41,7 @@ export function PaperRightPanel({
   tab: string;
   onTabChange: (tab: string) => void;
   focusCitationToken: number;
+  onLocate: (item: AnnotationItem) => void;
 }) {
   const id = useId();
   const tabIds = {
@@ -81,7 +85,7 @@ export function PaperRightPanel({
           <PaperAssistantPanel paper={paper} />
         </div>
         <div id={panelIds.notes} role="tabpanel" aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className={tab === "notes" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-          <PanelEmptyState icon={NotebookPen} title="笔记即将上线" description="笔记能力正在接入，暂不支持保存笔记。" />
+          <PaperNotesPanel onLocate={onLocate} />
         </div>
         <div id={panelIds.similar} role="tabpanel" aria-labelledby={tabIds.similar} hidden={tab !== "similar"} className={tab === "similar" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
           <PanelEmptyState icon={Layers} title="相关内容即将上线" description="相似论文能力正在接入。" />

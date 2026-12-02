@@ -28,6 +28,7 @@ import { PaperRightPanel } from "./components/right-panel";
 import { PaperShareButton } from "./components/paper-share-button";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { ActiveReadTracker } from "../active-read-tracker";
+import { PaperAnnotationsProvider, usePaperAnnotations } from "./annotations/paper-annotations-context";
 
 type PaperViewMode = "abstract" | "paper";
 
@@ -47,6 +48,14 @@ function clampAssistantWidthPercent(percent: number, availableWidth: number) {
 }
 
 export function PaperDetailPage({ paperId, returnTo }: { paperId: string; returnTo?: string | null }) {
+  const { session } = useAuth();
+  return <PaperAnnotationsProvider userId={session?.user?.id ?? null} paperId={paperId}>
+    <PaperDetailContent paperId={paperId} returnTo={returnTo} />
+  </PaperAnnotationsProvider>;
+}
+
+function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?: string | null }) {
+  const { requestLocation } = usePaperAnnotations();
   const { data: paper, isPending, isError, error, refetch } = useKnowledgePaper(paperId);
   const { session, isPending: isIdentityPending } = useAuth();
   const userId = session?.user?.id ?? null;
@@ -260,6 +269,7 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
                         setZoom={setZoom}
                         onViewerStateChange={setViewerState}
                         onReachedEnd={handleReachedEnd}
+                        onAnnotationCreated={(kind) => { if (kind === "note") { setRightPanelTab("notes"); setMobilePanel("assistant"); } }}
                       />
                     </div>
                   )}
@@ -305,6 +315,7 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
               tab={rightPanelTab}
               onTabChange={setRightPanelTab}
               focusCitationToken={focusCitationToken}
+              onLocate={(item) => { setViewMode("paper"); setHasOpenedPaper(true); setMobilePanel("reader"); requestLocation(item); }}
               onCollapse={() => setAssistantCollapsed(true)}
               onMobileClose={() => setMobilePanel("reader")}
             />
