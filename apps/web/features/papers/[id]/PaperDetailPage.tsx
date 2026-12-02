@@ -29,6 +29,9 @@ import { PaperShareButton } from "./components/paper-share-button";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { ActiveReadTracker } from "../active-read-tracker";
 import { PaperAnnotationsProvider, usePaperAnnotations } from "./annotations/paper-annotations-context";
+import type { PaperSelectionContext } from "./paper-agent";
+import { paperTranslationCacheKey, type PaperTranslationResult, type TranslationMode } from "./paper-translation";
+import { usePaperTranslation } from "./use-paper-translation";
 
 type PaperViewMode = "abstract" | "paper";
 
@@ -58,6 +61,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const { requestLocation } = usePaperAnnotations();
   const { data: paper, isPending, isError, error, refetch } = useKnowledgePaper(paperId);
   const { session, isPending: isIdentityPending } = useAuth();
+  const translation = usePaperTranslation(paperId);
   const userId = session?.user?.id ?? null;
   const queryClient = useQueryClient();
   const safeReturnTo = normalizeInternalReturnTo(returnTo);
@@ -73,6 +77,13 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const [viewerState, setViewerState] = useState<ViewerState>("loading");
   const [mobilePanel, setMobilePanel] = useState<"reader" | "assistant">("reader");
   const [rightPanelTab, setRightPanelTab] = useState("info");
+  const [translationMode, setTranslationMode] = useState<TranslationMode>("original");
+  const [selectionForQuestion, setSelectionForQuestion] = useState<PaperSelectionContext | null>(null);
+  const [translationSelection, setTranslationSelection] = useState<PaperSelectionContext | null>(null);
+  const [selectionToLocate, setSelectionToLocate] = useState<PaperSelectionContext | null>(null);
+  const [expandedTranslation, setExpandedTranslation] = useState<PaperTranslationResult | null>(null);
+  const previousRightPanelTabRef = useRef("info");
+  const activePaperIdRef = useRef(paperId);
   const [focusCitationToken, setFocusCitationToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
 
@@ -119,6 +130,67 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setFocusCitationToken((current) => current + 1);
     setMobilePanel("assistant");
   };
+
+  const handleTranslationModeChange = (mode: TranslationMode) => {
+    setTranslationMode(mode);
+    const abstract = paper?.abstract?.trim() ?? "";
+    if (mode === "original" || !abstract) return;
+    const cached = translation.getCached(abstract, translation.targetLanguage);
+    if (cached) return;
+    void translation.translate({ sourceText: abstract, targetLanguage: translation.targetLanguage, source: "abstract" });
+  };
+
+  const handleAskSelection = (selection: PaperSelectionContext) => {
+    setSelectionForQuestion(selection);
+    setRightPanelTab("assistant");
+    setMobilePanel("assistant");
+  };
+
+  const handleTranslateSelection = (selection: PaperSelectionContext) => {
+    previousRightPanelTabRef.current = rightPanelTab;
+    setTranslationSelection(selection);
+    setExpandedTranslation(null);
+    setRightPanelTab("assistant");
+    setMobilePanel("assistant");
+  };
+
+  const handleLocateSelection = (selection: PaperSelectionContext) => {
+    setViewMode("paper");
+    setHasOpenedPaper(true);
+    setMobilePanel("reader");
+    setSelectionToLocate(selection);
+  };
+
+  const expandTranslation = () => {
+    if (!translation.result) return;
+    previousRightPanelTabRef.current = rightPanelTab;
+    setExpandedTranslation(translation.result);
+    setRightPanelTab("assistant");
+    setMobilePanel("assistant");
+  };
+
+  const closeExpandedTranslation = () => {
+    setExpandedTranslation(null);
+    setRightPanelTab(previousRightPanelTabRef.current);
+  };
+
+  const summaryText = paper?.abstract?.trim() ?? "";
+  const summaryKey = JSON.stringify([paperId, paperTranslationCacheKey(summaryText, translation.targetLanguage)]);
+  const summaryTranslation = summaryText
+    ? translation.getCached(summaryText, translation.targetLanguage) ?? (translation.result?.source === "abstract" && translation.result.sourceText === summaryText && translation.result.targetLanguage === translation.targetLanguage ? translation.result : null)
+    : null;
+
+  useEffect(() => {
+    if (activePaperIdRef.current === paperId) return;
+    activePaperIdRef.current = paperId;
+    setSelectionForQuestion(null);
+    setTranslationSelection(null);
+    setSelectionToLocate(null);
+    setExpandedTranslation(null);
+    setTranslationMode("original");
+    setRightPanelTab("info");
+    previousRightPanelTabRef.current = "info";
+  }, [paperId]);
 
   const loadedPaperId = paper?.id ?? null;
 
@@ -250,7 +322,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                 <div className="h-full min-h-0">
                   {viewMode === "abstract" && (
                     <div role="tabpanel" aria-label="Abstract" className="h-full overflow-y-auto">
-                      <PaperAbstractView key={`abstract-${paperId}`} paper={paper} onOpenPaper={() => handleViewModeChange("paper")} />
+                      <PaperAbstractView key={`abstract-${paperId}`} paper={paper} onOpenPaper={() => handleViewModeChange("paper")} translationMode={translationMode} onTranslationModeChange={handleTranslationModeChange} translation={summaryTranslation} translationStatus={translation.activeKey === summaryKey ? translation.status : "idle"} translationError={translation.activeKey === summaryKey ? translation.error : null} onRequestTranslation={() => { if (summaryText.trim()) void translation.translate({ sourceText: summaryText, targetLanguage: translation.targetLanguage, source: "abstract" }); }} />
                     </div>
                   )}
                   {hasOpenedPaper && (
@@ -270,6 +342,10 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         onViewerStateChange={setViewerState}
                         onReachedEnd={handleReachedEnd}
                         onAnnotationCreated={(kind) => { if (kind === "note") { setRightPanelTab("notes"); setMobilePanel("assistant"); } }}
+                        onAskAISelection={handleAskSelection}
+                        onTranslateSelection={handleTranslateSelection}
+                        targetSelection={selectionToLocate}
+                        onSelectionLocated={() => setSelectionToLocate(null)}
                       />
                     </div>
                   )}
@@ -316,6 +392,13 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
               onTabChange={setRightPanelTab}
               focusCitationToken={focusCitationToken}
               onLocate={(item) => { setViewMode("paper"); setHasOpenedPaper(true); setMobilePanel("reader"); requestLocation(item); }}
+              selectionForQuestion={selectionForQuestion}
+              onRemoveQuestionSelection={() => setSelectionForQuestion(null)}
+              translation={{ ...translation, selection: translationSelection, onClearSelection: () => setTranslationSelection(null), onExpand: expandTranslation, onSaved: () => { setRightPanelTab("notes"); setMobilePanel("assistant"); }, onLocateSelection: handleLocateSelection }}
+              expandedTranslation={expandedTranslation}
+              onCloseTranslation={closeExpandedTranslation}
+              translationMode={translationMode}
+              onTranslationModeChange={handleTranslationModeChange}
               onCollapse={() => setAssistantCollapsed(true)}
               onMobileClose={() => setMobilePanel("reader")}
             />

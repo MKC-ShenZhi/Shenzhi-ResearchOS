@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { apiPath } from "@/clients/backend/http";
 import { cn } from "@/lib/utils";
 import { paperExternalUrl } from "@/lib/navigation/paper";
+import type { PaperSelectionContext } from "../paper-agent";
 
 const PdfDocumentView = dynamic(
   () => import("./pdf-document-view").then((module) => module.PdfDocumentView),
@@ -61,6 +62,10 @@ export function PaperPdfViewer({
   onViewerStateChange,
   onReachedEnd,
   onAnnotationCreated,
+  onAskAISelection,
+  onTranslateSelection,
+  targetSelection,
+  onSelectionLocated,
 }: {
   paperId: string;
   pdfUrl: string | null;
@@ -70,6 +75,10 @@ export function PaperPdfViewer({
   onViewerStateChange: (state: ViewerState) => void;
   onReachedEnd: () => void;
   onAnnotationCreated?: (kind: "note" | "highlight") => void;
+  onAskAISelection?: (selection: PaperSelectionContext) => void;
+  onTranslateSelection?: (selection: PaperSelectionContext) => void;
+  targetSelection: PaperSelectionContext | null;
+  onSelectionLocated: () => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
   const [state, setState] = useState<ViewerState>(() => {
@@ -180,6 +189,11 @@ export function PaperPdfViewer({
               onFirstPageReady={handleFirstPageReady}
               onReachedEnd={onReachedEnd}
               onAnnotationCreated={onAnnotationCreated}
+              paperTitle={title}
+              onAskAI={onAskAISelection}
+              onTranslate={onTranslateSelection}
+              targetSelection={targetSelection}
+              onSelectionLocated={onSelectionLocated}
             />
           )}
         </div>

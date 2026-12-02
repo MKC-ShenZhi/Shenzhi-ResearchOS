@@ -6,13 +6,26 @@ import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import { Badge } from "@/components/ui/badge";
 import { paperDoiUrl } from "@/lib/navigation/paper";
 import { PaperAuthors } from "./paper-authors";
+import type { PaperTranslationResult, TranslationMode, TranslationStatus } from "../paper-translation";
 
 export function PaperAbstractView({
   paper,
   onOpenPaper,
+  translationMode = "original",
+  onTranslationModeChange,
+  translation,
+  translationStatus = "idle",
+  translationError,
+  onRequestTranslation,
 }: {
   paper: KnowledgePaperDetail;
   onOpenPaper?: () => void;
+  translationMode?: TranslationMode;
+  onTranslationModeChange?: (mode: TranslationMode) => void;
+  translation?: PaperTranslationResult | null;
+  translationStatus?: TranslationStatus;
+  translationError?: string | null;
+  onRequestTranslation?: () => void;
 }) {
   const doiUrl = paperDoiUrl(paper.doi);
   const abstract = paper.abstract ?? "";
@@ -79,22 +92,31 @@ export function PaperAbstractView({
       </header>
 
       <div className="mt-10 border-t border-line pt-8">
-        <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-ink">
           <span aria-hidden="true" className="h-4 w-1 rounded-full bg-primary" />
           摘要
-        </h2>
-        {hasAbstract ? (
+        </h2>{onTranslationModeChange && <div role="group" aria-label="摘要阅读模式" className="flex gap-1 rounded-lg bg-chip p-1">{([ ["original", "原文"], ["translated", "中文"], ["bilingual", "双语"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={translationMode === mode} onClick={() => onTranslationModeChange(mode)} className="min-h-9 rounded-md px-2.5 text-xs text-muted aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm">{label}</button>)}</div>}</div>
+        {hasAbstract && translationMode !== "original" && translation && (
+          <div className="mt-4 rounded-lg border border-primary/15 bg-primary-soft/30 p-4">
+            <p className="mb-2 text-xs font-medium text-primary">AI 生成 · {translation.targetLanguage}</p>
+            <LatexRenderer content={translation.translatedText} aria-label="论文摘要 AI 译文" className="text-[15px] leading-[1.85] text-ink-2" />
+          </div>
+        )}
+        {hasAbstract && translationMode === "bilingual" && <p className="mb-2 mt-5 text-xs font-medium text-muted">原文</p>}
+        {hasAbstract && (translationMode === "original" || translationMode === "bilingual" || (translationMode === "translated" && !translation)) ? (
           <LatexRenderer
             key={abstract}
             content={abstract}
             aria-label="论文摘要内容"
             className="mt-4 text-[15px] leading-[1.85] text-ink-2"
           />
-        ) : (
+        ) : !hasAbstract ? (
           <p className="mt-4 whitespace-pre-wrap text-[15px] leading-[1.85] text-muted">
             当前论文暂无摘要
           </p>
-        )}
+        ) : null}
+        {hasAbstract && translationMode !== "original" && !translation && translationStatus !== "error" && <p role="status" className="mt-3 text-xs text-muted">{translationStatus === "loading" || translationStatus === "streaming" ? "正在翻译摘要…" : "切换到中文或双语后生成译文"}</p>}
+        {hasAbstract && translationMode !== "original" && translationError && <p role="alert" className="mt-3 text-xs text-danger">摘要翻译失败，仍可阅读原文。{translationError} <button type="button" onClick={onRequestTranslation} className="ml-1 text-primary underline">重试</button></p>}
       </div>
       {(paper.keywords.length > 0 || paper.subjects.length > 0) && (
         <section className="mt-10 border-t border-line pt-6">

@@ -30,7 +30,8 @@ test("论文信息面板和摘要页复用同一作者组件", () => {
 });
 
 test("切换侧栏标签时助手仍保持挂载", () => {
-  assert.match(rightPanel, /<PaperAssistantPanel paper=\{paper\} \/>/);
+  assert.match(rightPanel, /<PaperAssistantPanel paper=\{paper\} selectionForQuestion=/);
+  assert.match(rightPanel, /expandedTranslation \? "hidden"/);
   assert.match(rightPanel, /aria-labelledby=\{tabIds\.assistant\} hidden=\{tab !== "assistant"\}/);
 });
 

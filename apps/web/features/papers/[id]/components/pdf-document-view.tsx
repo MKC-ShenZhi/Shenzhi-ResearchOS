@@ -8,6 +8,7 @@ import { normalizeSelectionRects, selectionContext } from "../annotations/anchor
 import { PdfAnnotationLayer } from "../annotations/pdf-annotation-layer";
 import { PdfSelectionToolbar, type PdfSelection } from "../annotations/pdf-selection-toolbar";
 import { usePaperAnnotations } from "../annotations/paper-annotations-context";
+import type { PaperSelectionContext } from "../paper-agent";
 import {
   INITIAL_PAGE_COUNT,
   initialRenderedPageCount,
@@ -51,6 +52,7 @@ function PdfPageFrame({
   inputRef,
   onRenderSuccess,
   onSelection,
+  onTextLayerReady,
 }: {
   pageNumber: number;
   width: number;
@@ -58,6 +60,7 @@ function PdfPageFrame({
   inputRef?: RefObject<HTMLDivElement | null>;
   onRenderSuccess: () => void;
   onSelection: (selection: PdfSelection | null) => void;
+  onTextLayerReady: (pageNumber: number) => void;
 }) {
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -147,7 +150,7 @@ function PdfPageFrame({
           if (page.width > 0) setAspectRatio(page.height / page.width);
         }}
         onRenderSuccess={handleRenderSuccess}
-        onRenderTextLayerSuccess={() => setTextLayerReady((value) => value + 1)}
+        onRenderTextLayerSuccess={() => { setTextLayerReady((value) => value + 1); onTextLayerReady(pageNumber); }}
       />
       <canvas ref={snapshotRef} hidden aria-hidden="true" className="pdf-viewer-snapshot" />
       {dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
@@ -166,6 +169,11 @@ export function PdfDocumentView({
   onReachedEnd,
   className,
   onAnnotationCreated,
+  paperTitle,
+  onAskAI,
+  onTranslate,
+  targetSelection,
+  onSelectionLocated,
 }: {
   file: string;
   width: number;
@@ -177,11 +185,17 @@ export function PdfDocumentView({
   onReachedEnd: () => void;
   className?: string;
   onAnnotationCreated?: (kind: "note" | "highlight") => void;
+  paperTitle: string;
+  onAskAI?: (selection: PaperSelectionContext) => void;
+  onTranslate?: (selection: PaperSelectionContext) => void;
+  targetSelection: PaperSelectionContext | null;
+  onSelectionLocated: () => void;
 }) {
   const [renderCount, setRenderCount] = useState(() => (
     initialRenderedPageCount(numPages ?? INITIAL_PAGE_COUNT)
   ));
   const [selection, setSelection] = useState<PdfSelection | null>(null);
+  const [readyTextPages, setReadyTextPages] = useState<Record<number, boolean>>({});
   const { setFingerprint, targetItem, clearLocation } = usePaperAnnotations();
   const targetPage = targetItem?.page_number ?? null;
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -199,6 +213,30 @@ export function PdfDocumentView({
     const timer = window.setTimeout(() => setRenderCount((current) => Math.max(current, targetPage)), 0);
     return () => window.clearTimeout(timer);
   }, [targetPage, numPages]);
+
+  useEffect(() => {
+    const page = targetSelection?.pageNumber;
+    if (!page || !numPages || page > numPages) return;
+    const timer = window.setTimeout(() => setRenderCount((current) => Math.max(current, page)), 0);
+    return () => window.clearTimeout(timer);
+  }, [targetSelection, numPages]);
+
+  useEffect(() => {
+    const page = targetSelection?.pageNumber;
+    if (!targetSelection || !page || !readyTextPages[page] || page > visiblePageCount) return;
+    const root = scrollRootRef.current;
+    const frame = Array.from(root?.querySelectorAll<HTMLElement>("[data-pdf-page-number]") ?? []).find((node) => node.dataset.pdfPageNumber === String(page));
+    if (!root || !frame || !frame.querySelector(".textLayer")) return;
+    const animation = window.requestAnimationFrame(() => {
+      frame.scrollIntoView({ block: "start", behavior: "smooth" });
+      const rect = targetSelection.anchor.rects[0];
+      if (rect && targetSelection.documentFingerprint === fingerprintRef.current) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
+      frame.classList.add("outline", "outline-2", "outline-primary");
+      window.setTimeout(() => frame.classList.remove("outline", "outline-2", "outline-primary"), 1800);
+      onSelectionLocated();
+    });
+    return () => window.cancelAnimationFrame(animation);
+  }, [targetSelection, readyTextPages, visiblePageCount, scrollRootRef, onSelectionLocated]);
 
   useEffect(() => {
     if (!targetPage || targetPage > visiblePageCount) return;
@@ -355,13 +393,14 @@ export function PdfDocumentView({
               if (pageNumber === numPages) handleLastPageReady();
             }}
             onSelection={setSelection}
+            onTextLayerReady={(page) => setReadyTextPages((current) => current[page] ? current : { ...current, [page]: true })}
           />
         ))}
         {numPages !== null && renderCount < numPages && (
           <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
         )}
       </Document>
-      <PdfSelectionToolbar selection={selection} onClose={() => { setSelection(null); window.getSelection()?.removeAllRanges(); }} onCreated={(kind) => onAnnotationCreated?.(kind)} />
+      <PdfSelectionToolbar selection={selection} paperTitle={paperTitle} onAskAI={onAskAI} onTranslate={onTranslate} onClose={() => { setSelection(null); window.getSelection()?.removeAllRanges(); }} onCreated={(kind) => onAnnotationCreated?.(kind)} />
     </>
   );
 }

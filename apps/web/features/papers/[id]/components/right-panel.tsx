@@ -4,10 +4,13 @@ import { useId } from "react";
 import { Layers, PanelRightClose, type LucideIcon } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { PaperAssistantPanel } from "./paper-assistant-panel";
+import { PaperAssistantPanel, type PaperTranslationControls } from "./paper-assistant-panel";
+import { PaperTranslationView } from "./paper-translation-view";
 import { PaperInfoPanel } from "./paper-info-panel";
 import { PaperNotesPanel } from "../annotations/paper-notes-panel";
 import type { AnnotationItem } from "@/clients/backend/paper-annotations";
+import type { PaperSelectionContext } from "../paper-agent";
+import type { PaperTranslationResult, TranslationMode } from "../paper-translation";
 
 const PANEL_TAB_CLASS =
   "relative min-w-0 flex-1 rounded-none px-1 py-0 after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-primary after:opacity-0 after:transition-opacity data-[state=active]:after:opacity-100";
@@ -34,6 +37,13 @@ export function PaperRightPanel({
   onTabChange,
   focusCitationToken,
   onLocate,
+  selectionForQuestion,
+  onRemoveQuestionSelection,
+  translation,
+  expandedTranslation,
+  onCloseTranslation,
+  translationMode,
+  onTranslationModeChange,
 }: {
   paper: KnowledgePaperDetail;
   onCollapse: () => void;
@@ -42,6 +52,13 @@ export function PaperRightPanel({
   onTabChange: (tab: string) => void;
   focusCitationToken: number;
   onLocate: (item: AnnotationItem) => void;
+  selectionForQuestion: PaperSelectionContext | null;
+  onRemoveQuestionSelection: () => void;
+  translation: PaperTranslationControls;
+  expandedTranslation: PaperTranslationResult | null;
+  onCloseTranslation: () => void;
+  translationMode: TranslationMode;
+  onTranslationModeChange: (mode: TranslationMode) => void;
 }) {
   const id = useId();
   const tabIds = {
@@ -78,11 +95,12 @@ export function PaperRightPanel({
           <button type="button" aria-label="返回论文阅读" onClick={onMobileClose} className="inline-flex size-9 shrink-0 self-center items-center justify-center rounded-lg text-muted hover:bg-primary-soft lg:hidden"><PanelRightClose className="size-[18px]" /></button>
         </div>
         <div id={panelIds.info} role="tabpanel" aria-labelledby={tabIds.info} hidden={tab !== "info"} className={tab === "info" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-          <PaperInfoPanel paper={paper} focusCitationToken={focusCitationToken} />
+          <PaperInfoPanel paper={paper} focusCitationToken={focusCitationToken} translationMode={translationMode} onTranslationModeChange={onTranslationModeChange} />
         </div>
         {/* Keep the assistant mounted while switching tabs to preserve its session/stream. */}
         <div id={panelIds.assistant} role="tabpanel" aria-labelledby={tabIds.assistant} hidden={tab !== "assistant"} className={tab === "assistant" ? "min-h-0 flex-1" : "hidden"}>
-          <PaperAssistantPanel paper={paper} />
+          <div className={expandedTranslation ? "hidden" : "min-h-0 flex-1"}><PaperAssistantPanel paper={paper} selectionForQuestion={selectionForQuestion} onRemoveQuestionSelection={onRemoveQuestionSelection} translation={translation} /></div>
+          {expandedTranslation && <PaperTranslationView translation={expandedTranslation} onClose={onCloseTranslation} />}
         </div>
         <div id={panelIds.notes} role="tabpanel" aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className={tab === "notes" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
           <PaperNotesPanel onLocate={onLocate} />

@@ -4,6 +4,8 @@ import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Badge } from "@/components/ui/badge";
 import { paperDoiUrl } from "@/lib/navigation/paper";
 import { PaperAuthors } from "./paper-authors";
+import { PaperCitationPanel } from "./paper-citation-panel";
+import type { TranslationMode } from "../paper-translation";
 
 function InfoSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -14,7 +16,10 @@ function InfoSection({ title, children }: { title: string; children: React.React
   );
 }
 
-export function PaperInfoPanel({ paper, focusCitationToken = 0 }: { paper: KnowledgePaperDetail; focusCitationToken?: number }) {
+export function PaperInfoPanel({ paper, focusCitationToken = 0, translationMode = "original", onTranslationModeChange }: {
+  paper: KnowledgePaperDetail; focusCitationToken?: number; translationMode?: TranslationMode;
+  onTranslationModeChange?: (mode: TranslationMode) => void;
+}) {
   const citationSectionRef = useRef<HTMLElement>(null);
   const doiUrl = paperDoiUrl(paper.doi);
   const stats = [
@@ -63,6 +68,7 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0 }: { paper: Knowl
             </p>
           ))}
           {!doiUrl && stats.length === 0 && <p className="text-sm text-muted">引用信息暂不可用</p>}
+          <PaperCitationPanel paper={paper} />
         </div>
       </section>
 
@@ -81,6 +87,12 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0 }: { paper: Knowl
           </div>
         </InfoSection>
       )}
+
+      {onTranslationModeChange && <InfoSection title="摘要双语阅读">
+        <div role="group" aria-label="摘要阅读模式" className="flex gap-1 rounded-lg bg-chip p-1">
+          {([ ["original", "原文"], ["translated", "中文"], ["bilingual", "双语"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={translationMode === mode} onClick={() => onTranslationModeChange(mode)} className="min-h-9 flex-1 rounded-md px-2 text-xs text-muted aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm">{label}</button>)}
+        </div>
+      </InfoSection>}
     </div>
   );
 }

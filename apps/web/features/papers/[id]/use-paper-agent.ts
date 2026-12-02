@@ -8,7 +8,9 @@ import {
   initialPaperAgentState,
   paperAgentReducer,
   paperAgentRunRequest,
+  paperAgentRetryKey,
   pendingPaperAgentRetry,
+  type PaperSelectionContext,
   type PendingPaperAgentRun,
 } from "./paper-agent";
 
@@ -28,7 +30,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
     return () => abortRef.current?.abort();
   }, [paper.id]);
 
-  const send = useCallback(async (rawQuestion: string) => {
+  const send = useCallback(async (rawQuestion: string, selection?: PaperSelectionContext) => {
     const question = rawQuestion.trim();
     if (!question || state.running || sendLockedRef.current) return;
 
@@ -39,15 +41,16 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
     const controller = new AbortController();
     const readingCalls = new Set<string>();
     let receivedResult = false;
-    const retry = pendingPaperAgentRetry(pendingRunsRef.current, question);
+    const retryKey = paperAgentRetryKey(question, selection);
+    const retry = pendingPaperAgentRetry(pendingRunsRef.current, retryKey);
     const operation = retry ?? {
       question,
-      request: paperAgentRunRequest(paper, question, state.turns),
+      request: paperAgentRunRequest(paper, question, state.turns, selection),
       idempotencyKey: crypto.randomUUID(),
     };
-    pendingRunsRef.current.set(question, operation);
+    pendingRunsRef.current.set(retryKey, operation);
     abortRef.current = controller;
-    dispatch({ type: "start", question, userId, assistantId });
+    dispatch({ type: "start", question, userId, assistantId, selection });
 
     try {
       await streamAgentRun(operation.request, {
@@ -75,7 +78,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
         },
         onResult: (result) => {
           receivedResult = true;
-          if (pendingRunsRef.current.get(question) === operation) pendingRunsRef.current.delete(question);
+          if (pendingRunsRef.current.get(retryKey) === operation) pendingRunsRef.current.delete(retryKey);
           dispatch({ type: "result", assistantId, result });
         },
       }, controller.signal, operation.idempotencyKey);
