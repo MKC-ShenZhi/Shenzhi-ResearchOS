@@ -6,10 +6,10 @@ import { fetchPaperAnnotationOverlay, paperAnnotationOverlayQueryKey, type Annot
 import { usePaperAnnotations } from "./paper-annotations-context";
 import { resolveAnchorInTextLayer } from "./resolve-anchor";
 
-const COLORS = { yellow: "rgb(250 204 21 / 0.34)", green: "rgb(74 222 128 / 0.30)", blue: "rgb(96 165 250 / 0.30)", pink: "rgb(244 114 182 / 0.30)", purple: "rgb(192 132 252 / 0.30)" };
+const COLORS = { yellow: "rgb(250 204 21 / 0.30)", green: "rgb(74 222 128 / 0.28)", blue: "rgb(96 165 250 / 0.28)", pink: "rgb(244 114 182 / 0.28)", purple: "rgb(192 132 252 / 0.28)" };
 
 export function PdfAnnotationLayer({ pageNumber, frame, textLayerReady, pageWidth, pageHeight, rotation }: { pageNumber: number; frame: HTMLElement | null; textLayerReady: number; pageWidth: number; pageHeight: number; rotation: number }) {
-  const { userId, paperId, fingerprint } = usePaperAnnotations();
+  const { userId, paperId, fingerprint, targetItem, hoveredItemId } = usePaperAnnotations();
   const query = useQuery({
     queryKey: paperAnnotationOverlayQueryKey(userId ?? "", paperId, pageNumber),
     queryFn: () => fetchPaperAnnotationOverlay(userId!, paperId, pageNumber),
@@ -37,7 +37,10 @@ export function PdfAnnotationLayer({ pageNumber, frame, textLayerReady, pageWidt
   const visible = [...items.map((item) => ({ item, rects: item.anchor.rects })), ...outdated.filter((item) => resolved[item.id]).map((item) => ({ item, rects: resolved[item.id] }))];
   return <>
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[3]">
-      {visible.flatMap(({ item, rects }) => rects.map((rect, index) => <span key={`${item.id}-${index}`} className="absolute" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%`, background: COLORS[item.color] }} />))}
+      {visible.flatMap(({ item, rects }) => rects.map((rect, index) => {
+        const emphasized = item.id === targetItem?.id || item.id === hoveredItemId;
+        return <span key={`${item.id}-${index}`} className={`absolute rounded-[2px] transition-[filter,box-shadow] duration-150 ${emphasized ? "z-10 ring-2 ring-primary/70 brightness-95" : ""}`} style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%`, background: COLORS[item.color] }} />;
+      }))}
     </div>
     {outdated.some((item) => !resolved[item.id]) && <span className="sr-only">PDF 版本已变化，部分标注位置待确认；可在笔记中查看原文。</span>}
   </>;

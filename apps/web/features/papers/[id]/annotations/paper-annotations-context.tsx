@@ -13,6 +13,7 @@ type Context = {
   remove: (item: AnnotationItem) => Promise<void>;
   undo: () => Promise<void>; canUndo: boolean;
   targetItem: AnnotationItem | null; requestLocation: (item: AnnotationItem) => void; clearLocation: () => void;
+  hoveredItemId: number | null; setHoveredItemId: (id: number | null) => void;
 };
 const AnnotationContext = createContext<Context | null>(null);
 
@@ -22,6 +23,7 @@ export function PaperAnnotationsProvider({ userId, paperId, children }: { userId
   const [recentColor, setRecentColor] = useState<AnnotationColor>("yellow");
   const [undoItem, setUndoItem] = useState<Undo | null>(null);
   const [targetItem, setTargetItem] = useState<AnnotationItem | null>(null);
+  const [hoveredItemId, setHoveredItemId] = useState<number | null>(null);
   const previousUser = useRef(userId);
   useEffect(() => {
     if (previousUser.current !== userId) {
@@ -34,6 +36,7 @@ export function PaperAnnotationsProvider({ userId, paperId, children }: { userId
       setUndoItem(null);
       setFingerprint(null);
       setTargetItem(null);
+      setHoveredItemId(null);
       setRecentColor(["yellow", "green", "blue", "pink", "purple"].includes(stored ?? "") ? stored as AnnotationColor : "yellow");
     }, 0);
     return () => window.clearTimeout(timer);
@@ -83,7 +86,7 @@ export function PaperAnnotationsProvider({ userId, paperId, children }: { userId
     await refresh(undoItem.item.page_number);
     setUndoItem(null);
   }, [userId, paperId, undoItem, refresh, create]);
-  const value = useMemo(() => ({ userId, paperId, fingerprint, setFingerprint, recentColor, setRecentColor: chooseColor, create, update, remove, undo, canUndo: undoItem !== null, targetItem, requestLocation: setTargetItem, clearLocation: () => setTargetItem(null) }), [userId, paperId, fingerprint, recentColor, chooseColor, create, update, remove, undo, undoItem, targetItem]);
+  const value = useMemo(() => ({ userId, paperId, fingerprint, setFingerprint, recentColor, setRecentColor: chooseColor, create, update, remove, undo, canUndo: undoItem !== null, targetItem, requestLocation: setTargetItem, clearLocation: () => setTargetItem(null), hoveredItemId, setHoveredItemId }), [userId, paperId, fingerprint, recentColor, chooseColor, create, update, remove, undo, undoItem, targetItem, hoveredItemId]);
   return <AnnotationContext.Provider value={value}>{children}</AnnotationContext.Provider>;
 }
 
