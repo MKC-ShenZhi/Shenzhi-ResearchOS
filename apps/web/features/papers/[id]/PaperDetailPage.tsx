@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import { PanelRightOpen } from "lucide-react";
+import { PanelRightOpen, Quote } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiJson } from "@/clients/backend/http";
 import { recordPaperBehavior } from "@/clients/backend/behavior";
@@ -25,6 +25,7 @@ import { PaperBackButton, PaperTopbar } from "./components/paper-topbar";
 import { PaperAbstractView } from "./components/paper-abstract-view";
 import { PaperPdfViewer, type ViewerState } from "./components/paper-pdf-viewer";
 import { PaperRightPanel } from "./components/right-panel";
+import { PaperShareButton } from "./components/paper-share-button";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { ActiveReadTracker } from "../active-read-tracker";
 
@@ -62,6 +63,8 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
   const [zoom, setZoom] = useState(1);
   const [viewerState, setViewerState] = useState<ViewerState>("loading");
   const [mobilePanel, setMobilePanel] = useState<"reader" | "assistant">("reader");
+  const [rightPanelTab, setRightPanelTab] = useState("info");
+  const [focusCitationToken, setFocusCitationToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
 
   const resizeAssistant = (clientX: number) => {
@@ -100,6 +103,12 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
     if (nextMode !== "abstract" && nextMode !== "paper") return;
     setViewMode(nextMode);
     if (nextMode === "paper") setHasOpenedPaper(true);
+  };
+
+  const focusCitations = () => {
+    setRightPanelTab("info");
+    setFocusCitationToken((current) => current + 1);
+    setMobilePanel("assistant");
   };
 
   const loadedPaperId = paper?.id ?? null;
@@ -201,6 +210,10 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
                 setZoom={setZoom}
                 actions={
                   <>
+                    <PaperShareButton paper={paper} />
+                    <button type="button" aria-label="引用信息" title="引用信息" onClick={focusCitations} className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-primary-soft hover:text-primary">
+                      <Quote aria-hidden="true" className="size-[18px]" />
+                    </button>
                     <PaperLikeButton paperId={paper.id} />
                     <PaperCollectorCount paperId={paper.id} withIcon compact className="px-1" />
                     <CollectionPicker paperId={paper.id} iconOnly />
@@ -289,6 +302,9 @@ export function PaperDetailPage({ paperId, returnTo }: { paperId: string; return
             <PaperRightPanel
               key={`assistant-${paperId}`}
               paper={paper}
+              tab={rightPanelTab}
+              onTabChange={setRightPanelTab}
+              focusCitationToken={focusCitationToken}
               onCollapse={() => setAssistantCollapsed(true)}
               onMobileClose={() => setMobilePanel("reader")}
             />

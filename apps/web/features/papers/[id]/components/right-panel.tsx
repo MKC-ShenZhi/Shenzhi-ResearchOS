@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Layers, NotebookPen, PanelRightClose, type LucideIcon } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -28,12 +28,17 @@ export function PaperRightPanel({
   paper,
   onCollapse,
   onMobileClose,
+  tab,
+  onTabChange,
+  focusCitationToken,
 }: {
   paper: KnowledgePaperDetail;
   onCollapse: () => void;
   onMobileClose: () => void;
+  tab: string;
+  onTabChange: (tab: string) => void;
+  focusCitationToken: number;
 }) {
-  const [tab, setTab] = useState("info");
   const id = useId();
   const tabIds = {
     info: `${id}-tab-info`,
@@ -49,7 +54,7 @@ export function PaperRightPanel({
   };
   return (
     <aside className="paper-assistant-panel flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-card lg:h-full">
-      <Tabs value={tab} onValueChange={setTab} className="flex h-full min-h-0 flex-col">
+      <Tabs value={tab} onValueChange={onTabChange} className="flex h-full min-h-0 flex-col">
         <div className="flex h-12 w-full shrink-0 items-stretch gap-1 border-b border-line px-3">
           <TabsList aria-label="论文工具" className="paper-tool-tabs flex min-w-0 flex-1 items-stretch gap-0.5">
             <TabsTrigger id={tabIds.info} aria-controls={panelIds.info} value="info" className={PANEL_TAB_CLASS}>论文信息</TabsTrigger>
@@ -69,7 +74,7 @@ export function PaperRightPanel({
           <button type="button" aria-label="返回论文阅读" onClick={onMobileClose} className="inline-flex size-9 shrink-0 self-center items-center justify-center rounded-lg text-muted hover:bg-primary-soft lg:hidden"><PanelRightClose className="size-[18px]" /></button>
         </div>
         <div id={panelIds.info} role="tabpanel" aria-labelledby={tabIds.info} hidden={tab !== "info"} className={tab === "info" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-          <PaperInfoPanel paper={paper} />
+          <PaperInfoPanel paper={paper} focusCitationToken={focusCitationToken} />
         </div>
         {/* Keep the assistant mounted while switching tabs to preserve its session/stream. */}
         <div id={panelIds.assistant} role="tabpanel" aria-labelledby={tabIds.assistant} hidden={tab !== "assistant"} className={tab === "assistant" ? "min-h-0 flex-1" : "hidden"}>

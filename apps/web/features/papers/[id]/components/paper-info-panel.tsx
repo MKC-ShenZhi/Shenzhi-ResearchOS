@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { ExternalLink, Quote } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { Badge } from "@/components/ui/badge";
@@ -13,12 +14,17 @@ function InfoSection({ title, children }: { title: string; children: React.React
   );
 }
 
-export function PaperInfoPanel({ paper }: { paper: KnowledgePaperDetail }) {
+export function PaperInfoPanel({ paper, focusCitationToken = 0 }: { paper: KnowledgePaperDetail; focusCitationToken?: number }) {
+  const citationSectionRef = useRef<HTMLElement>(null);
   const doiUrl = paperDoiUrl(paper.doi);
   const stats = [
     { label: "被引用", value: paper.citationCount },
     { label: "参考文献", value: paper.referenceCount },
   ].filter((item): item is { label: string; value: number } => item.value !== null);
+
+  useEffect(() => {
+    if (focusCitationToken > 0) citationSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focusCitationToken]);
 
   return (
     <div aria-label="论文信息" className="min-h-full">
@@ -36,29 +42,29 @@ export function PaperInfoPanel({ paper }: { paper: KnowledgePaperDetail }) {
         <PaperAuthors authors={paper.authors} />
       </InfoSection>
 
-      {(doiUrl || stats.length > 0) && (
-        <InfoSection title="标识与引用">
-          <div className="space-y-3 text-sm">
-            {doiUrl && (
-              <a
-                href={doiUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="flex min-w-0 items-start justify-between gap-2 text-primary hover:underline"
-              >
-                <span className="min-w-0 break-all">DOI：{paper.doi}</span>
-                <ExternalLink aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-              </a>
-            )}
-            {stats.map((item) => (
-              <p key={item.label} className="flex items-center justify-between gap-3 text-muted">
-                <span className="inline-flex items-center gap-1.5"><Quote aria-hidden="true" className="size-3.5" />{item.label}</span>
-                <span className="font-medium tabular-nums text-ink-2">{item.value.toLocaleString()}</span>
-              </p>
-            ))}
-          </div>
-        </InfoSection>
-      )}
+      <section ref={citationSectionRef} id="paper-citation-information" className="scroll-mt-4 border-b border-line/70 px-4 py-4 last:border-b-0">
+        <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted">标识与引用</h3>
+        <div className="space-y-3 text-sm">
+          {doiUrl && (
+            <a
+              href={doiUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex min-w-0 items-start justify-between gap-2 text-primary hover:underline"
+            >
+              <span className="min-w-0 break-all">DOI：{paper.doi}</span>
+              <ExternalLink aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+            </a>
+          )}
+          {stats.map((item) => (
+            <p key={item.label} className="flex items-center justify-between gap-3 text-muted">
+              <span className="inline-flex items-center gap-1.5"><Quote aria-hidden="true" className="size-3.5" />{item.label}</span>
+              <span className="font-medium tabular-nums text-ink-2">{item.value.toLocaleString()}</span>
+            </p>
+          ))}
+          {!doiUrl && stats.length === 0 && <p className="text-sm text-muted">引用信息暂不可用</p>}
+        </div>
+      </section>
 
       {paper.keywords.length > 0 && (
         <InfoSection title="关键词">

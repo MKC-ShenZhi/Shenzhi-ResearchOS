@@ -9,8 +9,10 @@ const topbar = readFileSync("features/papers/[id]/components/paper-topbar.tsx", 
 const styles = readFileSync("styles/globals.css", "utf8");
 const infoPanelPath = "features/papers/[id]/components/paper-info-panel.tsx";
 const authorsPath = "features/papers/[id]/components/paper-authors.tsx";
+const sharePath = "features/papers/[id]/components/paper-share-button.tsx";
 const infoPanel = existsSync(infoPanelPath) ? readFileSync(infoPanelPath, "utf8") : "";
 const authors = existsSync(authorsPath) ? readFileSync(authorsPath, "utf8") : "";
+const shareButton = existsSync(sharePath) ? readFileSync(sharePath, "utf8") : "";
 
 test("论文工具面板使用 P1 四个中文标签", () => {
   for (const label of ["论文信息", "助手", "笔记", "相关"]) {
@@ -54,6 +56,33 @@ test("信息面板对缺失统计和机构数据不编造值", () => {
   assert.match(infoPanel, /referenceCount/);
   assert.match(infoPanel, /!== null/);
   assert.doesNotMatch(infoPanel, /affiliation|institution|avatar/i);
+});
+
+test("论文分享使用规范地址并优先原生分享", () => {
+  assert.match(detailPage, /PaperShareButton paper=\{paper\}/);
+  assert.match(shareButton, /navigator\.share/);
+  assert.match(shareButton, /navigator\.clipboard\.writeText/);
+  assert.match(shareButton, /paperHref\(paper\.id\)/);
+  assert.match(shareButton, /role="alert"/);
+  assert.match(shareButton, /AbortError/);
+});
+
+test("作者头像使用真实可用数据或姓名首字占位", () => {
+  assert.match(authors, /avatarUrl/);
+  assert.match(authors, /author\.name/);
+  assert.match(authors, /slice\(0, collapsedCount\)/);
+  assert.match(authors, /expanded/);
+  assert.match(authors, /authors\.length/);
+  assert.match(infoPanel, /PaperAuthors authors=\{paper\.authors\}/);
+  assert.match(abstractView, /PaperAuthors authors=\{paper\.authors\}/);
+});
+
+test("引用入口切换论文信息标签并定位到 DOI 与引用区", () => {
+  assert.match(detailPage, /引用信息/);
+  assert.match(detailPage, /onClick=\{focusCitations\}/);
+  assert.match(rightPanel, /focusCitationToken/);
+  assert.match(infoPanel, /id="paper-citation-information"/);
+  assert.match(infoPanel, /scrollIntoView/);
 });
 
 test("工作台响应式规则继续限定在论文阅读布局", () => {
