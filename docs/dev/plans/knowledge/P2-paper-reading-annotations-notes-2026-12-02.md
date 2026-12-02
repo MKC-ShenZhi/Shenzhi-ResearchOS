@@ -108,6 +108,7 @@ PDF.js 5.4.296 的 `PDFDocumentProxy.fingerprints` 类型为 `(string | null)[]`
 ```
 
 - x/y 是页面左上为原点的归一化比例；width/height 为归一化长度。
+- `pageWidth/pageHeight` 来自 `PDFPageProxy.getViewport({ scale: 1 })`，按 PDF.js 页面内置旋转（0/90/180/270）计算，单位为 PDF point；不是 CSS 像素或当前缩放尺寸。`rotation` 记录同一 scale-1 viewport 的内置旋转；矩形按该显示方向的页面左上原点归一化。阅读缩放不改变锚点；旋转或尺寸语义变化时必须走版本/旋转一致性检查，不得把 zoom 后 CSS 尺寸写入锚点。
 - 每个矩形满足 `0 <= x,y < 1`、`0 < width,height <= 1`、`x+width <= 1`、`y+height <= 1`。
 - 至少一个、最多 100 个矩形；最大边不跨出页面。
 - `pageWidth/pageHeight` 必须为有限正数，且 <= 10,000；`rotation` 只能为 0/90/180/270。
@@ -125,6 +126,14 @@ FastAPI Router 使用 `APIRouter(tags=['paper-annotations'])` 并显式声明下
 ```http
 GET /api/v1/papers/{paper_id}/annotations?page=1&page_size=50&q=&kind=all
 ```
+
+该接口只服务笔记列表、搜索和筛选，不作为 PDF 页面的完整覆盖层数据源。覆盖层使用独立接口：
+
+```http
+GET /api/v1/papers/{paper_id}/annotations/overlay?page_number=1
+```
+
+它返回当前用户、当前论文、指定 PDF 页的全部标注（含 `kind=highlight` 和 `kind=note`），不受笔记搜索、筛选或分页影响。前端按需逐页查询，不为长 PDF 一次加载全部标注。覆盖层与笔记列表使用不同 query key；创建、编辑、删除及撤销须分别更新或失效两类缓存。
 
 - `page >= 1`，`1 <= page_size <= 200`。
 - `q` 可选，最长 200 字符；以大小写不敏感的字面包含搜索 `selected_text` 和 `note_content`，不得把用户输入拼为 SQL 模式/正则。
@@ -155,7 +164,7 @@ Content-Type: application/json
 PATCH /api/v1/papers/{paper_id}/annotations/{annotation_id}
 ```
 
-请求必须包含 `expected_version` 与至少一个允许字段；允许字段仅为 `note_content` 和 `color`。Schema 拒绝 `page_number/kind/user_id/anchor/id` 等字段。服务使用一次带 `user_id + paper_id + id + version` 条件的更新并递增 version。不存在或不属于当前用户/论文返回统一 404；版本不符返回 409 `ANNOTATION_VERSION_CONFLICT`，返回体不泄露他人记录。成功响应完整更新后的 `AnnotationItem`。
+请求必须包含 `expected_version` 与至少一个允许字段；允许字段仅为 `note_content` 和 `color`。Schema 拒绝 `page_number/kind/user_id/anchor/id` 等字段。服务使用一次带 `user_id + paper_id + id + version` 条件的更新并递增 version。不存在或不属于当前用户/论文返回统一 404；版本不符返回 HTTP 409，统一整数错误码 `20008`（保留现有统一错误 envelope）；前端通过 `ApiError.code === 20008` 识别版本冲突，响应消息使用稳定的冲突说明，不将字符串错误码写入当前数值型 code 字段。返回体不泄露他人记录。成功响应完整更新后的 `AnnotationItem`。
 
 ### DELETE 删除
 
@@ -226,10 +235,10 @@ deletePaperAnnotation(userId, paperId, annotationId, expectedVersion): Promise<v
 ### Provider 和 Query Cache
 
 - Provider 作用域限定单篇 `PaperDetailPage`，接收 `userId: string | null` 与 `paperId`。
-- Query key：`['paper-annotations', userId, paperId, page, pageSize, query, kind]`；账号、论文、页码、筛选条件均隔离。
+- 笔记列表 query key：`['paper-annotations', userId, paperId, page, pageSize, query, kind]`；逐页覆盖层 query key：`['paper-annotation-overlay', userId, paperId, pageNumber]`。账号、论文、页码和筛选条件均隔离，两个 query family 不混用。
 - Query 仅在登录且 userId/paperId 有效时启用。匿名用户打开笔记面板显示登录后可保存的说明与现有 `requireAuth` 入口，不请求私密 API。
 - 身份变化时清理旧 identity key 下所有标注查询，清空选择/待撤销快照/保存状态；BFF 的 `expected-user-id` 负责拒绝账号切换期间在途旧请求。
-- 成功 mutation 通过 Query Cache 更新/失效当前用户和论文的列表查询；服务端为唯一持久化来源。
+- 成功 mutation 分别更新/失效当前用户和论文的列表 query 与相关页面 overlay query；服务端为唯一持久化来源。
 - 最近颜色可用 localStorage，key 为 `paper-annotation-color:<userId>` 且只保存枚举；身份切换时不复用其他用户颜色。绝不保存笔记文本或锚点到 localStorage。
 - Provider 对外提供 `annotationsByPage`、`createHighlight`、`createNote`、`updateAnnotation`、`deleteAnnotation`、`undoLastOperation`、`canUndo`、`recentColor`、`setRecentColor`、PDF 指纹/版本状态及目标页定位请求。
 
@@ -467,7 +476,7 @@ test_migration_upgrade_and_downgrade_only_changes_annotation_objects
 
 1. 当前分支仍为 `feat/paper-reading-iteration`；本规划所在的文档提交与后续 P2 代码提交分开。
 2. `030_merge_billing_message` 仍是 migration 唯一头；若远端新迁移已合入，重新计算 031 down_revision，不改写历史文件。
-3. 真实 P2 迁移测试目标为显式配置的空 `_migration_test` DB；没有则跳过破坏性迁移测试，不能用正在运行的 ShenZhi `CHAT_DATABASE_URL` 替代。
+3. 真实 P2 迁移测试只读取显式的 `SHENZHI_PAPER_ANNOTATION_MIGRATION_TEST_URL`；环境变量缺失时 skip，绝不回退 `.env` 或 `CHAT_DATABASE_URL`。测试辅助代码先限制 loopback 主机及 `_migration_test` 数据库名后缀，再通过仅含该显式 DSN 的子进程环境启动 Alembic，并在执行前确认目标数据库无用户表（包括 `alembic_version`）。这些保护只适用于 P2 opt-in migration test，不改变通用 `migrations/env.py` 的常规开发者 migration 约定。
 4. 当前 `react-pdf`/PDF.js 版本仍支持获取 fingerprints 与 Page `inputRef`；API 有变时以安装类型为准。
 5. Knowledge PDF 代理有可读 PDF 时才做浏览器级标注交互；否则纯几何、API 与组件定向检查仍可完成，真实 PDF 验证记为环境阻塞。
 6. 用户只授权本规划中写明的本地隔离迁移、代码与本地提交；不自动合并 `dev`、创建 PR、推送或运行真实模型调用。
