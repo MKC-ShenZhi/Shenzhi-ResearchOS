@@ -27,3 +27,9 @@ ShenZhi 的目录和详情 API 使用 `/api/v1/knowledge/projects` 和 `/api/v1/
 
 - GET `/api/v1/knowledge/funding/navigation` 可传正整数 `parent_id`。平台按上游顺序返回节点及引用。
 - GET `/api/v1/knowledge/funding/entity` 接收 `target_id`。平台分别展示 `navigationCategories`（导引分类）与 `programCategory`（项目数据分类）。
+
+## 国自然项目组合筛选
+
+页面通过 `GET /api/v1/knowledge/projects/browse` 读取结果、总数及下拉选项。支持项目类别、批准年份、状态、依托单位、有成果论文、关键词和自由文本组合查询。结果按批准年份排序，同年按批准号排列，排序后分页。进入详情再返回时恢复条件与页码。
+
+FastAPI 分页读取底座项目列表，核对总数及批准号唯一性后缓存五分钟。筛选仅用项目列表字段，学部／学科尚无对应字段。基金目录中的国自然项目类型可按原始 program_id 跳转至筛选结果。

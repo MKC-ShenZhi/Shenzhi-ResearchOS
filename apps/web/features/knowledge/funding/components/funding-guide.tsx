@@ -59,6 +59,11 @@ export function FundingGuide() {
     </nav>}
     {current?.partial && <p className="text-sm text-muted">此分类展示部分收录内容。</p>}
     {current && <References item={current} />}
+    {path.some(node => node.references.some(ref => ref.targetId === "agency:NSFC")) &&
+      current?.references.filter(ref => ref.kind === "funding" && ref.targetId.startsWith("program:")).map(ref =>
+        <Link key={ref.targetId} className="inline-block text-sm text-primary underline" href={`/knowledge/funding?${new URLSearchParams({ program: ref.targetId })}`}>
+          筛选此类别的国自然项目
+        </Link>)}
     {root.isError ? <Retry retry={root.refetch} /> : root.isPending ? <p role="status">正在加载基金目录…</p>
       : !fund ? <p>暂无基金目录。</p> : current?.hasChildren && (
         level.isError ? <Retry retry={level.refetch} /> : level.isPending ? <p role="status">正在加载分类…</p>

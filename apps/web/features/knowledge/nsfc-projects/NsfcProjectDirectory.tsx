@@ -1,14 +1,12 @@
 "use client";
 
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { ArrowUpRight, Search, X } from "lucide-react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef } from "react";
-import { searchNsfcProjects, type ProjectSummary } from "@/clients/knowledge/nsfc-projects";
-import { nsfcDirectoryHref } from "./navigation";
+import { FundingGuide } from "../funding/components/funding-guide";
+import { useSearchParams } from "next/navigation";
+import { browseProjects, type ProjectSummary } from "@/clients/knowledge/nsfc-projects";
 
-const pageSize = 20;
 
 function ProjectCard({ project, detailQuery }: { project: ProjectSummary; detailQuery: string }) {
   const metadata = [
@@ -57,120 +55,91 @@ function ProjectCard({ project, detailQuery }: { project: ProjectSummary; detail
   );
 }
 
+function FilterSelect({ label, value, options, onChange }: {
+  label: string; value: string; options: (string | number)[]; onChange: (value: string) => void;
+}) {
+  return <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}
+    className="min-w-0 max-w-48 rounded-lg border border-line bg-background px-3 py-2 text-sm">
+    <option value="">{label}</option>
+    {options.map((v) => <option key={v} value={v}>{String(v).replace(/^program:/, "")}</option>)}
+  </select>;
+}
+
 export function NsfcProjectDirectory() {
-  const router = useRouter();
   const params = useSearchParams();
-  const query = (params.get("projectQuery") ?? "").slice(0, 200).trim();
-  const keyword = (params.get("keyword") ?? "").slice(0, 200).trim();
-  const detailParams = new URLSearchParams();
-  if (query) detailParams.set("q", query);
-  if (keyword) detailParams.set("keyword", keyword);
-  const detailQuery = detailParams.size ? `?${detailParams}` : "";
-  const loadMoreRef = useRef<HTMLDivElement>(null);
-  const {
-    data, isPending, isError, isFetching, isFetchingNextPage,
-    isFetchNextPageError, hasNextPage, fetchNextPage, refetch,
-  } = useInfiniteQuery({
-    queryKey: ["knowledge", "projects", query, keyword],
-    initialPageParam: 0,
-    queryFn: ({ signal, pageParam }) => searchNsfcProjects(query, pageSize, pageParam, keyword, signal),
-    getNextPageParam: (lastPage, _pages, offset) => {
-      const nextOffset = offset + lastPage.items.length;
-      return lastPage.items.length > 0 && nextOffset < lastPage.total ? nextOffset : undefined;
-    },
-    staleTime: 5 * 60_000,
-    gcTime: 10 * 60_000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
+  const query = params.get("projectQuery") ?? "";
+  const requestedPage = Number(params.get("page"));
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const limit = params.get("size") === "50" ? 50 : 20;
+  const request = new URLSearchParams({ q: query, limit: String(limit), offset: String((page - 1) * limit) });
+  for (const key of ["program", "year", "status", "institution", "papers", "keyword", "order"]) {
+    const value = params.get(key);
+    if (value) request.set(key, value);
+  }
+  const result = useQuery({
+    queryKey: ["knowledge", "project-directory", request.toString()],
+    queryFn: ({ signal }) => browseProjects(request, signal),
+    placeholderData: keepPreviousData,
+    staleTime: 300_000,
   });
-  const projects = new Map(
-    data?.pages.flatMap((page) => page.items.map((project) => [project.awardNumber, project] as const)),
-  );
-
-  useEffect(() => {
-    const target = loadMoreRef.current;
-    if (!target || !hasNextPage || isFetching || isFetchNextPageError || !window.IntersectionObserver) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting) void fetchNextPage({ cancelRefetch: false });
-    }, { rootMargin: "0px 0px 240px" });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError]);
-
-  return (
-    <div className="space-y-5">
-      <form
-        role="search"
-        key={query}
-        className="flex gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const value = String(new FormData(event.currentTarget).get("q") ?? "").trim();
-          router.push(nsfcDirectoryHref(value, keyword));
-        }}
-      >
-        <input
-          type="search"
-          name="q"
-          aria-label="搜索国自然项目"
-          placeholder="批准号、项目名、关键词、负责人或机构"
-          defaultValue={query}
-          maxLength={200}
-          className="min-w-0 flex-1 rounded-lg border border-line bg-background px-4 py-2.5 text-sm text-ink"
-        />
-        <button className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
-          <Search size={16} aria-hidden="true" /> 搜索
-        </button>
+  const update = (key: string, value: string) => {
+    const next = new URLSearchParams(window.location.search);
+    next.delete("page");
+    if (value) next.set(key, value);
+    else next.delete(key);
+    window.history.pushState(null, "", `/knowledge/funding?${next}`);
+  };
+  const data = result.data;
+  const detail = new URLSearchParams(params);
+  if (query) detail.set("q", query);
+  detail.delete("projectQuery");
+  const pages = Math.ceil((data?.total ?? 0) / limit);
+  return <section className="space-y-4" aria-label="国自然项目">
+    <div className="space-y-3 rounded-xl border border-line bg-card p-4">
+      <form role="search" key={query} className="flex gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        update("projectQuery", String(new FormData(e.currentTarget).get("q") ?? "").trim());
+      }}>
+        <input type="search" name="q" defaultValue={query} maxLength={200} aria-label="搜索国自然项目"
+          placeholder="批准号、项目名称、关键词、负责人或依托单位"
+          className="min-w-0 flex-1 rounded-lg border border-line bg-background px-4 py-2 text-sm" />
+        <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">搜索</button>
       </form>
-      {keyword && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted">研究关键词</span>
-          <Link
-            href={nsfcDirectoryHref(query)}
-            aria-label={`移除研究关键词筛选：${keyword}`}
-            className="inline-flex max-w-full items-center gap-2 rounded-full bg-primary-soft px-3 py-1.5 text-primary hover:underline"
-          >
-            <span className="min-w-0 break-words">{keyword}</span>
-            <X size={14} className="shrink-0" aria-hidden="true" />
-          </Link>
-        </div>
-      )}
-      {isPending && <p role="status" className="text-sm text-muted">正在加载项目…</p>}
-      {isError && !data && (
-        <p role="alert" className="text-sm text-muted">
-          项目加载失败。 <button onClick={() => void refetch()} className="text-primary underline">重试</button>
-        </p>
-      )}
-      {data && (
-        <section aria-label="项目结果" className="space-y-3">
-          <p className="text-sm text-muted">
-            {data.pages.at(-1)?.total} 个项目
-          </p>
-          {projects.size === 0 && (
-            <p className="rounded-xl border border-line p-5 text-sm text-muted">
-              没有找到匹配的项目。{" "}
-              {(query || keyword) && <Link href={nsfcDirectoryHref()} className="text-primary underline">查看全部</Link>}
-            </p>
-          )}
-          <ul className="@container space-y-2.5">
-            {[...projects.values()].map((project) => (
-              <li key={project.awardNumber} id={`project-${project.awardNumber}`}>
-                <ProjectCard project={project} detailQuery={detailQuery} />
-              </li>
-            ))}
-          </ul>
-          {hasNextPage && (
-            <div ref={loadMoreRef} className="flex min-h-8 items-center justify-center text-sm" aria-live="polite">
-              {isFetchingNextPage ? <span className="text-muted">正在加载更多项目…</span> : (
-                <button type="button" disabled={isFetching} onClick={() => void fetchNextPage({ cancelRefetch: false })} className="text-primary underline disabled:opacity-50">
-                  {isFetchNextPageError ? "加载失败，点击重试" : "加载更多项目"}
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-lg border border-line px-3 py-2 text-sm text-muted" title="项目数据暂未提供学部或学科">学部 / 学科 · 暂无数据</span>
+        <FilterSelect label="项目类别" value={params.get("program") ?? ""} options={data?.programs ?? []} onChange={v => update("program", v)} />
+        <FilterSelect label="批准年份" value={params.get("year") ?? ""} options={data?.years ?? []} onChange={v => update("year", v)} />
+        <FilterSelect label="项目状态" value={params.get("status") ?? ""} options={data?.statuses ?? []} onChange={v => update("status", v)} />
+        <FilterSelect label="依托单位" value={params.get("institution") ?? ""} options={data?.institutions ?? []} onChange={v => update("institution", v)} />
+        <details open={params.has("papers") || undefined} className="text-sm"><summary className="cursor-pointer">更多筛选</summary>
+          <label className="flex items-center gap-2 p-2"><input type="checkbox" checked={params.get("papers") === "true"} onChange={e => update("papers", e.target.checked ? "true" : "")} />有关联论文</label>
+        </details>
+        <Link className="ml-auto text-sm text-primary" href="/knowledge/funding">重置</Link>
+      </div>
+      {params.get("keyword") && <button onClick={() => update("keyword", "")} className="text-sm text-primary">研究关键词：{params.get("keyword")} ×</button>}
     </div>
-  );
+    <details className="rounded-xl border border-line bg-card p-3"><summary className="cursor-pointer text-sm font-medium">按基金目录浏览</summary><FundingGuide /></details>
+    {result.isError ? <p role="alert">项目加载失败。<button className="text-primary" onClick={() => void result.refetch()}>重试</button></p>
+      : !data || result.isPlaceholderData ? <p role="status">正在加载项目…</p> : <>
+        <div className="flex items-center justify-between text-sm">
+          <span aria-live="polite">共 {data.total.toLocaleString()} 个项目</span>
+          <select aria-label="批准年份排序" value={params.get("order") ?? "desc"} onChange={e => update("order", e.target.value)}>
+            <option value="desc">批准年份：由新到旧</option><option value="asc">批准年份：由旧到新</option>
+          </select>
+        </div>
+        {data.items.length === 0 && <p>没有找到匹配的项目。</p>}
+        <ul className="@container space-y-2.5">{data.items.map(project =>
+          <li id={`project-${project.awardNumber}`} key={project.awardNumber}>
+            <ProjectCard project={project} detailQuery={detail.size ? `?${detail}` : ""} />
+          </li>)}</ul>
+        <div className="flex flex-wrap items-center gap-4 text-sm">
+          <select aria-label="每页条数" value={limit} onChange={e => update("size", e.target.value)}>
+            <option value="20">每页 20 条</option><option value="50">每页 50 条</option>
+          </select>
+          <button className="ml-auto text-primary disabled:text-muted" disabled={page <= 1} onClick={() => update("page", String(page - 1))}>上一页</button>
+          <span>{page} / {Math.max(page, pages)}</span>
+          <button className="text-primary disabled:text-muted" disabled={page >= pages} onClick={() => update("page", String(page + 1))}>下一页</button>
+        </div>
+      </>}
+  </section>;
 }

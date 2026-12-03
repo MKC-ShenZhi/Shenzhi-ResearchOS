@@ -163,6 +163,26 @@ async def nsfc_projects(
     return ok(response.model_dump(mode='json', by_alias=True))
 
 
+@router.get('/projects/browse')
+async def browse_projects(
+    request: Request,
+    q: str = Query('', max_length=200), keyword: str = Query('', max_length=200),
+    program: str = Query('', max_length=200), year: int | None = Query(None, ge=1),
+    status: str = Query('', max_length=100), institution: str = Query('', max_length=256),
+    papers: bool = False, order: str = Query('desc', pattern='^(asc|desc)$'),
+    limit: int = Query(20, ge=1, le=50), offset: int = Query(0, ge=0),
+    _credential: None = Depends(require_bff),
+):
+    try:
+        result = await service.browse_nsfc_projects(
+            q=q, keyword=keyword, program=program, year=year, status=status,
+            institution=institution, papers=papers, order=order, limit=limit, offset=offset,
+        )
+    except KnowledgeServiceError as error:
+        return _error_payload(error, request)
+    return ok(result)
+
+
 @router.get('/projects/{award_number}')
 @router.get('/nsfc-projects/{award_number}', include_in_schema=False)
 async def nsfc_project(
