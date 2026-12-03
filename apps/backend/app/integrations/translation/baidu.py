@@ -23,18 +23,68 @@ TARGET_LANGUAGE_CODES = {
     '中文(简体)': 'zh',
     '简体中文': 'zh',
     '中文': 'zh',
+    '英语': 'en',
     'english': 'en',
+    '日语': 'jp',
     '日本語': 'jp',
+    '韩语': 'kor',
+    '한국어': 'kor',
+    'korean': 'kor',
+    '法语': 'fra',
+    'french': 'fra',
+    '西班牙语': 'spa',
+    'spanish': 'spa',
+    '泰语': 'th',
+    'thai': 'th',
+    '阿拉伯语': 'ara',
+    'arabic': 'ara',
+    '俄语': 'ru',
+    'russian': 'ru',
+    '葡萄牙语': 'pt',
+    'portuguese': 'pt',
+    '德语': 'de',
+    'german': 'de',
+    '意大利语': 'it',
+    'italian': 'it',
+    '希腊语': 'el',
+    'greek': 'el',
+    '荷兰语': 'nl',
+    'dutch': 'nl',
+    '波兰语': 'pl',
+    'polish': 'pl',
+    '保加利亚语': 'bul',
+    'bulgarian': 'bul',
+    '爱沙尼亚语': 'est',
+    'estonian': 'est',
+    '丹麦语': 'dan',
+    'danish': 'dan',
+    '芬兰语': 'fin',
+    'finnish': 'fin',
+    '捷克语': 'cs',
+    'czech': 'cs',
+    '罗马尼亚语': 'rom',
+    'romanian': 'rom',
+    '斯洛文尼亚语': 'slo',
+    'slovenian': 'slo',
+    '瑞典语': 'swe',
+    'swedish': 'swe',
+    '匈牙利语': 'hu',
+    'hungarian': 'hu',
+    '繁体中文': 'cht',
+    'traditional chinese': 'cht',
+    '越南语': 'vie',
+    'vietnamese': 'vie',
 }
 
 
 def _baidu_language_code(language: str) -> str:
     normalized = language.strip()
-    known = TARGET_LANGUAGE_CODES.get(normalized.lower())
+    known = TARGET_LANGUAGE_CODES.get(normalized.casefold())
     if known:
         return known
-    if 2 <= len(normalized) <= 5 and normalized.isascii() and normalized.isalpha():
-        return normalized.lower()
+    language_code = normalized.lower()
+    if language_code != 'auto' and 2 <= len(language_code) <= 5 and language_code.isascii() and language_code.isalpha():
+        return language_code
     raise TranslationProviderError('UNSUPPORTED_LANGUAGE')
 
 

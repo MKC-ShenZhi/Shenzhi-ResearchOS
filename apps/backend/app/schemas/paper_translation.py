@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 class PaperTranslationRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
-    source_text: str = Field(min_length=1, max_length=6000)
+    source_text: str = Field(min_length=1, max_length=30000)
     source_language: Literal['auto'] = 'auto'
     target_language: str = Field(min_length=1, max_length=80)
     source: Literal['selection', 'abstract']

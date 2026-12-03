@@ -23,6 +23,8 @@ function serverLanguage() { return DEFAULT_LANGUAGE; }
 
 export function usePaperTranslation(paperId: string, userId: string | null) {
   const targetLanguage = useSyncExternalStore(subscribeLanguageChange, readStoredLanguage, serverLanguage);
+  const scope = JSON.stringify([paperId, userId]);
+  const [stateScope, setStateScope] = useState(scope);
   const [status, setStatus] = useState<TranslationStatus>("idle");
   const [activeRequest, setActiveRequest] = useState<RequestState | null>(null);
   const [resultEntry, setResultEntry] = useState<{ userId: string | null; paperId: string; result: PaperTranslationResult } | null>(null);
@@ -31,13 +33,17 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
   const controllerRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
 
-  useEffect(() => {
-    controllerRef.current?.abort();
-    cacheRef.current.clear();
+  if (stateScope !== scope) {
+    setStateScope(scope);
     setActiveRequest(null);
     setResultEntry(null);
     setErrorEntry(null);
     setStatus("idle");
+  }
+
+  useEffect(() => {
+    controllerRef.current?.abort();
+    cacheRef.current.clear();
     return () => {
       controllerRef.current?.abort();
       requestIdRef.current += 1;

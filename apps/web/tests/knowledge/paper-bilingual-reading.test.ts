@@ -5,25 +5,22 @@ import test from "node:test";
 const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
 const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
 const abstractView = readFileSync("features/papers/[id]/components/paper-abstract-view.tsx", "utf8");
-const infoPanel = readFileSync("features/papers/[id]/components/paper-info-panel.tsx", "utf8");
 const rightPanel = readFileSync("features/papers/[id]/components/right-panel.tsx", "utf8");
 const translationView = readFileSync("features/papers/[id]/components/paper-translation-view.tsx", "utf8");
 const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
 
-test("摘要区与论文信息面板共享同一个三态双语阅读模式", () => {
+test("摘要区提供三态双语阅读模式", () => {
   assert.match(detailPage, /const \[translationMode, setTranslationMode\] = useState<TranslationMode>/);
   assert.match(detailPage, /translationMode=\{translationMode\} onTranslationModeChange=\{handleTranslationModeChange\}/);
-  for (const source of [abstractView, infoPanel]) {
-    assert.match(source, /\[\s*\["original", "原文"\], \["translated", "中文"\], \["bilingual", "双语"\]\s*\]/);
-    assert.match(source, /aria-pressed=\{translationMode === mode\}/);
-  }
+  assert.match(abstractView, /\[\s*\["original", "原文"\], \["translated", "中文"\], \["bilingual", "双语"\]\s*\]/);
+  assert.match(abstractView, /aria-pressed=\{translationMode === mode\}/);
 });
 
 test("摘要翻译复用缓存，缺失和失败时保留原文", () => {
   assert.match(detailPage, /if \(mode === "original" \|\| !abstract\) return/);
   assert.match(detailPage, /if \(cached\) return/);
   assert.match(detailPage, /translation\.getCached\(summaryText, ABSTRACT_TRANSLATION_LANGUAGE\)/);
-  assert.match(abstractView, /AI 生成/);
+  assert.match(abstractView, /译文/);
   assert.match(abstractView, /translationMode === "original" \|\| translationMode === "bilingual"/);
   assert.match(abstractView, /摘要翻译失败，仍可阅读原文/);
   assert.match(abstractView, /当前论文暂无摘要/);

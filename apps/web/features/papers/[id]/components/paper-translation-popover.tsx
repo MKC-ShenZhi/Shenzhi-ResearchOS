@@ -50,7 +50,6 @@ export function PaperTranslationPopover({
     const bounds = reader.getBoundingClientRect();
     const page = reader.querySelector<HTMLElement>(`[data-pdf-page-number="${selection.pageNumber}"]`);
     const pageRect = page?.getBoundingClientRect();
-    const anchor = selection.anchor.rects[0];
     const cardRect = card.getBoundingClientRect();
     const gutter = 12;
     const selectionRects = pageRect ? selection.anchor.rects.map((rect) => ({
@@ -111,13 +110,16 @@ export function PaperTranslationPopover({
   const active = controls.activeKey === requestKey;
   const loading = active && (controls.status === "loading" || controls.status === "streaming");
   const completed = Boolean(current && (cached || (active && controls.status === "completed")));
+  const tooLong = selection.selectedText.length > 30_000;
   const failure = active && controls.status === "error";
 
   const start = () => {
+    if (tooLong) return;
     void controls.translate({ sourceText: selection.selectedText, targetLanguage: controls.targetLanguage, source: "selection", selection });
   };
   const selectLanguage = (language: string) => {
     controls.setTargetLanguage(language);
+    if (tooLong) return;
     void controls.translate({ sourceText: selection.selectedText, targetLanguage: language, source: "selection", selection });
   };
 
@@ -151,9 +153,11 @@ export function PaperTranslationPopover({
         <TranslationLanguagePicker value={controls.targetLanguage} onSelect={selectLanguage} onCustomApply={selectLanguage} />
         {failure && <button type="button" onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground">重试</button>}
         {loading && <button type="button" onClick={controls.cancel} className="min-h-8 rounded-md border border-line px-2.5 text-xs">取消</button>}
-        {!loading && !completed && !failure && <button type="button" onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground">开始翻译</button>}
+        {!loading && !completed && !failure && <button type="button" disabled={tooLong} onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50">开始翻译</button>}
       </div>
-      {loading && <p role="status" className="text-xs text-muted">{controls.status === "streaming" ? "正在生成译文…" : "正在连接 Agent…"}</p>}
+      {selection.selectedText.length > 6000 && <p className="mb-2 text-[11px] leading-4 text-muted">长选段会拆成多次请求翻译，最多 30,000 字符，按百度实际接收字符数计费；若中途失败，已完成部分仍可能计费。</p>}
+      {tooLong && <p role="alert" className="mb-2 text-xs text-danger">选段超过 30,000 字符，请缩小选区后再翻译。</p>}
+      {loading && <p role="status" className="text-xs text-muted">正在翻译…</p>}
       {failure && <p role="alert" className="text-xs text-danger">{controls.error || "翻译失败，请重试"}</p>}
       {current && (completed || loading) && <div className="space-y-2 border-t border-line pt-2">
         <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文</span>{completed && <button type="button" onClick={() => void navigator.clipboard.writeText(current.translatedText).then(() => setCopyStatus("译文已复制")).catch(() => setCopyStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary"><Copy className="size-3.5" />复制</button>}</div>
