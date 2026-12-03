@@ -5,6 +5,8 @@ import { createPaperReadTracker } from "../../features/papers/[id]/paper-audio-g
 
 const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
 const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
+const translationPopover = readFileSync("features/papers/[id]/components/paper-translation-popover.tsx", "utf8");
+const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
 const styles = readFileSync("styles/globals.css", "utf8");
 
 function bodyOf(name: string) {
@@ -35,6 +37,13 @@ test("翻译缓存命中之前先中止并清空旧请求", () => {
   const cacheLookup = translationHook.indexOf("const cached = cacheRef.current.get(key)");
   const abortPrevious = translationHook.indexOf("abortRef.current?.abort()", translationHook.indexOf("const translate ="));
   assert.ok(abortPrevious >= 0 && abortPrevious < cacheLookup);
+});
+
+test("PDF 浮卡和论文助手共用可访问的胶囊语言选择器", () => {
+  assert.match(translationPopover, /<TranslationLanguagePicker/);
+  assert.match(assistantPanel, /<TranslationLanguagePicker/);
+  assert.doesNotMatch(translationPopover, /<select[\s\S]*?翻译目标语言/);
+  assert.doesNotMatch(assistantPanel, /<select[\s\S]*?翻译目标语言/);
 });
 
 test("专注阅读在桌面始终覆盖 Assistant 收起列规则", () => {

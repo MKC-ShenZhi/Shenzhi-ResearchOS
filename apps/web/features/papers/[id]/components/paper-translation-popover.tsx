@@ -6,8 +6,7 @@ import { Copy, Pin, X } from "lucide-react";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import type { PaperSelectionContext } from "../paper-agent";
 import { paperTranslationCacheKey, paperTranslationMatchesSelection, type PaperTranslationResult, type TranslationStatus } from "../paper-translation";
-
-const LANGUAGES = ["中文（简体）", "English", "日本語"] as const;
+import { TranslationLanguagePicker } from "./translation-language-picker";
 
 export type PaperTranslationPopoverControls = {
   targetLanguage: string;
@@ -42,9 +41,6 @@ export function PaperTranslationPopover({
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [pinned, setPinned] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  const [customLanguage, setCustomLanguage] = useState("");
-  const [languageDraft, setLanguageDraft] = useState("");
-  const [editingCustom, setEditingCustom] = useState(false);
 
   const measure = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -113,12 +109,9 @@ export function PaperTranslationPopover({
   const start = () => {
     void controls.translate({ sourceText: selection.selectedText, targetLanguage: controls.targetLanguage, source: "selection", selection });
   };
-  const applyCustomLanguage = () => {
-    const next = languageDraft.trim().slice(0, 80);
-    if (!next) return;
-    setCustomLanguage(next);
-    controls.setTargetLanguage(next);
-    void controls.translate({ sourceText: selection.selectedText, targetLanguage: next, source: "selection", selection });
+  const selectLanguage = (language: string) => {
+    controls.setTargetLanguage(language);
+    void controls.translate({ sourceText: selection.selectedText, targetLanguage: language, source: "selection", selection });
   };
 
   return createPortal(
@@ -148,29 +141,7 @@ export function PaperTranslationPopover({
         </div>
       </header>
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <select
-          aria-label="翻译目标语言"
-          value={LANGUAGES.includes(controls.targetLanguage as typeof LANGUAGES[number]) ? controls.targetLanguage : "custom"}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (value === "custom") {
-              setEditingCustom(true);
-              setLanguageDraft(customLanguage || (LANGUAGES.includes(controls.targetLanguage as typeof LANGUAGES[number]) ? "" : controls.targetLanguage));
-              return;
-            }
-            setEditingCustom(false);
-            controls.setTargetLanguage(value);
-            void controls.translate({ sourceText: selection.selectedText, targetLanguage: value, source: "selection", selection });
-          }}
-          className="min-h-8 rounded-md border border-line bg-background px-2 text-xs"
-        >
-          {LANGUAGES.map((language) => <option key={language}>{language}</option>)}
-          <option value="custom">自定义语言…</option>
-        </select>
-        {(editingCustom || !LANGUAGES.includes(controls.targetLanguage as typeof LANGUAGES[number])) && (
-          <input aria-label="自定义目标语言" value={editingCustom ? languageDraft : customLanguage || controls.targetLanguage} maxLength={80} onChange={(event) => setLanguageDraft(event.target.value)} placeholder="输入目标语言" className="min-h-8 min-w-0 flex-1 rounded-md border border-line bg-background px-2 text-xs" />
-        )}
-        {editingCustom && <button type="button" disabled={!languageDraft.trim()} onClick={() => { applyCustomLanguage(); setEditingCustom(false); }} className="min-h-8 rounded-md border border-line px-2 text-xs disabled:opacity-50">应用</button>}
+        <TranslationLanguagePicker value={controls.targetLanguage} onSelect={selectLanguage} onCustomApply={selectLanguage} />
         {failure && <button type="button" onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground">重试</button>}
         {loading && <button type="button" onClick={controls.cancel} className="min-h-8 rounded-md border border-line px-2.5 text-xs">取消</button>}
         {!loading && !completed && !failure && <button type="button" onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground">开始翻译</button>}

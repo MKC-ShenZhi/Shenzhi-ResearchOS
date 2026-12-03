@@ -26,6 +26,7 @@ export function usePaperTranslation(paperId: string) {
   const [errorEntry, setErrorEntry] = useState<{ paperId: string; key: string; error: string } | null>(null);
   const cacheRef = useRef(new Map<string, PaperTranslationResult>());
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<{ key: string; controller: AbortController } | null>(null);
   const modelRef = useRef<string | null>(null);
   const configRef = useRef<Promise<void> | null>(null);
 
@@ -46,8 +47,9 @@ export function usePaperTranslation(paperId: string) {
   useEffect(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = null;
     cacheRef.current.clear();
-    return () => abortRef.current?.abort();
+    return () => { abortRef.current?.abort(); inFlightRef.current = null; };
   }, [paperId]);
 
   const setTargetLanguage = useCallback((language: string) => {
@@ -66,8 +68,10 @@ export function usePaperTranslation(paperId: string) {
     const language = input.targetLanguage.trim().slice(0, 80);
     if (!sourceText || !language) return;
     const key = JSON.stringify([paperId, paperTranslationCacheKey(sourceText, language, input.selection)]);
+    if (inFlightRef.current?.key === key && !inFlightRef.current.controller.signal.aborted) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = null;
     const cached = cacheRef.current.get(key);
     if (cached) {
       setActiveRequest({ paperId, key });
@@ -79,6 +83,7 @@ export function usePaperTranslation(paperId: string) {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    inFlightRef.current = { key, controller };
     setActiveRequest({ paperId, key });
     setResultEntry(null);
     setErrorEntry(null);
@@ -126,12 +131,14 @@ export function usePaperTranslation(paperId: string) {
       setErrorEntry({ paperId, key, error: paperTranslationErrorMessage(reason) });
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      if (inFlightRef.current?.controller === controller) inFlightRef.current = null;
     }
   }, [ensureTranslationModel, paperId]);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    inFlightRef.current = null;
     setResultEntry(null);
     setActiveRequest(null);
     setStatus((current) => current === "loading" || current === "streaming" ? "idle" : current);

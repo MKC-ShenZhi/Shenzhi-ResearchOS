@@ -41,6 +41,7 @@ const MIN_READER_WIDTH = 420;
 const MIN_ASSISTANT_WIDTH = 320;
 const RESIZER_WIDTH = 12;
 const LAYOUT_INLINE_PADDING = 12;
+const ABSTRACT_TRANSLATION_LANGUAGE = "中文（简体）";
 
 function clampAssistantWidthPercent(percent: number, availableWidth: number) {
   const minPercent = (MIN_ASSISTANT_WIDTH / availableWidth) * 100;
@@ -88,6 +89,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const [expandedTranslation, setExpandedTranslation] = useState<PaperTranslationResult | null>(null);
   const expandedTranslationUiRef = useRef<{ rightPanelTab: string; mobilePanel: "reader" | "assistant"; focusReading: boolean }>({ rightPanelTab: "info", mobilePanel: "reader", focusReading: false });
   const activePaperIdRef = useRef(paperId);
+  const prewarmedSummaryKeyRef = useRef<string | null>(null);
   const [focusCitationToken, setFocusCitationToken] = useState(0);
   const [focusAudioToken, setFocusAudioToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
@@ -150,9 +152,9 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setTranslationMode(mode);
     const abstract = paper?.abstract?.trim() ?? "";
     if (mode === "original" || !abstract) return;
-    const cached = translation.getCached(abstract, translation.targetLanguage);
+    const cached = translation.getCached(abstract, ABSTRACT_TRANSLATION_LANGUAGE);
     if (cached) return;
-    void translation.translate({ sourceText: abstract, targetLanguage: translation.targetLanguage, source: "abstract" });
+    void translation.translate({ sourceText: abstract, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" });
   };
 
   const handleAskSelection = (selection: PaperSelectionContext) => {
@@ -236,10 +238,27 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   }, [focusReading, cancelTranslation]);
 
   const summaryText = paper?.abstract?.trim() ?? "";
-  const summaryKey = JSON.stringify([paperId, paperTranslationCacheKey(summaryText, translation.targetLanguage)]);
+  const summaryKey = JSON.stringify([paperId, paperTranslationCacheKey(summaryText, ABSTRACT_TRANSLATION_LANGUAGE)]);
   const summaryTranslation = summaryText
-    ? translation.getCached(summaryText, translation.targetLanguage) ?? (translation.result?.source === "abstract" && translation.result.sourceText === summaryText && translation.result.targetLanguage === translation.targetLanguage ? translation.result : null)
+    ? translation.getCached(summaryText, ABSTRACT_TRANSLATION_LANGUAGE) ?? (translation.result?.source === "abstract" && translation.result.sourceText === summaryText && translation.result.targetLanguage === ABSTRACT_TRANSLATION_LANGUAGE ? translation.result : null)
     : null;
+  const getCachedTranslation = translation.getCached;
+  const translatePaperText = translation.translate;
+
+  useEffect(() => {
+    if (isIdentityPending || !userId || isPending || !summaryText) return;
+    const prewarmKey = JSON.stringify([userId, paperId, paperTranslationCacheKey(summaryText, ABSTRACT_TRANSLATION_LANGUAGE)]);
+    if (prewarmedSummaryKeyRef.current === prewarmKey) return;
+    if (getCachedTranslation(summaryText, ABSTRACT_TRANSLATION_LANGUAGE)) {
+      prewarmedSummaryKeyRef.current = prewarmKey;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      prewarmedSummaryKeyRef.current = prewarmKey;
+      void translatePaperText({ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [getCachedTranslation, isIdentityPending, isPending, paperId, summaryText, translatePaperText, userId]);
 
   useEffect(() => {
     if (activePaperIdRef.current === paperId) return;
@@ -390,7 +409,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                 <div className="h-full min-h-0">
                   {viewMode === "abstract" && (
                     <div role="tabpanel" aria-label="Abstract" className="h-full overflow-y-auto">
-                      <PaperAbstractView key={`abstract-${paperId}`} paper={paper} onOpenPaper={() => handleViewModeChange("paper")} translationMode={translationMode} onTranslationModeChange={handleTranslationModeChange} translation={summaryTranslation} translationStatus={translation.activeKey === summaryKey ? translation.status : "idle"} translationError={translation.activeKey === summaryKey ? translation.error : null} onRequestTranslation={() => { if (summaryText.trim()) void translation.translate({ sourceText: summaryText, targetLanguage: translation.targetLanguage, source: "abstract" }); }} />
+                      <PaperAbstractView key={`abstract-${paperId}`} paper={paper} onOpenPaper={() => handleViewModeChange("paper")} translationMode={translationMode} onTranslationModeChange={handleTranslationModeChange} translation={summaryTranslation} translationStatus={translation.activeKey === summaryKey ? translation.status : "idle"} translationError={translation.activeKey === summaryKey ? translation.error : null} onRequestTranslation={() => { if (summaryText.trim()) void translation.translate({ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" }); }} />
                     </div>
                   )}
                   {hasOpenedPaper && (
