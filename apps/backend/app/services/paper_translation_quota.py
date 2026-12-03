@@ -37,7 +37,7 @@ async def reserve_translation_usage(
         await session.execute(
             text("""
                 UPDATE paper_translation_usage
-                SET status = 'failed'
+                SET status = CASE WHEN attempted_characters > 0 THEN 'attempted' ELSE 'failed' END
                 WHERE user_id = :user_id
                   AND status = 'reserved'
                   AND created_at < now() - interval '10 minutes'
@@ -51,9 +51,13 @@ async def reserve_translation_usage(
                         count(*) FILTER (
                             WHERE created_at >= now() - interval '1 hour'
                         ) AS hourly_requests,
-                        coalesce(sum(characters) FILTER (
+                        coalesce(sum(CASE
+                            WHEN status = 'reserved' THEN characters
+                            WHEN status = 'succeeded' THEN characters
+                            WHEN status = 'attempted' THEN attempted_characters
+                            ELSE 0
+                        END) FILTER (
                             WHERE created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-                              AND status IN ('reserved', 'succeeded')
                         ), 0) AS daily_characters
                     FROM paper_translation_usage
                     WHERE user_id = :user_id
@@ -67,37 +71,94 @@ async def reserve_translation_usage(
             raise BusinessError(20004, '翻译字符量已达到每日上限，请明天再试', 429)
         await session.execute(
             text("""
-                INSERT INTO paper_translation_usage (id, user_id, characters, status)
-                VALUES (:id, :user_id, :characters, 'reserved')
+                INSERT INTO paper_translation_usage (id, user_id, characters, attempted_characters, status)
+                VALUES (:id, :user_id, :characters, 0, 'reserved')
             """),
             {'id': reservation_id, 'user_id': user_id, 'characters': characters},
         )
     return reservation_id
 
 
-async def settle_translation_usage(reservation_id: str, *, succeeded: bool) -> None:
-    status = 'succeeded' if succeeded else 'failed'
+async def settle_translation_usage(
+    reservation_id: str,
+    *,
+    attempted_characters: int,
+    succeeded_characters: int,
+    succeeded: bool,
+) -> None:
+    status = 'succeeded' if succeeded else ('attempted' if attempted_characters else 'failed')
     async with session_scope() as session:
         await session.execute(
             text("""
                 UPDATE paper_translation_usage
-                SET status = :status
+                SET status = :status, attempted_characters = :attempted_characters,
+                    succeeded_characters = :succeeded_characters
                 WHERE id = :id AND status = 'reserved'
             """),
-            {'id': reservation_id, 'status': status},
+            {
+                'id': reservation_id,
+                'status': status,
+                'attempted_characters': attempted_characters,
+                'succeeded_characters': succeeded_characters,
+            },
         )
 
 
-async def reserve_baidu_qps_slot(*, max_queue_seconds: float = 2.0) -> float:
+async def record_translation_attempt(reservation_id: str, attempted_characters: int) -> None:
+    """Persist provider-bound usage before dispatch, so crashed workers fail closed."""
+    async with session_scope() as session:
+        result = await session.execute(
+            text("""
+                UPDATE paper_translation_usage
+                SET attempted_characters = :attempted_characters
+                WHERE id = :id AND status = 'reserved'
+                  AND attempted_characters <= :attempted_characters
+                  AND :attempted_characters <= characters
+            """),
+            {'id': reservation_id, 'attempted_characters': attempted_characters},
+        )
+        if result.rowcount != 1:
+            raise BusinessError(20004, '翻译用量预留已失效，未发送百度请求', 503)
+
+
+async def record_translation_success(
+    reservation_id: str,
+    attempted_characters: int,
+    succeeded_characters: int,
+) -> None:
+    async with session_scope() as session:
+        result = await session.execute(
+            text("""
+                UPDATE paper_translation_usage
+                SET succeeded_characters = :succeeded_characters
+                WHERE id = :id AND status = 'reserved'
+                  AND attempted_characters = :attempted_characters
+                  AND succeeded_characters <= :succeeded_characters
+                  AND :succeeded_characters <= :attempted_characters
+            """),
+            {
+                'id': reservation_id,
+                'attempted_characters': attempted_characters,
+                'succeeded_characters': succeeded_characters,
+            },
+        )
+        if result.rowcount != 1:
+            raise BusinessError(20004, '翻译用量记录已失效', 503)
+
+
+async def reserve_baidu_qps_slot(*, qps: float = 1.0, max_queue_seconds: float = 2.0) -> float:
     """Reserve a globally spaced provider slot; return delay before sending."""
+    if qps <= 0:
+        raise ValueError('qps must be positive')
+    interval_seconds = 1.0 / qps
     if not database_url():
-        return await _reserve_local_qps_slot(max_queue_seconds)
+        return await _reserve_local_qps_slot(interval_seconds, max_queue_seconds)
 
     async with session_scope() as session:
         slot = (
             await session.execute(
                 text("""
-                    SELECT next_allowed_at, now() AS database_now
+                    SELECT next_allowed_at, clock_timestamp() AS database_now
                     FROM paper_translation_rate_limit
                     WHERE id = 1
                     FOR UPDATE
@@ -110,19 +171,19 @@ async def reserve_baidu_qps_slot(*, max_queue_seconds: float = 2.0) -> float:
         await session.execute(
             text("""
                 UPDATE paper_translation_rate_limit
-                SET next_allowed_at = greatest(next_allowed_at, now()) + interval '100 milliseconds'
+                SET next_allowed_at = greatest(next_allowed_at, clock_timestamp()) + make_interval(secs => :interval_seconds)
                 WHERE id = 1
-            """)
+            """), {'interval_seconds': interval_seconds}
         )
     return delay
 
 
-async def _reserve_local_qps_slot(max_queue_seconds: float) -> float:
+async def _reserve_local_qps_slot(interval_seconds: float, max_queue_seconds: float) -> float:
     global _local_next_slot
     async with _local_rate_lock:
         now = time.monotonic()
         delay = max(0.0, _local_next_slot - now)
         if delay > max_queue_seconds:
             raise BusinessError(20004, '翻译服务繁忙，请稍后重试', 429)
-        _local_next_slot = max(_local_next_slot, now) + 0.1
+        _local_next_slot = max(_local_next_slot, now) + interval_seconds
         return delay

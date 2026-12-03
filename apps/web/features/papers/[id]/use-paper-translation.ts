@@ -31,6 +31,7 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
   const [errorEntry, setErrorEntry] = useState<RequestState & { error: string } | null>(null);
   const cacheRef = useRef(new Map<string, PaperTranslationResult>());
   const controllerRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<{ key: string; controller: AbortController } | null>(null);
   const requestIdRef = useRef(0);
 
   if (stateScope !== scope) {
@@ -43,9 +44,11 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
 
   useEffect(() => {
     controllerRef.current?.abort();
+    inFlightRef.current = null;
     cacheRef.current.clear();
     return () => {
       controllerRef.current?.abort();
+      inFlightRef.current = null;
       requestIdRef.current += 1;
     };
   }, [paperId, userId]);
@@ -67,15 +70,18 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
   }, [scopedCacheKey, targetLanguage, userId]);
 
   const translate = useCallback(async (input: TranslationInput) => {
-    const sourceText = input.sourceText.trim();
+    const originalText = input.sourceText;
+    const requestText = originalText.trim();
     const language = input.targetLanguage.trim().slice(0, 80);
-    if (!sourceText || !language) return;
-    const key = JSON.stringify([paperId, paperTranslationCacheKey(sourceText, language, input.selection)]);
+    if (!requestText || !language) return;
+    const key = JSON.stringify([paperId, paperTranslationCacheKey(originalText, language, input.selection)]);
     const request = { userId, paperId, key };
-    const cacheKey = scopedCacheKey(sourceText, language, input.selection);
+    const cacheKey = scopedCacheKey(originalText, language, input.selection);
+    if (inFlightRef.current?.key === cacheKey && !inFlightRef.current.controller.signal.aborted) return;
     const cached = userId ? cacheRef.current.get(cacheKey) : null;
     if (cached) {
       controllerRef.current?.abort();
+      inFlightRef.current = null;
       requestIdRef.current += 1;
       setActiveRequest(request);
       setResultEntry({ userId, paperId, result: cached });
@@ -87,11 +93,14 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    inFlightRef.current = { key: cacheKey, controller };
     const requestId = ++requestIdRef.current;
     setActiveRequest(request);
     setResultEntry(null);
     setErrorEntry(null);
     if (!userId) {
+      inFlightRef.current = null;
+      controllerRef.current = null;
       setStatus("error");
       setErrorEntry({ ...request, error: "登录后即可使用论文翻译。" });
       return;
@@ -100,13 +109,13 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
 
     try {
       const response = await translatePaperText(paperId, userId, {
-        sourceText,
+        sourceText: requestText,
         targetLanguage: language,
         source: input.source,
       }, controller.signal);
       if (controller.signal.aborted || requestId !== requestIdRef.current) return;
       const result: PaperTranslationResult = {
-        sourceText,
+        sourceText: originalText,
         translatedText: response.translated_text,
         targetLanguage: language,
         selection: input.selection,
@@ -123,11 +132,14 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
       if (controller.signal.aborted || requestId !== requestIdRef.current || isAbortError(error)) return;
       setStatus("error");
       setErrorEntry({ ...request, error: error instanceof Error ? error.message : "翻译失败，请稍后重试。" });
+    } finally {
+      if (inFlightRef.current?.controller === controller) inFlightRef.current = null;
     }
   }, [paperId, scopedCacheKey, userId]);
 
   const cancel = useCallback(() => {
     controllerRef.current?.abort();
+    inFlightRef.current = null;
     requestIdRef.current += 1;
     setResultEntry(null);
     setActiveRequest(null);

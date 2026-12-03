@@ -5,7 +5,7 @@ import logging
 import sys
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from app.core.database import dispose_engine, session_scope
 from app.core.time import utc_now
@@ -25,6 +25,12 @@ async def purge_expired(now: datetime | None = None) -> tuple[int, int]:
         snapshots = await session.execute(delete(RecommendationSnapshotRow).where(
             RecommendationSnapshotRow.expires_at < current,
         ))
+        # Translation usage contains identifiers and billing metadata only; retain
+        # it for the quota window, then purge globally even for inactive accounts.
+        await session.execute(text("""
+            DELETE FROM paper_translation_usage
+            WHERE created_at < :translation_cutoff
+        """), {'translation_cutoff': current - timedelta(days=1)})
         return int(events.rowcount or 0), int(snapshots.rowcount or 0)
 
 

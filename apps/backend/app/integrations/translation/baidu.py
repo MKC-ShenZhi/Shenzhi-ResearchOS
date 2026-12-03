@@ -24,15 +24,19 @@ TARGET_LANGUAGE_CODES = {
     '简体中文': 'zh',
     '中文': 'zh',
     '英语': 'en',
+    'en': 'en',
     'english': 'en',
     '日语': 'jp',
+    'jp': 'jp',
     '日本語': 'jp',
     '韩语': 'kor',
     '한국어': 'kor',
     'korean': 'kor',
     '法语': 'fra',
+    'fra': 'fra',
     'french': 'fra',
     '西班牙语': 'spa',
+    'spa': 'spa',
     'spanish': 'spa',
     '泰语': 'th',
     'thai': 'th',
@@ -53,6 +57,7 @@ TARGET_LANGUAGE_CODES = {
     '波兰语': 'pl',
     'polish': 'pl',
     '保加利亚语': 'bul',
+    'bul': 'bul',
     'bulgarian': 'bul',
     '爱沙尼亚语': 'est',
     'estonian': 'est',
@@ -76,6 +81,8 @@ TARGET_LANGUAGE_CODES = {
     'vietnamese': 'vie',
 }
 
+SUPPORTED_LANGUAGE_CODES = frozenset(TARGET_LANGUAGE_CODES.values())
+
 
 def _baidu_language_code(language: str) -> str:
     normalized = language.strip()
@@ -83,7 +90,7 @@ def _baidu_language_code(language: str) -> str:
     if known:
         return known
     language_code = normalized.lower()
-    if language_code != 'auto' and 2 <= len(language_code) <= 5 and language_code.isascii() and language_code.isalpha():
+    if language_code in SUPPORTED_LANGUAGE_CODES:
         return language_code
     raise TranslationProviderError('UNSUPPORTED_LANGUAGE')
 

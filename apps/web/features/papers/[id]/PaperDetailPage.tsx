@@ -89,6 +89,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const [expandedTranslation, setExpandedTranslation] = useState<PaperTranslationResult | null>(null);
   const expandedTranslationUiRef = useRef<{ rightPanelTab: string; mobilePanel: "reader" | "assistant"; focusReading: boolean }>({ rightPanelTab: "info", mobilePanel: "reader", focusReading: false });
   const activePaperIdRef = useRef(paperId);
+  const activeTranslationUserRef = useRef(userId);
   const [focusCitationToken, setFocusCitationToken] = useState(0);
   const [focusAudioToken, setFocusAudioToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
@@ -162,7 +163,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setFocusReading(false);
     setAssistantCollapsed(false);
     setTranslationSelection(null);
-    translation.cancel();
+    cancelTranslation();
     setSelectionForQuestion(selection);
     setRightPanelTab("assistant");
     setMobilePanel("assistant");
@@ -253,6 +254,20 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     setRightPanelTab("info");
     expandedTranslationUiRef.current = { rightPanelTab: "info", mobilePanel: "reader", focusReading: false };
   }, [paperId]);
+
+  useEffect(() => {
+    if (activeTranslationUserRef.current === userId) return;
+    activeTranslationUserRef.current = userId;
+    cancelTranslation();
+    setTranslationSelection(null);
+    setSelectionToLocate(null);
+    setExpandedTranslation(null);
+    setTranslationMode("original");
+    setFocusReading(false);
+    setRightPanelTab("info");
+    setMobilePanel("reader");
+    expandedTranslationUiRef.current = { rightPanelTab: "info", mobilePanel: "reader", focusReading: false };
+  }, [cancelTranslation, userId]);
 
   const loadedPaperId = paper?.id ?? null;
 

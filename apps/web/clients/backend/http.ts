@@ -75,6 +75,7 @@ export async function apiJson<T>(
   path: string,
   init: RequestInit = {},
   version: "v1" | "v2" = "v1",
+  timeoutMs = 30_000,
 ): Promise<T> {
   init.signal?.throwIfAborted();
   await ensureBackendIdentity();
@@ -84,7 +85,7 @@ export async function apiJson<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(apiPath(path, version), { ...init, headers, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) });
+  const res = await fetch(apiPath(path, version), { ...init, headers, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
   const requestId = res.headers.get("X-Request-ID");
   if (res.status === 204) return undefined as T;
   let payload: unknown;

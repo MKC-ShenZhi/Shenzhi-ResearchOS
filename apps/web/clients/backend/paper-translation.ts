@@ -33,5 +33,5 @@ export async function translatePaperText(
     }),
     signal,
     cache: 'no-store',
-  });
+  }, 'v1', 100_000);
 }

@@ -5,6 +5,7 @@ import { createPaperReadTracker } from "../../features/papers/[id]/paper-audio-g
 
 const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
 const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
+const translationClient = readFileSync("clients/backend/paper-translation.ts", "utf8");
 const translationPopover = readFileSync("features/papers/[id]/components/paper-translation-popover.tsx", "utf8");
 const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
 const styles = readFileSync("styles/globals.css", "utf8");
@@ -38,6 +39,25 @@ test("普通翻译脱离 Agent 且摘要不会自动请求未配置的翻译服�
   assert.match(translationHook, /translatePaperText/);
   assert.match(translationHook, /AbortController/);
   assert.doesNotMatch(detailPage, /prewarm|prewarmedSummaryKeyRef/);
+});
+
+test("相同翻译请求在途去重且只在结束后清理自身记录", () => {
+  assert.match(translationHook, /inFlightRef\.current\?\.key === cacheKey/);
+  assert.match(translationHook, /!inFlightRef\.current\.controller\.signal\.aborted/);
+  assert.match(translationHook, /inFlightRef\.current\?\.controller === controller/);
+});
+
+test("选段结果保留原始文本身份，切换账号清理翻译页面状态", () => {
+  assert.match(translationHook, /const originalText = input\.sourceText/);
+  assert.match(translationHook, /const requestText = originalText\.trim\(\)/);
+  assert.match(translationHook, /sourceText: originalText/);
+  assert.match(detailPage, /activeTranslationUserRef/);
+  assert.match(detailPage, /setExpandedTranslation\(null\)/);
+  assert.match(detailPage, /setTranslationSelection\(null\)/);
+});
+
+test("论文翻译请求使用独立且长于 Backend 总时限的 HTTP 超时", () => {
+  assert.match(translationClient, /},\s*['"]?v1['"]?,\s*100_000\)/);
 });
 
 test("PDF 浮卡和论文助手共用可访问的胶囊语言选择器", () => {

@@ -27,6 +27,11 @@ class PaperTranslationConfig:
     timeout_seconds: float = 8.0
     max_request_chars: int = 6000
     use_terminology: bool = False
+    total_timeout_seconds: float = 90.0
+    qps: float = 1.0
+    max_queue_seconds: float = 2.0
+    hourly_request_limit: int = 10
+    daily_character_limit: int = 30_000
 
     @property
     def configured(self) -> bool:
@@ -104,6 +109,11 @@ def paper_translation_config() -> PaperTranslationConfig:
         timeout_seconds=min(_positive_float('BAIDU_TRANSLATION_TIMEOUT_SECONDS', 8.0), 8.0),
         max_request_chars=max(1, min(int(_positive_float('BAIDU_TRANSLATION_MAX_REQUEST_CHARS', 6000)), 6000)),
         use_terminology=os.getenv('BAIDU_TRANSLATION_USE_TERMINOLOGY', 'false').strip().lower() == 'true',
+        total_timeout_seconds=min(_positive_float('PAPER_TRANSLATION_TOTAL_TIMEOUT_SECONDS', 90.0), 90.0),
+        qps=min(_positive_float('BAIDU_TRANSLATION_QPS', 1.0), 20.0),
+        max_queue_seconds=min(_positive_float('PAPER_TRANSLATION_MAX_QUEUE_SECONDS', 2.0), 30.0),
+        hourly_request_limit=max(1, min(int(_positive_float('PAPER_TRANSLATION_HOURLY_REQUEST_LIMIT', 10)), 1000)),
+        daily_character_limit=max(1, min(int(_positive_float('PAPER_TRANSLATION_DAILY_CHARACTER_LIMIT', 30_000)), 30_000)),
     )
 
 

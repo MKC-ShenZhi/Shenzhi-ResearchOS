@@ -15,9 +15,12 @@ from app.integrations.translation.provider import (
     TranslationProvider,
     TranslationProviderError,
 )
+from app.integrations.translation.baidu import _baidu_language_code
 from app.schemas.paper_translation import PaperTranslationRequest, PaperTranslationResponse
 from app.services.paper_translation_quota import (
     reserve_baidu_qps_slot,
+    record_translation_attempt,
+    record_translation_success,
     reserve_translation_usage,
     settle_translation_usage,
 )
@@ -30,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 ERROR_MESSAGES = {
     'NOT_CONFIGURED': ('翻译服务尚未配置', 503),
-    'TEXT_TOO_LONG': ('单次翻译分段最多支持 30000 个字符', 422),
+    'TEXT_TOO_LONG': ('文本超过百度单次请求上限，请缩短内容后重试', 422),
     'TIMEOUT': ('翻译请求超时，请稍后重试', 504),
     'UPSTREAM_HTTP': ('百度翻译服务暂时不可用，请稍后重试', 502),
     '52001': ('百度翻译请求超时，请稍后重试', 504),
@@ -45,6 +48,13 @@ ERROR_MESSAGES = {
     '58001': ('百度暂不支持该目标语言或语言方向，请更换语种', 422),
     '58002': ('百度翻译服务当前未开通，请检查百度控制台设置', 502),
     '58003': ('百度翻译服务暂时限制了当前服务器 IP', 502),
+    '58004': ('翻译模型配置异常', 503),
+    '59002': ('翻译指令配置异常', 503),
+    '59003': ('翻译文本超过供应商长度限制', 422),
+    '59004': ('翻译请求过于频繁，请稍后重试', 429),
+    '59005': ('翻译服务标签配置异常', 503),
+    '59006': ('科研文本标签解析失败', 502),
+    '59007': ('翻译服务标签配置异常', 503),
     '90107': ('百度翻译账户认证尚未生效，请检查账户认证状态', 502),
     '20003': ('该文本未通过百度翻译内容安全检查', 422),
     'EMPTY_RESULT': ('百度翻译未返回译文，请重试', 502),
@@ -69,6 +79,11 @@ class PaperTranslationService:
             raise BusinessError(20004, '翻译服务尚未配置', 503)
         if len(request.source_text) > 30_000:
             raise BusinessError(20001, '单次翻译最多支持 30000 个字符', 422)
+        try:
+            _baidu_language_code(request.target_language)
+        except TranslationProviderError as error:
+            message, status = ERROR_MESSAGES[error.code]
+            raise BusinessError(20001, message, status) from None
         protected = protect_translation_text(request.source_text)
         try:
             chunks = split_translation_text(protected.text, min(self.config.max_request_chars, 6000))
@@ -85,49 +100,97 @@ class PaperTranslationService:
         reserved_date: date | None = None
         if database_url():
             try:
-                reservation_id = await reserve_translation_usage(user_id, billable_characters)
+                reservation_id = await reserve_translation_usage(
+                    user_id,
+                    billable_characters,
+                    hourly_request_limit=self.config.hourly_request_limit,
+                    daily_character_limit=self.config.daily_character_limit,
+                )
             except BusinessError:
                 raise
             except Exception as error:
                 logger.exception('paper_translation.quota_reservation_failed')
                 raise BusinessError(20004, '翻译额度服务暂不可用，请稍后重试', 503) from error
         else:
-            reserved_date = await self._reserve_user_quota(user_id, billable_characters)
+            reserved_date = await self._reserve_user_quota(
+                user_id, billable_characters,
+                hourly_request_limit=self.config.hourly_request_limit,
+                daily_character_limit=self.config.daily_character_limit,
+            )
 
         translated_parts: list[str] = []
-        upstream_successes = 0
+        attempted_characters = 0
+        succeeded_characters = 0
         source_language = request.source_language
         try:
-            for index, (chunk, separator) in enumerate(chunks, start=1):
-                provider_delay = await reserve_baidu_qps_slot()
-                if provider_delay:
-                    await asyncio.sleep(provider_delay)
-                result: ProviderTranslation = await self.provider.translate(
-                    chunk,
-                    request.source_language,
-                    request.target_language,
-                )
-                upstream_successes += 1
-                if index == 1:
-                    source_language = result.source_language
-                translated_parts.append(result.translated_text + separator)
-            translated_text = protected.restore(''.join(translated_parts))
+            async with asyncio.timeout(self.config.total_timeout_seconds):
+                for index, (chunk, separator) in enumerate(chunks, start=1):
+                    provider_delay = await reserve_baidu_qps_slot(
+                        qps=self.config.qps,
+                        max_queue_seconds=self.config.max_queue_seconds,
+                    )
+                    if provider_delay:
+                        await asyncio.sleep(provider_delay)
+                    next_attempted_characters = attempted_characters + len(chunk)
+                    if reservation_id:
+                        await record_translation_attempt(reservation_id, next_attempted_characters)
+                    # Once dispatch begins, timeout/cancellation/process loss can leave
+                    # the provider outcome unknown; conservatively count those chars.
+                    attempted_characters += len(chunk)
+                    result: ProviderTranslation = await self.provider.translate(
+                        chunk,
+                        request.source_language,
+                        request.target_language,
+                    )
+                    succeeded_characters += len(chunk)
+                    if reservation_id:
+                        await record_translation_success(
+                            reservation_id, attempted_characters, succeeded_characters,
+                        )
+                    if index == 1:
+                        source_language = result.source_language
+                    translated_parts.append(result.translated_text + separator)
+                translated_text = protected.restore(''.join(translated_parts))
+        except asyncio.CancelledError:
+            await asyncio.shield(self._settle_usage(
+                user_id, billable_characters, reservation_id, reserved_date,
+                attempted_characters=attempted_characters,
+                succeeded_characters=succeeded_characters,
+            ))
+            raise
+        except TimeoutError:
+            await asyncio.shield(self._settle_usage(
+                user_id, billable_characters, reservation_id, reserved_date,
+                attempted_characters=attempted_characters,
+                succeeded_characters=succeeded_characters,
+            ))
+            message = '整次翻译超过服务时限，请稍后重试。'
+            if attempted_characters:
+                message = '整次翻译超过服务时限；已发送部分可能计入用量，请检查百度用量后再重试。'
+            raise BusinessError(20004, message, 504) from None
         except TranslationProviderError as error:
-            partial = upstream_successes > 0
-            await self._settle_usage(user_id, billable_characters, reservation_id, reserved_date, succeeded=partial)
+            partial = succeeded_characters > 0
+            await asyncio.shield(self._settle_usage(
+                user_id, billable_characters, reservation_id, reserved_date,
+                attempted_characters=attempted_characters,
+                succeeded_characters=succeeded_characters,
+            ))
             message, status = ERROR_MESSAGES.get(error.code, ('百度翻译服务暂不可用，请稍后重试', 502))
             if error.code == 'PROTECTED_CONTENT_LOST':
                 message = f'{message}本次请求已成功调用百度，可能计入用量。'
+            elif attempted_characters > succeeded_characters:
+                message = f'{message}已发送部分可能计入百度用量，请检查账户用量后再重试。'
             elif partial:
                 message = f'长文本分段翻译未完成，已完成分段可能计入用量。{message}为避免重复调用，请先检查百度用量再重试。'
             code = 20001 if status == 422 else 20004
             raise BusinessError(code, message, status) from None
         except BusinessError as error:
-            await self._settle_usage(
+            await asyncio.shield(self._settle_usage(
                 user_id, billable_characters, reservation_id, reserved_date,
-                succeeded=upstream_successes > 0,
-            )
-            if upstream_successes > 0:
+                attempted_characters=attempted_characters,
+                succeeded_characters=succeeded_characters,
+            ))
+            if succeeded_characters > 0:
                 message = (
                     '长文本分段翻译未完成，已完成分段可能计入用量。'
                     f'{error.message}为避免重复调用，请先检查百度用量再重试。'
@@ -135,19 +198,24 @@ class PaperTranslationService:
                 raise BusinessError(error.code, message, error.status) from None
             raise
         except Exception as error:
-            await self._settle_usage(
+            await asyncio.shield(self._settle_usage(
                 user_id, billable_characters, reservation_id, reserved_date,
-                succeeded=upstream_successes > 0,
-            )
+                attempted_characters=attempted_characters,
+                succeeded_characters=succeeded_characters,
+            ))
             logger.exception('paper_translation.request_failed')
             message = '翻译服务暂不可用，请稍后重试'
-            if upstream_successes > 0:
+            if succeeded_characters > 0:
                 message = '长文本分段翻译未完成，已完成分段可能计入用量。为避免重复调用，请先检查百度用量再重试。'
+            elif attempted_characters > 0:
+                message = '翻译结果未知，已发送内容可能计入用量；请检查百度账户用量后再重试。'
             raise BusinessError(20004, message, 503) from error
 
-        await self._settle_usage(
-            user_id, billable_characters, reservation_id, reserved_date, succeeded=True,
-        )
+        await asyncio.shield(self._settle_usage(
+            user_id, billable_characters, reservation_id, reserved_date,
+            attempted_characters=attempted_characters,
+            succeeded_characters=succeeded_characters,
+        ))
 
         return PaperTranslationResponse(
             translated_text=translated_text,
@@ -163,17 +231,32 @@ class PaperTranslationService:
         reservation_id: str | None,
         reserved_date: date | None,
         *,
-        succeeded: bool,
+        attempted_characters: int,
+        succeeded_characters: int,
     ) -> None:
         if reservation_id:
             try:
-                await settle_translation_usage(reservation_id, succeeded=succeeded)
+                await settle_translation_usage(
+                    reservation_id,
+                    attempted_characters=attempted_characters,
+                    succeeded_characters=succeeded_characters,
+                    succeeded=succeeded_characters == characters,
+                )
             except Exception:
                 logger.exception('paper_translation.quota_settlement_failed')
-        elif reserved_date and not succeeded:
-            await self._refund_daily_characters(user_id, characters, reserved_date)
+        elif reserved_date and attempted_characters < characters:
+            await self._refund_daily_characters(
+                user_id, characters - attempted_characters, reserved_date,
+            )
 
-    async def _reserve_user_quota(self, user_id: str, characters: int) -> date:
+    async def _reserve_user_quota(
+        self,
+        user_id: str,
+        characters: int,
+        *,
+        hourly_request_limit: int,
+        daily_character_limit: int,
+    ) -> date:
         now = time.monotonic()
         today = datetime.now(timezone.utc).date()
         async with self._limit_lock:
@@ -183,9 +266,9 @@ class PaperTranslationService:
             daily_date, daily_characters = self._daily_characters.get(user_id, (today, 0))
             if daily_date != today:
                 daily_date, daily_characters = today, 0
-            if len(requests) >= 10:
+            if len(requests) >= hourly_request_limit:
                 raise BusinessError(20004, '翻译操作已达到每小时上限，请稍后重试', 429)
-            if daily_characters + characters > 30_000:
+            if daily_characters + characters > daily_character_limit:
                 raise BusinessError(20004, '翻译字符量已达到每日上限，请明天再试', 429)
             requests.append(now)
             self._daily_characters[user_id] = (daily_date, daily_characters + characters)
