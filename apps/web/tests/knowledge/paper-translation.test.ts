@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildPaperTranslationPrompt, paperTranslationCacheKey, paperTranslationMatchesSelection, paperTranslationRunRequest, translationAnnotationInput } from "../../features/papers/[id]/paper-translation";
+import { buildPaperTranslationPrompt, paperTranslationCacheKey, paperTranslationErrorMessage, paperTranslationMatchesSelection, paperTranslationRunRequest, translationAnnotationInput } from "../../features/papers/[id]/paper-translation";
 import type { PaperSelectionContext } from "../../features/papers/[id]/paper-agent";
 
 const selection: PaperSelectionContext = {
@@ -34,10 +34,24 @@ test("同一原文在不同 PDF 锚点使用独立缓存，避免保存到错误
 });
 
 test("翻译任务复用 Agent 流式请求但不混入论文助手历史", () => {
-  const request = paperTranslationRunRequest("source", "English", selection);
+  const request = paperTranslationRunRequest("source", "English", "deepseek/deepseek-chat", selection);
   assert.equal(request.mode, "fast");
+  assert.equal(request.model, "deepseek/deepseek-chat");
+  assert.equal(request.feature, "paper_translation");
   assert.equal("history" in request, false);
   assert.match(request.prompt, /翻译成English/);
+});
+
+test("没有精确模型时不构造可提交的翻译请求", () => {
+  assert.throws(
+    () => paperTranslationRunRequest("source", "English", null, selection),
+    /当前没有可用的 AI 对话模型/,
+  );
+});
+
+test("模型未获授权和预算不足时显示面向用户的说明", () => {
+  assert.match(paperTranslationErrorMessage(new Error("EXACT_MODEL_REQUIRED")), /账号尚未获准/);
+  assert.match(paperTranslationErrorMessage(new Error("QUOTA_EXHAUSTED")), /Token 额度不足/);
 });
 
 test("译文保存为带原文页码和锚点的个人笔记，允许指纹暂缺", () => {

@@ -43,6 +43,7 @@ class AgentRunBody(BaseModel):
     model: str | None = None
     # mode 决定温度、运行预算，以及未显式选择技能时的快速回答技能与工具集。
     mode: Literal['fast', 'deep', 'idea', 'doubt'] = 'fast'
+    feature: Literal['paper_translation'] | None = None
     attachments: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_FILES)
     workspace_id: str | None = None
     skills: list[str] = Field(default_factory=list, max_length=10)

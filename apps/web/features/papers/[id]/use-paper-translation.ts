@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { streamAgentRun } from "@/clients/backend/agent";
+import { fetchAgentConfig, streamAgentRun } from "@/clients/backend/agent";
 import type { PaperSelectionContext } from "./paper-agent";
-import { buildPaperTranslationPrompt, paperTranslationCacheKey, paperTranslationRunRequest, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
+import { buildPaperTranslationPrompt, paperTranslationCacheKey, paperTranslationErrorMessage, paperTranslationRunRequest, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
 
 type TranslationInput = { sourceText: string; targetLanguage: string; source: "selection" | "abstract"; selection?: PaperSelectionContext };
 const LANGUAGE_KEY = "paper-reading-target-language";
@@ -26,6 +26,22 @@ export function usePaperTranslation(paperId: string) {
   const [errorEntry, setErrorEntry] = useState<{ paperId: string; key: string; error: string } | null>(null);
   const cacheRef = useRef(new Map<string, PaperTranslationResult>());
   const abortRef = useRef<AbortController | null>(null);
+  const modelRef = useRef<string | null>(null);
+  const configRef = useRef<Promise<void> | null>(null);
+
+  const ensureTranslationModel = useCallback(async () => {
+    if (modelRef.current) return modelRef.current;
+    if (!configRef.current) {
+      configRef.current = fetchAgentConfig().then((config) => {
+        modelRef.current = config.default_model?.trim() || null;
+      }).finally(() => { configRef.current = null; });
+    }
+    await configRef.current;
+    if (!modelRef.current) {
+      throw new Error("当前没有可用的 AI 对话模型，请检查模型配置后重试");
+    }
+    return modelRef.current;
+  }, []);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -69,7 +85,9 @@ export function usePaperTranslation(paperId: string) {
     setStatus("loading");
     let streamed = "";
     try {
-      await streamAgentRun(paperTranslationRunRequest(sourceText, language, input.selection), {
+      const model = await ensureTranslationModel();
+      if (abortRef.current !== controller || controller.signal.aborted) return;
+      await streamAgentRun(paperTranslationRunRequest(sourceText, language, model, input.selection), {
         onDelta: (delta) => { if (abortRef.current !== controller || controller.signal.aborted) return; streamed += delta; setStatus("streaming"); setResultEntry({ paperId, result: { sourceText, translatedText: streamed, targetLanguage: language, selection: input.selection, source: input.source } }); },
         onMeta: () => {},
         onToolCall: () => {},
@@ -105,11 +123,11 @@ export function usePaperTranslation(paperId: string) {
     } catch (reason) {
       if (controller.signal.aborted) return;
       setStatus("error");
-      setErrorEntry({ paperId, key, error: reason instanceof Error ? reason.message : "翻译失败，请重试" });
+      setErrorEntry({ paperId, key, error: paperTranslationErrorMessage(reason) });
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [paperId]);
+  }, [ensureTranslationModel, paperId]);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();

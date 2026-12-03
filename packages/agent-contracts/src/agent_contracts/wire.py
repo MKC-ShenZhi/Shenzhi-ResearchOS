@@ -97,6 +97,7 @@ class TaskSubmissionWire(WireModel):
     input_ref: str | None = Field(default=None, max_length=2_048)
     idempotency_key: str | None = Field(default=None, max_length=255)
     mode: str = Field(default='fast', min_length=1, max_length=40)
+    feature: Literal['paper_translation'] | None = None
     model: str | None = Field(default=None, max_length=255)
     workspace_id: str | None = Field(default=None, max_length=255)
     skills: list[str] = Field(default_factory=list, max_length=100)

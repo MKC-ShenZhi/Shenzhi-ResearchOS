@@ -35,7 +35,7 @@ def _task_record(row: TaskRow) -> TaskRecord:
     submission = TaskSubmission(
         owner_id=row.owner_id, prompt=row.prompt, session_id=row.session_id,
         input_ref=row.input_ref, idempotency_key=row.idempotency_key, turn_id=row.turn_id,
-        mode=raw.get('mode', 'fast'), model=raw.get('model'),
+        mode=raw.get('mode', 'fast'), feature=raw.get('feature'), model=raw.get('model'),
         workspace_id=raw.get('workspace_id'), skills=tuple(raw.get('skills') or ()),
         budget=BudgetLimits(**(raw.get('budget') or {})),
         history=tuple(raw.get('history') or ()),
@@ -49,7 +49,7 @@ def _run_request(row: RunRow) -> RunRequest:
     return RunRequest(
         run_id=row.run_id, task_id=row.task_id, owner_id=data['owner_id'],
         prompt=data['prompt'], session_id=data.get('session_id'), mode=data.get('mode', 'fast'),
-        model=data.get('model'), workspace_id=data.get('workspace_id'),
+        model=data.get('model'), feature=data.get('feature'), workspace_id=data.get('workspace_id'),
         skills=tuple(data.get('skills') or ()), budget=BudgetLimits(**(data.get('budget') or {})),
         input_ref=data.get('input_ref'), turn_id=data.get('turn_id'),
         history=tuple(data.get('history') or ()),
@@ -59,7 +59,7 @@ def _run_request(row: RunRow) -> RunRequest:
 def _request_dict(request: RunRequest) -> dict[str, Any]:
     return {'run_id': request.run_id, 'task_id': request.task_id, 'owner_id': request.owner_id,
             'prompt': request.prompt, 'session_id': request.session_id, 'turn_id': request.turn_id,
-            'mode': request.mode, 'model': request.model, 'workspace_id': request.workspace_id,
+            'mode': request.mode, 'feature': request.feature, 'model': request.model, 'workspace_id': request.workspace_id,
             'skills': list(request.skills), 'budget': _budget_dict(request.budget),
             'input_ref': request.input_ref, 'history': list(request.history)}
 
@@ -76,7 +76,7 @@ async def submit(session: AsyncSession, submission: TaskSubmission, *, metering)
             if (existing.prompt != submission.prompt or existing.session_id != submission.session_id
                     or existing.turn_id != submission.turn_id
                     or existing.input_ref != submission.input_ref
-                    or existing.request_json != {'mode': submission.mode, 'model': submission.model,
+                    or existing.request_json != {'mode': submission.mode, 'feature': submission.feature, 'model': submission.model,
                                                   'workspace_id': submission.workspace_id,
                                                   'skills': list(submission.skills),
                                                   'budget': _budget_dict(submission.budget),
@@ -89,7 +89,7 @@ async def submit(session: AsyncSession, submission: TaskSubmission, *, metering)
         task_id=task_id, owner_id=submission.owner_id, status=TaskStatus.QUEUED.value,
         prompt=submission.prompt, session_id=submission.session_id, turn_id=submission.turn_id,
         input_ref=submission.input_ref, idempotency_key=submission.idempotency_key,
-        request_json={'mode': submission.mode, 'model': submission.model,
+        request_json={'mode': submission.mode, 'feature': submission.feature, 'model': submission.model,
                       'workspace_id': submission.workspace_id, 'skills': list(submission.skills),
                       'budget': _budget_dict(submission.budget),
                       'history': list(submission.history)},
@@ -97,7 +97,7 @@ async def submit(session: AsyncSession, submission: TaskSubmission, *, metering)
     )
     request = RunRequest(
         run_id=run_id, task_id=task_id, owner_id=submission.owner_id, prompt=submission.prompt,
-        session_id=submission.session_id, turn_id=submission.turn_id, mode=submission.mode,
+        session_id=submission.session_id, turn_id=submission.turn_id, mode=submission.mode, feature=submission.feature,
         model=submission.model, workspace_id=submission.workspace_id, skills=submission.skills,
         budget=submission.budget, input_ref=submission.input_ref,
         history=submission.history,
@@ -330,7 +330,7 @@ async def record_report(session: AsyncSession, report: ExecutionReport,
             run_id=next_run_id, task_id=previous_request.task_id,
             owner_id=previous_request.owner_id, prompt=previous_request.prompt,
             session_id=previous_request.session_id, turn_id=previous_request.turn_id,
-            mode=previous_request.mode, model=previous_request.model,
+            mode=previous_request.mode, feature=previous_request.feature, model=previous_request.model,
             workspace_id=previous_request.workspace_id, skills=previous_request.skills,
             budget=previous_request.budget, input_ref=previous_request.input_ref,
             history=previous_request.history,
