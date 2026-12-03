@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_contracts import AIMessage, ExecutionReportWire, PlatformEventWire, validate_history
-from agent_contracts.messages import ImageBlock, MarkdownBlock, Reference
+from agent_contracts.messages import ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
 
 
 def message(**overrides):
@@ -20,10 +20,11 @@ def test_message_round_trip_and_markdown_discriminator():
     assert schema['properties']['blocks']['items']['discriminator']['mapping'] == {
         'markdown': '#/$defs/MarkdownBlock',
         'image': '#/$defs/ImageBlock',
+        'knowledge_entity': '#/$defs/KnowledgeEntityBlock',
     }
 
 
-@pytest.mark.parametrize('block_type', ['chart', 'graph', 'knowledge_entity', 'file', 'custom'])
+@pytest.mark.parametrize('block_type', ['chart', 'graph', 'file', 'custom'])
 def test_unimplemented_blocks_are_not_part_of_v1(block_type):
     with pytest.raises(ValidationError):
         message(blocks=[{'id': 'b1', 'type': block_type}])
@@ -38,6 +39,33 @@ def test_image_block_preserves_optional_fields_and_reference_links():
         message(blocks=[block])
     with pytest.raises(ValidationError):
         message(blocks=[block, block], references=original.references)
+
+
+def test_paper_card_optional_data_and_roundtrip():
+    base = dict(id='paper', entity_type='paper', entity_id='paper:opaque/%2F?x=1', title='A paper')
+    for data in (None, {}, {'authors': ['A', 'B'], 'year': 2025, 'venue': 'CoRL', 'abstract': 'Summary'}):
+        block = KnowledgeEntityBlock(**base, data=data, reference_ids=['r1'])
+        assert data is None or isinstance(block.data, PaperCard)
+        original = message(blocks=[block], references=[Reference(id='r1', type='paper', title='A paper')])
+        assert AIMessage.model_validate_json(original.model_dump_json()) == original
+        with pytest.raises(ValidationError):
+            message(blocks=[block])
+    assert KnowledgeEntityBlock(**base).data is None
+
+
+@pytest.mark.parametrize('updates', [
+    {'entity_id': ''}, {'entity_id': 123}, {'title': ' '}, {'id': ' '}, {'entity_type': 'unknown'},
+    {'data': {'authors': ['A', ' ']}}, {'data': {'authors': 'A'}}, {'data': {'year': True}},
+    {'data': {'year': '2025'}}, {'data': {'year': 2025.5}}, {'data': {'year': 999}},
+    {'data': {'year': 9999}}, {'data': {'venue': ' '}}, {'data': {'abstract': 3}},
+    {'data': {'url': 'https://example.org'}}, {'extra': 1},
+    {'entity_type': 'author', 'data': {'authors': ['A']}},
+])
+def test_invalid_knowledge_entity_data_rejected(updates):
+    with pytest.raises(ValidationError):
+        KnowledgeEntityBlock.model_validate({
+            'id': 'p', 'type': 'knowledge_entity', 'entity_type': 'paper',
+            'entity_id': 'paper:opaque', 'title': 'Paper', **updates})
 
 
 @pytest.mark.parametrize('url', ['', 'javascript:alert(1)', 'data:image/png;base64,AA', 'file:///tmp/a.png',

@@ -545,6 +545,9 @@ Agent 专用的 `StreamdownRenderer` 位于 `features/agent-chat/components/`，
 `blocks/image-block.tsx` 负责 ImageBlock 的图片、说明和来源角标；共享契约及 Backend 校验字段和引用关联，
 图片按完整块传输。Agent 的字段生成适配与消费者链路独立，根目录 tests/e2e/agent-message-blocks
 通过独立 Agent HTTP Mock 驱动真实 Backend、BFF 和 Web 消息组件，不依赖 LLM。
+`blocks/knowledge-entity-block.tsx` 按实体类型分发，当前仅 `entities/paper-entity-card.tsx` 展示论文；
+共享契约严格校验 PaperCard data，论文详情导航复用 paperHref，图片和实体共用来源角标组件及消息编号。
+Mock 在同一服务回放已验证真实论文 ID 的详情快照，详情读取仍经过真实 Knowledge BFF/Backend/Adapter。
 引用通过 Markdown AST 转为角标，底层通用 Markdown、数学与 LaTeX 工具仍留在全局层。
 Agent 通过工具声明的纯来源适配器预注册候选资料，模型只在 Markdown 中引用已有 citation_id，
 不再生成 references JSON。Agent Service 只组装正文实际引用的来源，Web 按首次引用顺序统一编号。

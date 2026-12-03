@@ -5,6 +5,7 @@ import { ImageOff, Maximize2 } from "lucide-react";
 import { PaperImagePreview } from "@/components/common/paper-image-preview";
 import type { ImageBlock as ImageBlockData } from "../../../../clients/backend/agent-message";
 import type { CitationTarget } from "../citation-markers";
+import { ReferenceMarkers } from "../reference-markers";
 
 export function ImageBlock({ block, citations }: {
   block: ImageBlockData; citations: readonly CitationTarget[];
@@ -38,14 +39,7 @@ export function ImageBlock({ block, citations }: {
         title={caption ?? "图片"} onClose={() => setPreviewOpen(false)} />}
       {(caption || sources.length > 0) && <figcaption className="mt-2 text-sm leading-6 text-muted">
         {caption && <span>{caption}</span>}
-        {sources.map((source) => <sup key={source.id} className="ml-1 inline-flex align-super text-[10px] leading-none">
-          {source.pending ? <span aria-label={`参考来源 ${source.number} 正在整理`}
-            className="inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-chip px-1.5">{source.number}</span>
-            : <a href={source.href} title={source.title} aria-label={`查看参考来源 ${source.number}：${source.title}`}
-              className="inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-chip px-1.5 text-ink-2 no-underline hover:text-primary focus-visible:outline-2 focus-visible:outline-primary">
-              {source.number}
-            </a>}
-        </sup>)}
+        <ReferenceMarkers referenceIds={block.reference_ids} citations={citations} />
       </figcaption>}
     </figure>
   );

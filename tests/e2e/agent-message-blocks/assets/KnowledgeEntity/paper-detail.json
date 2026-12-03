@@ -1,0 +1,17 @@
+{
+  "paper_id": "paper:nt4lmgz7v9_openreview:35ddb0778768",
+  "title": "Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings",
+  "abstract": "Diffusion and flow matching policies have recently demonstrated remarkable performance in robotic applications by accurately capturing multimodal robot trajectory distributions. However, their computationally expensive inference, due to the numerical integration of an ODE or SDE, limits their applicability as real-time controllers for robots. We introduce a methodology that utilizes conditional Optimal Transport couplings between noise and samples to enforce straight solutions in the flow ODE for robot action generation tasks. We show that naively coupling noise and samples fails in conditional tasks and propose incorporating condition variables into the coupling process to improve few-step performance. The proposed few-step policy achieves a 4\\% higher success rate with a 10$\\times$ speed-up compared to Diffusion Policy on a diverse set of simulation tasks. Moreover, it produces high-quality and diverse action trajectories within 1-2 steps on a set of real-world robot tasks. Our method also retains the same training complexity as Diffusion Policy and vanilla Flow Matching, in contrast to distillation-based approaches.",
+  "authors": [
+    "Andreas Sochopoulos",
+    "Nikolay Malkin",
+    "Nikolaos Tsagkas",
+    "Joao Moura",
+    "Michael Gienger",
+    "Sethu Vijayakumar"
+  ],
+  "year": 2025,
+  "venue": "CoRL",
+  "doi": "",
+  "pdf_url": "https://openreview.net/pdf?id=Nt4LmgZ7v9"
+}

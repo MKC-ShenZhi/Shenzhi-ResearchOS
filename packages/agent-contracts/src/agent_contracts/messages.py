@@ -5,6 +5,7 @@ Add future block models to ContentBlock; transport envelopes stay unchanged.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -54,7 +55,39 @@ class ImageBlock(MessageModel):
         raise ValueError('image URL must be HTTP(S) or a root-relative resource path')
 
 
-ContentBlock = Annotated[MarkdownBlock | ImageBlock, Field(discriminator='type')]
+class PaperCard(MessageModel):
+    """Paper-only optional presentation data; IDs and links stay on the block/Web."""
+    authors: list[Annotated[str, Field(min_length=1, pattern=r'\S')]] | None = None
+    year: int | None = Field(default=None, ge=1000)
+    venue: str | None = Field(default=None, min_length=1, pattern=r'\S')
+    abstract: str | None = None
+
+    @field_validator('year')
+    @classmethod
+    def publication_year(cls, value: int | None) -> int | None:
+        if value is not None and value > datetime.now(timezone.utc).year + 1:
+            raise ValueError('publication year cannot exceed next year')
+        return value
+
+
+class KnowledgeEntityBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['knowledge_entity'] = 'knowledge_entity'
+    entity_type: Literal['paper', 'author', 'funding', 'topic']
+    entity_id: str = Field(min_length=1, pattern=r'\S')
+    title: str = Field(min_length=1, pattern=r'\S')
+    data: PaperCard | None = None
+    reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
+
+    @model_validator(mode='after')
+    def supported_data(self) -> KnowledgeEntityBlock:
+        # Reserve the entity discriminator, without inventing future data models.
+        if self.entity_type != 'paper' and self.data is not None:
+            raise ValueError('structured data is currently defined only for paper entities')
+        return self
+
+
+ContentBlock = Annotated[MarkdownBlock | ImageBlock | KnowledgeEntityBlock, Field(discriminator='type')]
 
 
 class Reference(MessageModel):
@@ -94,10 +127,10 @@ class AIMessage(MessageMetadata):
                 missing = set(citation_ids(block.content)) - references
                 if missing:
                     raise ValueError(f'unresolved citations: {sorted(missing)}')
-            elif isinstance(block, ImageBlock):
+            elif isinstance(block, (ImageBlock, KnowledgeEntityBlock)):
                 missing = set(block.reference_ids or []) - references
                 if missing:
-                    raise ValueError(f'unresolved image references: {sorted(missing)}')
+                    raise ValueError(f'unresolved {block.type} references: {sorted(missing)}')
         return self
 
 

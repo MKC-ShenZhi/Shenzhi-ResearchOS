@@ -93,6 +93,16 @@ test("reference presentation selects fields and omits unavailable optional metad
   assert.equal(REFERENCE_TYPE.webpage, "网页");
 });
 
+test("paper card references share first-use numbering with Markdown and images", () => {
+  const ids = citedReferenceIds([
+    { id: "m1", type: "markdown", content: "First [[cite:r1]]" },
+    { id: "p", type: "knowledge_entity", entity_type: "paper", entity_id: "paper:opaque", title: "Paper", reference_ids: ["r2", "r1", "r2"] },
+    { id: "i", type: "image", url: "/figure.png", reference_ids: ["r2"] },
+  ]);
+  assert.deepEqual(ids, ["r1", "r2"]);
+  assert.deepEqual(citationTargets(messageFixture().references, "test", ids).map((item) => [item.id, item.number]), [["r1", 1], ["r2", 2]]);
+});
+
 test("only safe external URLs become navigation targets; DOI links stay on doi.org", () => {
   for (const url of ["javascript:alert(1)", "data:text/html,x", "file:///secret", "//example.test", "https://user:secret@example.test/"]) {
     assert.equal(safeReferenceUrl(url), null);

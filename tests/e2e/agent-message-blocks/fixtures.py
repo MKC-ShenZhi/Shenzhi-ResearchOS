@@ -46,8 +46,9 @@ def backend_app():
     app.state.cases = {}
 
     async def seed(case):
-        session = await repo.create(OWNER, f'ImageBlock mock：{case}', {'mode': 'fast'})
-        await repo.start_turn(session.id, OWNER, '请展示 Transformer 架构图。', {
+        session = await repo.create(OWNER, f'Message Block mock：{case}', {'mode': 'fast'})
+        prompt = '请推荐一篇相关论文。' if case.startswith('paper') else '请展示 Transformer 架构图。'
+        await repo.start_turn(session.id, OWNER, prompt, {
             '_agent_protocol': 2, '_agent_owner_id': OWNER,
             'agent_task_id': 'task_' + case, 'agent_run_id': 'run_' + case,
         }, [])
@@ -78,11 +79,13 @@ def backend_app():
     async def preview():
         from fastapi.responses import HTMLResponse
         origin = os.environ['E2E_WEB_ORIGIN']
-        labels = {'image': '完整图片、说明和来源角标', 'no_caption': '无说明、无来源', 'broken': '图片加载失败占位'}
+        labels = {'image': '完整图片、说明和来源角标', 'no_caption': '无说明、无来源', 'broken': '图片加载失败占位',
+                  'paper': '完整论文卡片、引用和详情跳转',
+                  'paper_empty': '基础论文卡片（data 为空对象）'}
         links = ''.join(f'<li><a target="_blank" rel="noopener" href="{escape(origin)}/agents?session={identifier}">'
                         f'{escape(labels[case])}</a></li>' for case, identifier in app.state.cases.items() if case in labels)
-        return HTMLResponse('<!doctype html><meta charset="utf-8"><title>ImageBlock 联调预览</title>'
-                            '<h1>ImageBlock Mock → Backend → Web</h1><p>测试数据，不调用真实 Agent 或 LLM。</p>'
+        return HTMLResponse('<!doctype html><meta charset="utf-8"><title>Message Blocks 联调预览</title>'
+                            '<h1>Message Blocks Mock → Backend → Web</h1><p>测试数据，不调用真实 Agent 或 LLM。</p>'
                             f'<ul>{links}</ul><p>首次打开通过真实 Backend SSE 转发；刷新后读取 Backend 历史消息。</p>')
 
     return app
@@ -132,7 +135,7 @@ class Stack:
         env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(HERE), str(ROOT / 'apps/backend'),
                      str(ROOT / 'packages/agent-contracts/src')]), PYTHONDONTWRITEBYTECODE='1',
                    CHAT_DATABASE_URL='', AGENT_DATABASE_URL='', DATABASE_URL='',
-                   KNOWLEDGE_BASE_API_URL='', BACKGROUND_JOBS_ENABLED='false',
+                   KNOWLEDGE_BASE_API_URL=self.agent, BACKGROUND_JOBS_ENABLED='false',
                    AGENT_INTERNAL_URL=self.agent, E2E_AGENT_ORIGIN=self.agent, E2E_WEB_ORIGIN=self.web,
                    AGENT_SERVICE_TOKEN=TOKEN, AGENT_GATEWAY_TOKEN=TOKEN,
                    BACKEND_BFF_SECRET='e2e-blocks-bff-only', BUSINESS_BACKEND_URL=self.backend,
@@ -140,6 +143,12 @@ class Stack:
                    BETTER_AUTH_URL=self.web, BETTER_AUTH_TRUSTED_ORIGINS=self.web,
                    NEXT_DIST_DIR='.next-e2e-agent-message-blocks', NEXT_TSCONFIG_PATH='tsconfig.e2e.json',
                    ENVIRONMENT='development')
+        # Every upstream in this fixture is local. Do not inherit a developer's
+        # HTTP/SOCKS proxy (or require extra proxy packages for offline tests).
+        for key in list(env):
+            if key.lower() in {'http_proxy', 'https_proxy', 'all_proxy'}:
+                env.pop(key)
+        env['NO_PROXY'] = '127.0.0.1,localhost'
         try:
             for name, app, port in [('mock', 'mock_agent:app_factory', self.mock_port),
                                     ('backend', 'fixtures:backend_app', self.backend_port)]:
@@ -183,7 +192,7 @@ if __name__ == '__main__':
         cases = httpx.get(stack.backend + '/__e2e__/cases', trust_env=False).json()
         print(json.dumps({'logs': str(stack.logs), 'preview': stack.backend + '/__e2e__/preview', 'review': {
             case: stack.web + '/agents?session=' + session for case, session in cases.items()
-            if case in ('image', 'no_caption', 'broken')}}, ensure_ascii=False, indent=2), flush=True)
+            if case in ('image', 'no_caption', 'broken', 'paper', 'paper_empty')}}, ensure_ascii=False, indent=2), flush=True)
         try:
             while True:
                 time.sleep(1)

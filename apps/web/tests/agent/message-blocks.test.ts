@@ -60,6 +60,36 @@ test("image block start/end assemble without text deltas and reject Markdown del
   assert.deepEqual(state.message?.blocks, [image]);
 });
 
+test("paper cards validate strict nested fields, optional data and references", () => {
+  const message = messageFixture();
+  const card = { id: "paper", type: "knowledge_entity", entity_type: "paper",
+    entity_id: "paper:opaque/%2F?x=1", title: "Paper",
+    data: { authors: ["A", "B"], year: 2025, venue: "CoRL", abstract: "Summary" }, reference_ids: ["r2"] };
+  assert.deepEqual(parseAgentMessage({ ...message, blocks: [card] }).blocks, [card]);
+  for (const data of [undefined, null, {}]) {
+    const minimal = { ...card, data };
+    assert.deepEqual(parseAgentMessage({ ...message, blocks: [minimal] }).blocks, [minimal]);
+  }
+  for (const updates of [
+    { entity_id: " " }, { entity_id: 1 }, { title: "" }, { entity_type: "invented" },
+    { data: { authors: [""] } }, { data: { year: "2025" } }, { data: { year: true } },
+    { data: { year: 9999 } }, { data: { year: 999 } }, { data: { venue: " " } },
+    { data: { url: "https://example.org" } }, { data: { abstract: 42 } },
+    { reference_ids: ["missing"] }, { entity_type: "author", data: {} },
+  ]) assert.throws(() => parseAgentMessage({ ...message, blocks: [{ ...card, ...updates }] }), AgentMessageProtocolError);
+});
+
+test("paper cards assemble through ordinary whole-block events", () => {
+  const message = messageFixture();
+  const card = { id: "paper", type: "knowledge_entity", entity_type: "paper", entity_id: "paper:opaque", title: "Paper" };
+  let state = apply(initialMessageState(), messageEvents()[0]);
+  state = apply(state, { id: "1", event: "block_start", data: { message_id: message.id, block: card } });
+  state = apply(state, { id: "2", event: "block_end", data: { message_id: message.id, block_id: card.id } });
+  state = apply(state, { id: "3", event: "message_end", data: { message: { ...message, blocks: [card] } } });
+  assert.deepEqual(state.message?.blocks, [card]);
+  assert.equal(state.protocolError, null);
+});
+
 test("malformed snapshots and duplicate IDs are rejected; unknown blocks stay opaque", () => {
   const message = messageFixture();
   for (const payload of [

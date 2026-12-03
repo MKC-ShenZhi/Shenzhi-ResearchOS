@@ -2,7 +2,7 @@
 
 from .budgets import BudgetLimits, UsageReport
 from .events import PlatformEvent
-from .messages import AIMessage, ImageBlock, MarkdownBlock, MessageMetadata, Reference
+from .messages import AIMessage, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, MessageMetadata, PaperCard, Reference
 from .knowledge import (
     KnowledgeGraphEdgeWire, KnowledgeGraphNodeWire, KnowledgeGraphQueryWire,
     KnowledgePaperDetailWire, KnowledgePaperGraphWire, KnowledgePaperResultWire,
@@ -23,7 +23,7 @@ from .wire import (
 )
 
 __all__ = [
-    'AIMessage', 'ImageBlock', 'MarkdownBlock', 'MessageMetadata', 'Reference',
+    'AIMessage', 'ImageBlock', 'KnowledgeEntityBlock', 'MarkdownBlock', 'MessageMetadata', 'PaperCard', 'Reference',
     'BudgetLimits', 'ExecutionReport', 'PlatformEvent', 'RunRequest',
     'RunRecord', 'RunStatus', 'TaskRecord', 'TaskStatus', 'TaskSubmission', 'UsageReport',
     'BudgetLimitsWire', 'ExecutionReportWire', 'PlatformEventWire', 'RunRecordWire',

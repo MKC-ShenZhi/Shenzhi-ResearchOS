@@ -1,13 +1,17 @@
-import { isImageBlock, type ContentBlock } from "../../../clients/backend/agent-message";
+import { isImageBlock, isKnowledgeEntityBlock, type ContentBlock } from "../../../clients/backend/agent-message";
 import type { CitationTarget } from "./citation-markers";
 import { MarkdownBlock } from "./blocks/markdown-block";
 import { ImageBlock } from "./blocks/image-block";
+import { KnowledgeEntityBlock } from "./blocks/knowledge-entity-block";
 
 export function BlockRenderer({ block, citations, isStreaming = false }: {
   block: ContentBlock | { id: string; type: string };
   citations: readonly CitationTarget[]; isStreaming?: boolean;
 }) {
   switch (block.type) {
+    case "knowledge_entity":
+      if (isKnowledgeEntityBlock(block)) return <KnowledgeEntityBlock block={block} citations={citations} />;
+      break;
     case "image":
       if (isImageBlock(block)) return <ImageBlock key={block.url} block={block} citations={citations} />;
       break;

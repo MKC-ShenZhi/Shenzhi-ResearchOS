@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 
@@ -14,12 +15,41 @@ from fastapi.responses import FileResponse
 
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
-CASES = ('image', 'no_caption', 'broken', 'unsafe_url', 'missing_reference', 'duplicate_block')
+CASES = ('image', 'no_caption', 'broken', 'unsafe_url', 'missing_reference', 'duplicate_block',
+         'paper', 'paper_empty', 'paper_invalid_data', 'paper_missing_reference', 'paper_invalid_year')
 ASSET = Path(__file__).parent / 'assets' / 'transformer-architecture.png'
+ENTITY_ASSETS = ASSET.parent / 'KnowledgeEntity'
+PAPER_CARD = json.loads((ENTITY_ASSETS / 'paper-card.json').read_text(encoding='utf-8'))
+PAPER_DETAIL = json.loads((ENTITY_ASSETS / 'paper-detail.json').read_text(encoding='utf-8'))
 NOW = '2026-12-03T00:00:00+00:00'
 
 
+def paper_fixture(case):
+    card = deepcopy(PAPER_CARD)
+    references = [dict(id='paper_ref', type='paper', title=card['title'], entity_id=card['entity_id'],
+                       url=PAPER_DETAIL.get('pdf_url') or PAPER_DETAIL.get('pdfUrl'),
+                       authors=card['data']['authors'], year=card['data']['year'], venue=card['data']['venue']),
+                  dict(id='intro_ref', type='webpage', title='背景资料', url='https://example.org/background')]
+    blocks = [{'id': 'intro', 'type': 'markdown', 'content': '推荐进一步阅读以下论文。[[cite:intro_ref]]'}, card,
+              {'id': 'outro', 'type': 'markdown', 'content': '这篇论文与正文中的引用共享编号。[[cite:paper_ref]]'}]
+    if case == 'paper_empty':
+        card.pop('reference_ids')
+        card['data'] = {}
+        blocks, references = [card], []
+    elif case == 'paper_invalid_data':
+        card['data']['unknown_field'] = 'must be rejected'
+    elif case == 'paper_missing_reference':
+        card['reference_ids'] = ['missing']
+    elif case == 'paper_invalid_year':
+        card['data']['year'] = 9999
+    return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0,
+                schema_version=1, metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'},
+                blocks=blocks, references=references)
+
+
 def message_fixture(case='image', origin=None):
+    if case.startswith('paper'):
+        return paper_fixture(case)
     origin = origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101')
     image = {'id': 'image_transformer', 'type': 'image',
              'url': origin + '/__e2e__/assets/transformer-architecture.png',
@@ -70,7 +100,7 @@ def app_factory():
 
     @app.middleware('http')
     async def count_calls(request, call_next):
-        if request.url.path.startswith('/internal/v2/'):
+        if request.url.path.startswith('/internal/v2/') or request.url.path == '/api/kg/paper':
             calls[request.url.path] += 1
         return await call_next(request)
 
@@ -95,6 +125,14 @@ def app_factory():
     @app.get('/__e2e__/assets/transformer-architecture.png')
     def image():
         return FileResponse(ASSET, media_type='image/png')
+
+    @app.get('/api/kg/paper')
+    def paper(paperId: str):
+        # Recorded real ID/detail. Exercise production Knowledge routing/adapters
+        # without requiring the external knowledge service during ordinary E2E.
+        if paperId != PAPER_DETAIL['paper_id']:
+            raise HTTPException(404)
+        return deepcopy(PAPER_DETAIL)
 
     @app.get('/internal/v2/config', dependencies=[Depends(authenticate)])
     def config():

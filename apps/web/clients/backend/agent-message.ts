@@ -31,6 +31,25 @@ export const imageBlockSchema = z.object({
   reference_ids: z.array(identifier.regex(/^[A-Za-z0-9_.:-]+$/)).nullable().optional(),
 }).strict();
 
+const nonBlank = identifier.refine((value) => /\S/u.test(value));
+export const paperCardSchema = z.object({
+  authors: z.array(nonBlank).nullable().optional(),
+  year: z.number().int().min(1000).refine((value) => value <= new Date().getUTCFullYear() + 1).nullable().optional(),
+  venue: nonBlank.nullable().optional(),
+  abstract: z.string().nullable().optional(),
+}).strict();
+
+export const knowledgeEntityBlockSchema = z.object({
+  id: nonBlank,
+  type: z.literal("knowledge_entity"),
+  entity_type: z.enum(["paper", "author", "funding", "topic"]),
+  entity_id: nonBlank,
+  title: nonBlank,
+  data: paperCardSchema.nullable().optional(),
+  reference_ids: z.array(identifier.regex(/^[A-Za-z0-9_.:-]+$/)).nullable().optional(),
+}).strict().refine((block) => block.entity_type === "paper" || block.data == null,
+  "Structured data is currently defined only for paper entities");
+
 export const referenceSchema = z.object({
   id: identifier.regex(/^[A-Za-z0-9_.:-]+$/),
   type: z.enum(["paper", "author", "institution", "webpage", "dataset", "funding"]),
@@ -46,9 +65,9 @@ export const referenceSchema = z.object({
 // Preserve future blocks as opaque data so the dispatcher can show a fallback.
 // A malformed known block must fail validation rather than entering the fallback.
 const unknownBlockSchema = z.object({
-  id: identifier, type: identifier.refine((value) => !["markdown", "image"].includes(value)),
+  id: identifier, type: identifier.refine((value) => !["markdown", "image", "knowledge_entity"].includes(value)),
 }).catchall(z.unknown());
-const blockSchema = z.union([markdownBlockSchema, imageBlockSchema, unknownBlockSchema]);
+const blockSchema = z.union([markdownBlockSchema, imageBlockSchema, knowledgeEntityBlockSchema, unknownBlockSchema]);
 export const agentMessageSchema = z.object({
   id: identifier,
   role: z.literal("assistant"),
@@ -67,9 +86,9 @@ export const agentMessageSchema = z.object({
   }
   const ids = new Set(message.references.map((reference) => reference.id));
   for (const block of message.blocks) {
-    if (block.type === "image" && Array.isArray(block.reference_ids)) {
+    if ((block.type === "image" || block.type === "knowledge_entity") && Array.isArray(block.reference_ids)) {
       for (const id of block.reference_ids ?? []) {
-        if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved image reference" });
+        if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved block reference" });
       }
     }
     if (block.type !== "markdown" || typeof block.content !== "string") continue;
@@ -82,6 +101,8 @@ export const agentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 export type MarkdownBlock = z.infer<typeof markdownBlockSchema>;
 export type ImageBlock = z.infer<typeof imageBlockSchema>;
+export type KnowledgeEntityBlock = z.infer<typeof knowledgeEntityBlockSchema>;
+export type PaperCard = z.infer<typeof paperCardSchema>;
 export type ContentBlock = AgentMessage["blocks"][number];
 export type Reference = z.infer<typeof referenceSchema>;
 
@@ -91,6 +112,10 @@ export function isMarkdownBlock(block: ContentBlock): block is MarkdownBlock {
 
 export function isImageBlock(block: ContentBlock): block is ImageBlock {
   return block.type === "image" && typeof block.url === "string";
+}
+
+export function isKnowledgeEntityBlock(block: ContentBlock): block is KnowledgeEntityBlock {
+  return block.type === "knowledge_entity" && typeof block.entity_id === "string" && typeof block.title === "string";
 }
 
 // API v2 adds its own version at the event envelope, outside the AIMessage.

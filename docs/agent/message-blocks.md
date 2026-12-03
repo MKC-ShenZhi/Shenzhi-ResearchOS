@@ -1,10 +1,10 @@
 # Agent 结构化消息 V1
 
-当前定义 Message Metadata、MarkdownBlock、ImageBlock、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。Block 协议由 Backend 校验，Web 选择字段展示；Agent 的具体字段生成适配与这条消费者链路独立。
+当前定义 Message Metadata、MarkdownBlock、ImageBlock、KnowledgeEntityBlock（PaperCard）、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。Block 协议由 Backend 校验，Web 选择字段展示；Agent 的具体字段生成适配与这条消费者链路独立。
 
-Backend 已接入消息传输、存储和历史读取；实现与部署迁移见 [会话持久化](session-persistence.md#结构化消息投影)。ImageBlock 沿用同一 JSON 快照字段，无需新增数据库迁移。其余 Block 类型尚未定义。
+Backend 已接入消息传输、存储和历史读取；实现与部署迁移见 [会话持久化](session-persistence.md#结构化消息投影)。ImageBlock 和 KnowledgeEntityBlock 沿用同一 JSON 快照字段，无需新增数据库迁移。其余 Block 类型尚未定义。
 
-Web Client、SSE 事件分发、会话状态及 Markdown/Image Block 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
+Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
 
 ## 代码职责
 
@@ -25,6 +25,9 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image Block 和引用�
 | `apps/web/features/agent-chat/components/block-renderer.tsx` | Block 类型分发与未知类型降级 |
 | `apps/web/features/agent-chat/components/blocks/markdown-block.tsx` | MarkdownBlock 协议到正文 Renderer 的适配 |
 | `apps/web/features/agent-chat/components/blocks/image-block.tsx` | 原始比例图片、说明、来源角标和失败占位 |
+| `apps/web/features/agent-chat/components/blocks/knowledge-entity-block.tsx` | 实体类型分发，当前渲染 paper，其他实体安全占位 |
+| `apps/web/features/agent-chat/components/blocks/entities/paper-entity-card.tsx` | 论文卡片展示字段和 paperHref 导航 |
+| `apps/web/features/agent-chat/components/reference-markers.tsx` | 图片及实体卡片共用来源角标 |
 | `apps/web/features/agent-chat/components/streamdown-renderer.tsx` | 流式 Markdown、公式、代码及引用角标渲染 |
 | `apps/web/features/agent-chat/components/references-renderer.tsx` | 独立来源列表和来源跳转 |
 | `apps/web/features/agent-chat/components/citation-markers.ts` / `message-presentation.ts` | 引用 AST 转换、编号、展示字段与安全链接规则 |
@@ -57,6 +60,10 @@ Provider 的 `AssistantMessage` 是模型上下文与工具往返 transcript；`
 ImageBlock 字段为必填 `id/type=image/url`，可选 `alt/caption/reference_ids`。ID 非空且消息内唯一；URL 接受无凭证的 HTTP(S) 地址或站内根相对资源路径，拒绝协议相对地址、脚本/data/file 协议、空白/控制字符和反斜杠。校验不发起图片请求，资源不可达由浏览器占位处理。每个 reference_ids 必须在最终消息的 References 中存在；Backend 复用共享契约，不复制校验模型，也不改写字段。
 
 图片通过一次完整 block_start 加 block_end 传输，不使用 block_delta。Web 的已知 image 载荷无效时必须拒绝，不能绕过校验进入未知 Block 降级。未知的未来类型仍保留原有安全占位。
+
+KnowledgeEntityBlock 必填 `id/type=knowledge_entity/entity_type/entity_id/title`，ID 和标题必须含非空白字符，实体 ID 为不透明字符串。entity_type 预留 paper、author、funding、topic；当前只定义 paper 的 data（共享模型 PaperCard），其他实体暂不接受非 null 的 data、不实现卡片。data 可省略、为 null 或空对象，均允许基础论文卡片；不允许未知附加字段。PaperCard 可选 authors（每项非空白）、year（严格整数，1000 至 UTC 当前年份加 1，允许预发表）、venue（非空白）、abstract（字符串）；可选字段接受 null。字段校验不修改原始值。
+
+KnowledgeEntityBlock.reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
 
 来源处理区分“候选池”和“实际引用列表”：工具返回资料时，程序预注册候选来源；模型在正文里明确选择已有 ID；只有实际引用的条目进入 AIMessage.references。预注册不表示把全部搜索结果展示成参考文献。
 
@@ -122,11 +129,13 @@ Feature 在每个助手 Turn 的 `structured` 中保存 `AgentMessageState`，�
 
 `MarkdownBlock` 将 content 交给局部 `StreamdownRenderer`；当前打开的块随 SSE 增量以 streaming 模式渲染，已闭合块和历史使用 static。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。思考和工具过程保留；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
 
-MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock.reference_ids 的首次出现顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
+MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock/KnowledgeEntityBlock.reference_ids 的首次出现顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
 
 图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标链接到本消息的 References；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
 
 `ReferencesRenderer` 展示 title、中文 type、已有作者、年份、venue、DOI 与来源链接。超过两位作者显示第一作者加 et al.，悬停可查看完整列表；缺少作者时可显示来源域名，不补造作者。可选字段缺失时省略对应元素。
+
+PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem，内边距 12px，字段间距 6px；标题 14px，元信息和摘要 12px，详情入口不再占独立分隔栏。顶部显示「论文」，随后为加粗标题及引用角标、作者 · venue · 年份、最多三行摘要、底部「查看论文详情」。标题和详情入口均调用现有 paperHref(entity_id)，不将 ID 转数字或自行拼接地址；引用角标独立链接到本消息底部来源，不嵌套在标题链接内。缺失/空的可选信息不显示占位；作者超过两人显示首位作者加 et al.，完整作者作为悬停说明。实体内部 ID 和 data 容器不直接展示。
 
 来源标题和主跳转入口按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 字段仍保留独立的原始来源入口。正文角标继续定位到本消息的来源条目。
 

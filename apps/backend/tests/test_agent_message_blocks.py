@@ -392,3 +392,19 @@ class ImageMessageValidationTests(unittest.TestCase):
                 copy_message({**make_message(), 'blocks': [{**image, **updates}]})
         with self.assertRaises(ValidationError):
             copy_message({**make_message(), 'blocks': [image, image]})
+
+
+class KnowledgeEntityValidationTests(unittest.TestCase):
+    def test_backend_shared_contract_preserves_paper_card(self):
+        card = {'id': 'paper', 'type': 'knowledge_entity', 'entity_type': 'paper',
+                'entity_id': 'paper:opaque/%2F?x=1', 'title': 'Paper',
+                'data': {'authors': ['Author'], 'year': 2025, 'venue': 'CoRL', 'abstract': 'Summary'},
+                'reference_ids': ['r2']}
+        message = {**make_message(), 'blocks': [card]}
+        self.assertEqual(copy_message(message), message)
+        for updates in ({'entity_id': 3}, {'title': ' '}, {'data': {'unknown': 1}},
+                        {'data': {'year': 9999}}, {'reference_ids': ['missing']}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**card, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**message, 'blocks': [card, card]})

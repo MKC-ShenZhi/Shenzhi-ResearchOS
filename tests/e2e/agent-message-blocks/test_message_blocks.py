@@ -15,7 +15,7 @@ import httpx
 from websockets.sync.client import connect
 
 from fixtures import Stack, free_port
-from mock_agent import ASSET, message_fixture
+from mock_agent import ASSET, PAPER_CARD, message_fixture
 
 
 def sse_events(text):
@@ -76,7 +76,8 @@ class Browser:
     def evaluate(self, expression):
         result = self.command('Runtime.evaluate', {'expression': expression, 'returnByValue': True, 'awaitPromise': True})
         if result.get('exceptionDetails'):
-            raise RuntimeError(result['exceptionDetails'].get('text'))
+            details = result['exceptionDetails']
+            raise RuntimeError(details.get('exception', {}).get('description') or details.get('text'))
         return result['result'].get('value')
 
     def wait(self, expression, timeout=120):
@@ -148,7 +149,8 @@ class ImageMessageE2E(unittest.TestCase):
         self.assertGreater(requests['/internal/v2/runs/run_image'], 0)
 
     def test_backend_rejects_invalid_image_snapshots(self):
-        for case in ('unsafe_url', 'missing_reference', 'duplicate_block'):
+        for case in ('unsafe_url', 'missing_reference', 'duplicate_block',
+                     'paper_invalid_data', 'paper_missing_reference', 'paper_invalid_year'):
             with self.subTest(case=case):
                 session = self.fresh(case)['session_id']
                 events = self.stream(session)
@@ -192,6 +194,62 @@ class ImageMessageE2E(unittest.TestCase):
                 preview = self.fresh(case)
                 browser.command('Page.navigate', {'url': self.stack.web + preview['path']})
                 browser.wait(condition)
+
+    def test_paper_http_sse_history_and_backend_validation(self):
+        for case in ('paper', 'paper_empty'):
+            with self.subTest(case=case):
+                session = self.fresh(case)['session_id']
+                expected = message_fixture(case)
+                events = self.stream(session)
+                self.assertEqual(next(data['message'] for _, name, data in events if name == 'message_end'), expected)
+                self.assertEqual(events[-1][2]['message'], expected)
+                history = self.client.get(f'/api/v2/agent/sessions/{session}').json()['data']
+                self.assertEqual(history['turns'][0]['message'], expected)
+                cards = [data['block'] for _, name, data in events
+                         if name == 'block_start' and data['block']['type'] == 'knowledge_entity']
+                self.assertEqual(cards, [next(block for block in expected['blocks'] if block['type'] == 'knowledge_entity')])
+
+    def test_real_web_paper_card_citations_empty_history_and_detail_navigation(self):
+        selector = 'section[aria-label="论文卡片"]'
+        with Browser(self.stack.logs) as browser:
+            session = self.fresh('paper')
+            browser.command('Page.navigate', {'url': self.stack.web + session['path']})
+            browser.wait(f"document.querySelector('{selector} h3 sup a')")
+            result = browser.evaluate('''(() => {
+                const card=document.querySelector('section[aria-label="论文卡片"]');
+                const citation=card.querySelector('h3 sup a');
+                return {title:card.querySelector('h3 > a').innerText, number:citation.innerText,
+                    target:document.getElementById(citation.hash.slice(1))?.innerText,
+                    hrefs:[...card.querySelectorAll('a:not(sup a)')].map(a=>a.pathname),
+                    metadata:card.querySelector('p').innerText,
+                    clamp:getComputedStyle(card.querySelector('p.line-clamp-3')).webkitLineClamp,
+                    hidden:!card.innerText.includes('paper:') && !card.innerText.includes('knowledge_paper')};
+            })()''')
+            self.assertEqual(result['title'], PAPER_CARD['title'])
+            self.assertEqual(result['number'], '2')  # Markdown used intro_ref first.
+            self.assertIn(PAPER_CARD['title'], result['target'])
+            self.assertEqual(len(set(result['hrefs'])), 1)
+            self.assertIn('CoRL', result['metadata'])
+            self.assertIn('2025', result['metadata'])
+            self.assertEqual(result['clamp'], '3')
+            self.assertTrue(result['hidden'])
+            browser.evaluate(f"document.querySelector('{selector} h3 sup a').click()")
+            self.assertTrue(browser.evaluate("location.hash.includes('reference-2')"))
+            browser.evaluate('window.__blockBeforeReload = true')
+            browser.command('Page.reload')
+            browser.wait(f"!window.__blockBeforeReload && document.querySelector('{selector} h3 sup a')?.innerText === '2'")
+            # Navigate using the actual card entry, not a synthetic URL.
+            browser.evaluate(f"[...document.querySelectorAll('{selector} a')].find(a=>a.innerText.includes('查看论文详情')).click()")
+            browser.wait("location.pathname.startsWith('/papers/') && document.querySelector('h1')?.innerText.includes('Fast Flow-based')")
+            self.assertEqual(browser.evaluate('decodeURIComponent(location.pathname.slice(8))'), PAPER_CARD['entity_id'])
+            calls = httpx.get(self.stack.agent + '/__e2e__/requests', trust_env=False).json()
+            self.assertGreater(calls.get('/api/kg/paper', 0), 0)
+            session = self.fresh('paper_empty')
+            browser.command('Page.navigate', {'url': self.stack.web + session['path']})
+            browser.wait(f"document.querySelector('{selector} h3 > a')")
+            self.assertFalse(browser.evaluate(f"document.querySelector('{selector} p, {selector} sup') !== null"))
+            browser.evaluate(f"document.querySelector('{selector} h3 > a').click()")
+            browser.wait("location.pathname.startsWith('/papers/') && document.querySelector('h1')?.innerText.includes('Fast Flow-based')")
 
 
 if __name__ == '__main__':
