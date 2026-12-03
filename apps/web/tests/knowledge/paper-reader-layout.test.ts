@@ -83,6 +83,9 @@ test("作者头像使用真实可用数据或姓名首字占位", () => {
   assert.match(authors, /authors\.length/);
   assert.match(infoPanel, /PaperAuthors authors=\{paper\.authors\}/);
   assert.match(abstractView, /PaperAuthors authors=\{paper\.authors\}/);
+  assert.match(authors, /scholarHref\(/);
+  assert.match(authors, /<Link[\s\S]*?href=\{scholarHref\(/);
+  assert.match(authors, /matches\.length === 1/);
 });
 
 test("引用入口切换论文信息标签并定位到 DOI 与引用区", () => {

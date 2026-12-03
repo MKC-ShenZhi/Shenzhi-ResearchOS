@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { fetchAgentConfig, streamAgentRun } from "@/clients/backend/agent";
 import type { PaperSelectionContext } from "./paper-agent";
-import { buildPaperTranslationPrompt, paperTranslationCacheKey, paperTranslationErrorMessage, paperTranslationRunRequest, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
+import { buildPaperTranslationPrompt, normalizePaperTranslationText, paperTranslationCacheKey, paperTranslationErrorMessage, paperTranslationRunRequest, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
 
 type TranslationInput = { sourceText: string; targetLanguage: string; source: "selection" | "abstract"; selection?: PaperSelectionContext };
 const LANGUAGE_KEY = "paper-reading-target-language";
@@ -93,13 +93,13 @@ export function usePaperTranslation(paperId: string) {
       const model = await ensureTranslationModel();
       if (abortRef.current !== controller || controller.signal.aborted) return;
       await streamAgentRun(paperTranslationRunRequest(sourceText, language, model, input.selection), {
-        onDelta: (delta) => { if (abortRef.current !== controller || controller.signal.aborted) return; streamed += delta; setStatus("streaming"); setResultEntry({ paperId, result: { sourceText, translatedText: streamed, targetLanguage: language, selection: input.selection, source: input.source } }); },
+        onDelta: (delta) => { if (abortRef.current !== controller || controller.signal.aborted) return; streamed += delta; setStatus("streaming"); setResultEntry({ paperId, result: { sourceText, translatedText: normalizePaperTranslationText(streamed), targetLanguage: language, selection: input.selection, source: input.source } }); },
         onMeta: () => {},
         onToolCall: () => {},
         onToolEnd: () => {},
         onResult: (response) => {
           if (abortRef.current !== controller || controller.signal.aborted) return;
-          const translatedText = response.final_text?.trim() || (response.status === "done" ? streamed.trim() : "");
+          const translatedText = normalizePaperTranslationText(response.final_text?.trim() || (response.status === "done" ? streamed.trim() : ""));
           if (response.status !== "done" || !translatedText) {
             setResultEntry(null);
             setStatus("error");

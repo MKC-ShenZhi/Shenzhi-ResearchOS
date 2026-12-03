@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createPaperReadTracker } from "../../features/papers/[id]/paper-audio-guide";
+import { normalizePaperTranslationText } from "../../features/papers/[id]/paper-translation";
 
 const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
 const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
@@ -37,6 +38,11 @@ test("翻译缓存命中之前先中止并清空旧请求", () => {
   const cacheLookup = translationHook.indexOf("const cached = cacheRef.current.get(key)");
   const abortPrevious = translationHook.indexOf("abortRef.current?.abort()", translationHook.indexOf("const translate ="));
   assert.ok(abortPrevious >= 0 && abortPrevious < cacheLookup);
+});
+
+test("摘要译文会移除模型添加的翻译说明前言", () => {
+  const raw = "我将这段论文原文翻译成中文（简体），只做翻译，不总结、不解释。\n\n——\n\n我们将遮挡推理识别为 3D 布局条件生成中的一个基础但长期被忽视的方面。";
+  assert.equal(normalizePaperTranslationText(raw), "我们将遮挡推理识别为 3D 布局条件生成中的一个基础但长期被忽视的方面。");
 });
 
 test("PDF 浮卡和论文助手共用可访问的胶囊语言选择器", () => {
