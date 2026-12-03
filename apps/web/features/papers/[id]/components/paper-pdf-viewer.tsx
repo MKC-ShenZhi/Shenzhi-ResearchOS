@@ -207,6 +207,7 @@ export function PaperPdfViewer({
               onAskAI={onAskAISelection}
               onTranslate={onTranslateSelection}
               targetSelection={targetSelection}
+              translationSelection={translationSelection}
               onSelectionLocated={onSelectionLocated}
             />
           )}

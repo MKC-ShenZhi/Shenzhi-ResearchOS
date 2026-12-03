@@ -54,6 +54,7 @@ const PdfPageFrame = memo(function PdfPageFrame({
   inputRef,
   onRenderSuccess,
   onTextLayerReady,
+  translationSelection,
 }: {
   pageNumber: number;
   width: number;
@@ -61,6 +62,7 @@ const PdfPageFrame = memo(function PdfPageFrame({
   inputRef?: RefObject<HTMLDivElement | null>;
   onRenderSuccess: (pageNumber: number) => void;
   onTextLayerReady: (pageNumber: number) => void;
+  translationSelection: PaperSelectionContext | null;
 }) {
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -167,6 +169,9 @@ const PdfPageFrame = memo(function PdfPageFrame({
         onRenderTextLayerSuccess={handleTextLayerReady}
       />}
       <canvas ref={snapshotRef} hidden aria-hidden="true" className="pdf-viewer-snapshot" />
+      {translationSelection?.pageNumber === pageNumber && translationSelection.anchor.rects.map((rect, index) => (
+        <span key={index} aria-hidden="true" className="pointer-events-none absolute z-[3] border-b-[3px] border-primary" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }} />
+      ))}
       {isNearViewport && dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
     </div>
   );
@@ -187,6 +192,7 @@ export function PdfDocumentView({
   onAskAI,
   onTranslate,
   targetSelection,
+  translationSelection,
   onSelectionLocated,
 }: {
   file: string;
@@ -203,6 +209,7 @@ export function PdfDocumentView({
   onAskAI?: (selection: PaperSelectionContext) => void;
   onTranslate?: (selection: PaperSelectionContext) => void;
   targetSelection: PaperSelectionContext | null;
+  translationSelection: PaperSelectionContext | null;
   onSelectionLocated: () => void;
 }) {
   const [renderCount, setRenderCount] = useState(() => (
@@ -515,6 +522,7 @@ export function PdfDocumentView({
             inputRef={pageNumber === numPages ? lastPageRef : undefined}
             onRenderSuccess={handlePageRenderSuccess}
             onTextLayerReady={handleTextPageReady}
+            translationSelection={translationSelection}
           />
         ))}
         {numPages !== null && renderCount < numPages && (

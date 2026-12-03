@@ -53,21 +53,28 @@ export function PaperTranslationPopover({
     const anchor = selection.anchor.rects[0];
     const cardRect = card.getBoundingClientRect();
     const gutter = 12;
-    let left = pinned
-      ? bounds.right - cardRect.width - gutter
-      : pageRect && anchor
-        ? pageRect.left + anchor.x * pageRect.width
-        : bounds.left + gutter;
-    let top = pinned
-      ? bounds.top + gutter
-      : pageRect && anchor
-        ? pageRect.top + (anchor.y + anchor.height) * pageRect.height + gutter
-        : bounds.top + gutter;
-    if (!pinned && top + cardRect.height > bounds.bottom - gutter && pageRect && anchor) {
-      top = pageRect.top + anchor.y * pageRect.height - cardRect.height - gutter;
-    }
+    const selectionRects = pageRect ? selection.anchor.rects.map((rect) => ({
+      left: pageRect.left + rect.x * pageRect.width,
+      right: pageRect.left + (rect.x + rect.width) * pageRect.width,
+      top: pageRect.top + rect.y * pageRect.height,
+      bottom: pageRect.top + (rect.y + rect.height) * pageRect.height,
+    })) : [];
+    const selectionRight = selectionRects.length ? Math.max(...selectionRects.map((rect) => rect.right)) : bounds.left;
+    const selectionLeft = selectionRects.length ? Math.min(...selectionRects.map((rect) => rect.left)) : bounds.left;
+    const right = selectionRight + gutter;
+    const leftSide = selectionLeft - cardRect.width - gutter;
+    const hasRight = right + cardRect.width <= bounds.right - gutter;
+    const hasLeft = leftSide >= bounds.left + gutter;
+    const sideBySide = !pinned && (hasRight || hasLeft);
+    let left = pinned ? bounds.right - cardRect.width - gutter : hasRight ? right : hasLeft ? leftSide : bounds.right - cardRect.width - gutter;
+    let top = pinned ? bounds.top + gutter : sideBySide && selectionRects.length
+      ? Math.min(...selectionRects.map((rect) => rect.top))
+      : bounds.bottom - cardRect.height - gutter;
     left = clamp(left, bounds.left + gutter, bounds.right - cardRect.width - gutter);
     top = clamp(top, bounds.top + gutter, bounds.bottom - cardRect.height - gutter);
+    if (!pinned && selectionRects.some((rect) => left < rect.right + gutter && left + cardRect.width > rect.left - gutter && top < rect.bottom + gutter && top + cardRect.height > rect.top - gutter)) {
+      top = clamp(Math.max(...selectionRects.map((rect) => rect.bottom)) + gutter, bounds.top + gutter, bounds.bottom - cardRect.height - gutter);
+    }
     setPosition({ left, top });
   }, [pinned, readerRef, selection]);
 
@@ -120,7 +127,7 @@ export function PaperTranslationPopover({
       role="dialog"
       aria-label="选段译文"
       data-paper-translation-popover="true"
-      className="fixed z-[80] w-[min(24rem,calc(100vw-24px))] max-h-[min(70vh,34rem)] overflow-y-auto rounded-xl border border-line bg-card p-3 text-ink shadow-pop"
+      className="fixed z-[80] w-[min(24rem,calc(100vw-24px))] max-h-[min(55vh,26rem)] overflow-y-auto rounded-xl border border-line bg-card p-3 text-ink shadow-pop"
       style={{ left: position?.left ?? -10_000, top: position?.top ?? -10_000, visibility: position ? "visible" : "hidden" }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
