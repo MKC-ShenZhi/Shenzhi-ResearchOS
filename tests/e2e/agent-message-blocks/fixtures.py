@@ -48,9 +48,10 @@ def backend_app():
     async def seed(case):
         scenario = SCENARIOS[case]
         session = await repo.create(OWNER, scenario['title'], {'mode': 'fast'})
+        suffix = case + ('__' + session.id if case.startswith('file') else '')
         await repo.start_turn(session.id, OWNER, scenario['prompt'], {
             '_agent_protocol': 2, '_agent_owner_id': OWNER,
-            'agent_task_id': 'task_' + case, 'agent_run_id': 'run_' + case,
+            'agent_task_id': 'task_' + suffix, 'agent_run_id': 'run_' + suffix,
         }, [])
         app.state.cases[case] = session.id
         return {'session_id': session.id, 'path': '/agents?session=' + session.id}
@@ -95,7 +96,7 @@ def free_port():
 
 
 class Stack:
-    def __init__(self, *, mock_port=0, backend_port=0, web_port=0, web=True, stop_requested=None):
+    def __init__(self, *, mock_port=0, backend_port=0, web_port=0, web=True, stop_requested=None, isolated_web=True):
         self.mock_port = mock_port or free_port()
         self.backend_port = backend_port or free_port()
         self.web_port = web_port or free_port()
@@ -109,6 +110,8 @@ class Stack:
         self.names = []
         self.handles = []
         self.stop_requested = stop_requested or (lambda: False)
+        self.isolated_web = isolated_web
+        self.web_tsconfig = None
 
     def spawn(self, name, command, cwd, env):
         handle = (self.logs / f'{name}.log').open('w', encoding='utf-8')
@@ -157,6 +160,16 @@ class Stack:
                    BETTER_AUTH_URL=self.web, BETTER_AUTH_TRUSTED_ORIGINS=self.web,
                    NEXT_DIST_DIR='.next-e2e-agent-message-blocks', NEXT_TSCONFIG_PATH='tsconfig.e2e.json',
                    ENVIRONMENT='development')
+        if self.with_web and self.isolated_web:
+            # Automated runs must not share Next's dev lock/type writes with a
+            # user's manual preview. Reuse this same stack with isolated caches.
+            relative = Path('.next-e2e-agent-message-blocks') / self.logs.name
+            # Turbopack ignores distDir contents when resolving source configs.
+            # Keep this one temporary config in the Web root, not inside distDir.
+            config = ROOT / 'apps/web' / f'tsconfig.e2e-{self.logs.name}.json'
+            config.write_text(json.dumps({'extends': './tsconfig.e2e.json'}), encoding='utf-8')
+            self.web_tsconfig = config
+            env.update(NEXT_DIST_DIR=relative.as_posix(), NEXT_TSCONFIG_PATH=config.name)
         # Every upstream in this fixture is local. Do not inherit a developer's
         # HTTP/SOCKS proxy (or require extra proxy packages for offline tests).
         for key in list(env):
@@ -188,6 +201,9 @@ class Stack:
         finally:
             for handle in self.handles:
                 handle.close()
+            config = getattr(self, 'web_tsconfig', None)
+            if config is not None and config.parent.resolve() == (ROOT / 'apps/web').resolve():
+                config.unlink(missing_ok=True)  # Only this run's single temporary file.
         # Keep logs and browser profiles for inspection; never recursively delete.
 
 
@@ -207,6 +223,7 @@ if __name__ == '__main__':
             with (PreviewControl(ROOT) if os.name == 'nt' else nullcontext()) as control:
                 print('Mock preview starting...', flush=True)
                 with Stack(mock_port=args.mock_port, backend_port=args.backend_port, web_port=args.web_port,
+                           isolated_web=False,
                            stop_requested=control.requested if control else None) as stack:
                     cases = httpx.get(stack.backend + '/__e2e__/cases', trust_env=False).json()
                     print(json.dumps({'logs': str(stack.logs), 'preview': stack.backend + '/__e2e__/preview', 'review': {

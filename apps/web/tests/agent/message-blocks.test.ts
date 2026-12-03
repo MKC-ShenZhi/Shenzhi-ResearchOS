@@ -6,6 +6,7 @@ import {
 } from "../../features/agent-chat/message-state";
 import { initialPaperAgentState, paperAgentReducer } from "../../features/papers/[id]/paper-agent";
 import { messageEvents, messageFixture, type MockMessageEvent } from "./message-fixtures";
+import { filePresentation } from "../../features/agent-chat/components/blocks/file-presentation";
 
 function apply(state: AgentMessageState, event: MockMessageEvent): AgentMessageState {
   const parsed = parseAgentMessageEvent({ ...event, data: JSON.stringify(event.data) });
@@ -29,6 +30,42 @@ test("message protocol preserves Markdown, metadata, nulls and omitted fields", 
   assert.equal(Object.hasOwn(parseAgentMessage(message).references[1], "authors"), false);
   assert.equal(parseAgentMessage(message).references[0].url, null);
   assert.equal(parseAgentMessageEvent({ event: "delta", data: "{}" }), null);
+});
+
+test("file blocks accept only strict fields and authenticated access URLs", () => {
+  const message = messageFixture();
+  const file = { id: "file", type: "file", filename: "notes.csv", mime_type: "text/csv",
+    url: "/api/v2/agent/session/ses_example/file?path=notes.csv&download=true" };
+  assert.deepEqual(parseAgentMessage({ ...message, blocks: [file] }).blocks, [file]);
+  for (const changes of [
+    { filename: " " }, { filename: "../notes.csv" }, { filename: "C:\\notes.csv" },
+    { mime_type: "csv" }, { mime_type: "*/*" }, { mime_type: "text/csv; charset=utf-8" },
+    { url: "https://example.org/file.csv" }, { url: "file:///srv/notes.csv" },
+    { url: "/api/v2/agent/session/s/file?path=%2Fetc%2Fpasswd" },
+    { url: "/api/v2/agent/session/s/file?path=../secret" },
+    { url: "/api/v2/agent/session/s/file?path=a&path=b" },
+    { url: "/api/v2/agent/session/s/file?path=a&owner_id=other" }, { size: 123 },
+  ]) assert.throws(() => parseAgentMessage({ ...message, blocks: [{ ...file, ...changes }] }), AgentMessageProtocolError);
+});
+
+test("file block whole events assemble and MIME labels do not expose raw types", () => {
+  const message = messageFixture();
+  const block = { id: "file", type: "file", filename: "notes.pdf", mime_type: "application/pdf",
+    url: "/api/v2/agent/session/s/file?path=notes.pdf" };
+  let state = apply(initialMessageState(), messageEvents()[0]);
+  state = apply(state, { id: "1", event: "block_start", data: { message_id: message.id, block } });
+  const bad = apply(state, { id: "2", event: "block_delta", data: { message_id: message.id, block_id: block.id, delta: "bad" } });
+  assert.equal(bad.protocolError, "Text delta requires a Markdown block");
+  state = apply(state, { id: "3", event: "block_end", data: { message_id: message.id, block_id: block.id } });
+  state = apply(state, { id: "4", event: "message_end", data: { message: { ...message, blocks: [block] } } });
+  assert.deepEqual(state.message?.blocks, [block]);
+  for (const [mime, name] of [
+    ["application/pdf", "PDF 文档"], ["text/csv", "CSV 表格"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel 表格"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word 文档"],
+    ["APPLICATION/PDF", "PDF 文档"], ["application/x-custom", "文件"],
+  ]) assert.equal(filePresentation(mime).label, name);
+  assert.equal(filePresentation("application/x-custom").icon, "file");
 });
 
 test("image blocks validate fields and reference links without entering unknown fallback", () => {

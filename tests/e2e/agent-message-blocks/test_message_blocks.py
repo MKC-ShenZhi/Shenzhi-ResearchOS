@@ -10,12 +10,13 @@ from pathlib import Path
 import subprocess
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from websockets.sync.client import connect
 
 from fixtures import Stack, free_port
-from mock_agent import ASSET, PAPER_CARD, SCENARIOS, final_text_fixture, message_fixture
+from mock_agent import ASSET, FILE_ASSETS, OWNER, PAPER_CARD, SCENARIOS, TOKEN, final_text_fixture, message_fixture
 
 
 def sse_events(text):
@@ -179,6 +180,85 @@ class ImageMessageE2E(unittest.TestCase):
                 self.assertIsNone(history['turns'][0]['message'])
                 self.assertEqual(history['turns'][0]['assistant_content'], text)
         self.assertEqual(len(fallbacks), 6)
+
+    def test_file_sse_history_download_and_access_checks(self):
+        for case in ('file', 'file_unknown', 'file_missing'):
+            with self.subTest(case=case):
+                session = self.fresh(case)['session_id']
+                expected = message_fixture(case, session_id=session)
+                events = self.stream(session)
+                self.assertEqual(events[-1][2]['message'], expected)
+                if case == 'file':
+                    self.assertEqual([item['id'] for item in expected['references']], ['paper_ref'])
+                    self.assertEqual(len([name for _, name, _ in events if name == 'reference_upsert']), 1)
+                self.assertEqual(next(data['message'] for _, name, data in events if name == 'message_end'), expected)
+                history = self.client.get(f'/api/v2/agent/sessions/{session}').json()['data']
+                self.assertEqual(history['turns'][0]['message'], expected)
+                files = [block for block in expected['blocks'] if block['type'] == 'file']
+                for block in files:
+                    response = self.client.get(block['url'])
+                    if case == 'file_missing':
+                        self.assertEqual(response.status_code, 404)
+                        continue
+                    self.assertEqual(response.status_code, 200, response.text)
+                    path = parse_qs(urlsplit(block['url']).query)['path'][0]
+                    self.assertEqual(response.content, FILE_ASSETS[path][0].read_bytes())
+                    self.assertEqual(response.headers['content-type'].split(';')[0], block['mime_type'])
+                    self.assertIn('attachment', response.headers['content-disposition'])
+                    self.assertEqual(response.headers['cache-control'], 'private, no-store')
+                    self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
+                    self.assertIn('sandbox', response.headers['content-security-policy'])
+                path = 'exports/Transformer架构对照表.csv'
+                denied = self.client.get('/api/v2/agent/session/ses_not_owned/file', params={'path': path})
+                self.assertEqual(denied.status_code, 404)
+                escaped = self.client.get(f'/api/v2/agent/session/{session}/file', params={'path': '../secret'})
+                self.assertEqual(escaped.status_code, 404)
+                # The Mock implements the existing owner-scoped internal read API.
+                internal = f'{self.stack.agent}/internal/v2/sessions/{session}/files'
+                self.assertEqual(httpx.get(internal, params={'path': path, 'owner_id': OWNER}, trust_env=False).status_code, 401)
+                self.assertEqual(httpx.get(internal, params={'path': path, 'owner_id': 'anon:other'},
+                    headers={'Authorization': 'Bearer ' + TOKEN}, trust_env=False).status_code, 403)
+        for case in ('file_unsafe_url', 'file_invalid_mime'):
+            with self.subTest(case=case):
+                events = self.stream(self.fresh(case)['session_id'])
+                self.assertIsNone(events[-1][2]['message'])
+                self.assertEqual(events[-1][2]['final_text'], final_text_fixture(case))
+
+    def test_real_web_file_card_and_actual_download(self):
+        selector = 'a[aria-label^="打开或下载文件："]'
+        with Browser(self.stack.logs) as browser:
+            downloads = self.stack.logs / 'downloads'
+            downloads.mkdir(exist_ok=True)
+            browser.command('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': str(downloads)})
+            session = self.fresh('file')
+            browser.command('Page.navigate', {'url': self.stack.web + session['path']})
+            browser.wait(f"document.querySelectorAll('{selector}').length === 2")
+            cards = browser.evaluate(f"[...document.querySelectorAll('{selector}')].map(a=>({{text:a.innerText,href:a.getAttribute('href'),icon:!!a.querySelector('svg')}}))")
+            self.assertIn('CSV 表格', cards[0]['text'])
+            self.assertIn('Markdown 文档', cards[1]['text'])
+            self.assertTrue(all(card['icon'] and card['href'].startswith('/api/v2/agent/session/') for card in cards))
+            self.assertFalse(any('text/csv' in card['text'] or 'file_architecture_table' in card['text'] for card in cards))
+            browser.wait("document.querySelectorAll('article sup a').length === 2")
+            citations = browser.evaluate("[...document.querySelectorAll('article sup a')].map(a=>({number:a.innerText,source:document.getElementById(a.hash.slice(1))?.innerText}))")
+            self.assertEqual([item['number'] for item in citations], ['1', '1'])
+            self.assertTrue(all('Attention Is All You Need' in item['source'] for item in citations))
+            point = browser.evaluate(f"(() => {{ const card=document.querySelector('{selector}'); card.scrollIntoView({{block:'center'}}); const r=card.getBoundingClientRect(); return {{x:r.x+r.width/2,y:r.y+r.height/2}}; }})()")
+            # A real input gesture is required for target=_blank/download links;
+            # JS element.click() can be blocked by the browser's popup policy.
+            for event_type in ('mousePressed', 'mouseReleased'):
+                browser.command('Input.dispatchMouseEvent', {'type': event_type, **point, 'button': 'left', 'clickCount': 1})
+            downloaded = downloads / 'Transformer架构对照表.csv'
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not downloaded.is_file():
+                time.sleep(0.1)
+            self.assertTrue(downloaded.is_file(), 'Clicking the actual card must save the file through BFF/Backend')
+            self.assertEqual(downloaded.read_bytes(), FILE_ASSETS['exports/Transformer架构对照表.csv'][0].read_bytes())
+            browser.command('Page.reload')
+            browser.wait(f"document.querySelectorAll('{selector}').length === 2")
+            preview = self.fresh('file_unknown')
+            browser.command('Page.navigate', {'url': self.stack.web + preview['path']})
+            browser.wait(f"document.querySelector('{selector}')")
+            self.assertTrue(browser.evaluate(f"document.querySelector('{selector}').innerText.endsWith('文件')"))
 
     def test_real_web_receives_image_citations_history_and_failure_placeholder(self):
         with Browser(self.stack.logs) as browser:

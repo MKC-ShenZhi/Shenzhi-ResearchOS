@@ -6,8 +6,9 @@ Add future block models to ContentBlock; transport envelopes stay unchanged.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
@@ -87,7 +88,48 @@ class KnowledgeEntityBlock(MessageModel):
         return self
 
 
-ContentBlock = Annotated[MarkdownBlock | ImageBlock | KnowledgeEntityBlock, Field(discriminator='type')]
+MIME_TYPE_PATTERN = r'^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$'
+
+
+class FileBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['file'] = 'file'
+    filename: str = Field(min_length=1, pattern=r'\S')
+    url: str = Field(min_length=1)
+    mime_type: str = Field(pattern=MIME_TYPE_PATTERN)
+
+    @field_validator('filename')
+    @classmethod
+    def filename_only(cls, value: str) -> str:
+        if value in {'.', '..'} or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError('filename must be a name, not a local path')
+        return value
+
+    @field_validator('url')
+    @classmethod
+    def authenticated_file_url(cls, value: str) -> str:
+        # This is the existing owner-checked Backend download route. Do not
+        # accept arbitrary external URLs and imply they have passed permission checks.
+        if value.count('?') != 1 or '\\' in value or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError('invalid file access URL')
+        parts = urlsplit(value)
+        if (parts.scheme or parts.netloc or parts.fragment
+                or not re.fullmatch(r'/api/v2/agent/session/[A-Za-z0-9_-]+/file', parts.path)):
+            raise ValueError('file URL must use the authenticated session file endpoint')
+        pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+        query = dict(pairs)
+        if (len(query) != len(pairs) or not {'path'} <= query.keys() <= {'path', 'download'}
+                or query.get('download', 'false') not in {'true', 'false'}):
+            raise ValueError('invalid file access query')
+        path = query['path']
+        if (not path or '\\' in path or ':' in path
+                or any(ord(c) < 32 or ord(c) == 127 for c in path)
+                or any(segment in {'', '.', '..'} for segment in path.split('/'))):
+            raise ValueError('file path must stay relative to the session workspace')
+        return value
+
+
+ContentBlock = Annotated[MarkdownBlock | ImageBlock | KnowledgeEntityBlock | FileBlock, Field(discriminator='type')]
 
 
 class Reference(MessageModel):

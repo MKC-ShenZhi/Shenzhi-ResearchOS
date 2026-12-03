@@ -548,6 +548,8 @@ Agent 专用的 `StreamdownRenderer` 位于 `features/agent-chat/components/`，
 `blocks/knowledge-entity-block.tsx` 按实体类型分发，当前仅 `entities/paper-entity-card.tsx` 展示论文；
 共享契约严格校验 PaperCard data，论文详情导航复用 paperHref，图片和实体共用来源角标组件及消息编号。
 Mock 在同一服务回放已验证真实论文 ID 的详情快照，详情读取仍经过真实 Knowledge BFF/Backend/Adapter。
+`blocks/file-block.tsx` 展示文件名称和 MIME 映射的类型/图标，FileBlock 复用共享校验和既有 owner-checked 会话文件入口，
+不新增文件服务或 Tool。Mock 通过原内部会话文件 HTTP 接口回放实际文件字节，真实 Backend/BFF 完成授权边界和下载响应。
 引用通过 Markdown AST 转为角标，底层通用 Markdown、数学与 LaTeX 工具仍留在全局层。
 Agent 通过工具声明的纯来源适配器预注册候选资料，模型只在 Markdown 中引用已有 citation_id，
 不再生成 references JSON。Agent Service 只组装正文实际引用的来源，Web 按首次引用顺序统一编号。

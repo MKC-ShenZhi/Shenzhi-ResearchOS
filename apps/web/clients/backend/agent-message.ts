@@ -32,6 +32,29 @@ export const imageBlockSchema = z.object({
 }).strict();
 
 const nonBlank = identifier.refine((value) => /\S/u.test(value));
+function authenticatedFileUrl(value: string): boolean {
+  if (/[\s\\\x00-\x1f\x7f]/u.test(value) || !value.startsWith("/api/v2/agent/session/")) return false;
+  const [pathname, queryString = ""] = value.split("?");
+  if (value.includes("#") || value.split("?").length !== 2
+    || !/^\/api\/v2\/agent\/session\/[A-Za-z0-9_-]+\/file$/.test(pathname)) return false;
+  const pairs = [...new URLSearchParams(queryString)];
+  const query = new Map(pairs);
+  if (query.size !== pairs.length || !query.has("path")
+    || pairs.some(([key]) => !["path", "download"].includes(key))
+    || !["true", "false"].includes(query.get("download") ?? "false")) return false;
+  const path = query.get("path")!;
+  return !!path && !/[\\:\x00-\x1f\x7f]/u.test(path)
+    && path.split("/").every((part) => !!part && part !== "." && part !== "..");
+}
+
+export const fileBlockSchema = z.object({
+  id: nonBlank,
+  type: z.literal("file"),
+  filename: nonBlank.refine((value) => !/[\/\\\x00-\x1f\x7f]/u.test(value) && ![".", ".."].includes(value)),
+  url: z.string().refine(authenticatedFileUrl, "File URL must use the authenticated session file endpoint"),
+  mime_type: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$/),
+}).strict();
+
 export const paperCardSchema = z.object({
   authors: z.array(nonBlank).nullable().optional(),
   year: z.number().int().min(1000).refine((value) => value <= new Date().getUTCFullYear() + 1).nullable().optional(),
@@ -65,9 +88,9 @@ export const referenceSchema = z.object({
 // Preserve future blocks as opaque data so the dispatcher can show a fallback.
 // A malformed known block must fail validation rather than entering the fallback.
 const unknownBlockSchema = z.object({
-  id: identifier, type: identifier.refine((value) => !["markdown", "image", "knowledge_entity"].includes(value)),
+  id: identifier, type: identifier.refine((value) => !["markdown", "image", "knowledge_entity", "file"].includes(value)),
 }).catchall(z.unknown());
-const blockSchema = z.union([markdownBlockSchema, imageBlockSchema, knowledgeEntityBlockSchema, unknownBlockSchema]);
+const blockSchema = z.union([markdownBlockSchema, imageBlockSchema, knowledgeEntityBlockSchema, fileBlockSchema, unknownBlockSchema]);
 export const agentMessageSchema = z.object({
   id: identifier,
   role: z.literal("assistant"),
@@ -101,6 +124,7 @@ export const agentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 export type MarkdownBlock = z.infer<typeof markdownBlockSchema>;
 export type ImageBlock = z.infer<typeof imageBlockSchema>;
+export type FileBlock = z.infer<typeof fileBlockSchema>;
 export type KnowledgeEntityBlock = z.infer<typeof knowledgeEntityBlockSchema>;
 export type PaperCard = z.infer<typeof paperCardSchema>;
 export type ContentBlock = AgentMessage["blocks"][number];
@@ -112,6 +136,10 @@ export function isMarkdownBlock(block: ContentBlock): block is MarkdownBlock {
 
 export function isImageBlock(block: ContentBlock): block is ImageBlock {
   return block.type === "image" && typeof block.url === "string";
+}
+
+export function isFileBlock(block: ContentBlock): block is FileBlock {
+  return block.type === "file" && typeof block.filename === "string" && typeof block.url === "string";
 }
 
 export function isKnowledgeEntityBlock(block: ContentBlock): block is KnowledgeEntityBlock {

@@ -408,3 +408,15 @@ class KnowledgeEntityValidationTests(unittest.TestCase):
                 copy_message({**message, 'blocks': [{**card, **updates}]})
         with self.assertRaises(ValidationError):
             copy_message({**message, 'blocks': [card, card]})
+
+
+class FileBlockValidationTests(unittest.TestCase):
+    def test_shared_file_contract_preserves_fields_and_rejects_unsafe_payloads(self):
+        block = {'id': 'file', 'type': 'file', 'filename': '研究笔记.csv', 'mime_type': 'text/csv',
+                 'url': '/api/v2/agent/session/ses_example/file?path=notes.csv&download=true'}
+        message = {**make_message(), 'blocks': [block]}
+        self.assertEqual(copy_message(message), message)
+        for changes in ({'url': 'file:///srv/secret'}, {'url': 'https://example.org/file.csv'},
+                        {'mime_type': 'csv'}, {'filename': '../notes.csv'}, {'size': 123}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**block, **changes}]})

@@ -21,7 +21,11 @@ uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fix
 - Paper Card 仅标题：data 使用空对象，保留论文入口。
 - 其他六个异常校验场景：图片地址不安全、来源缺失、重复标识，以及论文附加字段、来源、年份异常。全部会话仍在侧边栏和预览入口中保留。
 
-场景标题、用户问题和异常兜底文案统一定义在 mock_agent.py 的 SCENARIOS 中；服务启动时创建全部 11 个会话。标题用来区分用例，正文为预先编写的科研问答，配合真实图片及已记录的论文元数据演示消费者链路，不代表现场模型生成、检索或自动诊断。测试服务与元数据继续标记 Mock，不伪造真实模型调用记录。
+场景标题、用户问题和异常兜底文案统一定义在 mock_agent.py 的 SCENARIOS 中；服务启动时创建全部场景会话。标题用来区分用例，正文为预先编写的科研问答，配合真实图片及已记录的论文元数据演示消费者链路，不代表现场模型生成、检索或自动诊断。测试服务与元数据继续标记 Mock，不伪造真实模型调用记录。
+
+FileBlock 新增五个场景：正常下载、通用文件类型、文件不存在、地址不安全、文件类型不合法。选择「File Block 正常下载」，可下载 UTF-8 BOM 的 Transformer 架构 CSV 对照表和 Markdown 阅读笔记；CSV 可用 Excel 等表格工具打开。整张卡片为访问入口，下载文件名与卡片文件名一致。
+
+`assets/FileBlock/blocks.json` 含全部五个必填字段（本协议没有可选字段），url 中的 session_id 在预置会话创建后替换为真实 Backend 会话 ID。任务/Run 的测试标识携带该 ID，避免同一场景多次创建会话后下载 URL 串到其他会话。文件不经公开静态目录提供，而由同一个 Mock 的 `/internal/v2/sessions/{id}/files` 返回白名单文件的 base64 字节，真实 Backend 会话归属校验、Gateway、BFF 和下载响应头全部沿用生产实现。Mock 内部接口也要求服务令牌、正确 owner 和已发布会话；任意路径不落到本地文件读取。
 
 原先所有报告都返回相同的 final_text，结构化数据被拒绝后因而只显示“Mock 回复已完成”。现每个非法场景在原 final_text 通道提供不同的预设说明，真实 Backend 仍负责拒绝非法 message 并透传旧正文；没有修改生产错误分类或用文案替代字段校验。有效消息的旧正文由预设 Markdown/论文标题组成，不含内部引用键。
 
@@ -56,6 +60,10 @@ uv run --locked --project apps/backend python -m unittest discover -s tests/e2e/
 ```
 
 自动选择空闲端口，启动三个独立服务，并通过 Chromium/Edge 验证少量 DOM 行为，不做截图或像素验收。Windows 默认使用已安装的 Edge；其他路径设置 `E2E_BROWSER_PATH`。依赖使用 Backend 现有 uvicorn[standard]/httpx 和 Web 现有 Next/Node，不新增浏览器自动化依赖。
+
+自动测试复用同一个 Stack，在已忽略的构建目录中为每轮分配独立 Next 子目录，并生成单个临时 TypeScript 配置（退出时只删除该文件），避免与手动预览抢锁或改写共享 tsconfig。手动 `--serve` 的构建目录和停止机制保持原样，不终止其他预览进程。
+
+FileBlock 验证包含：完整字段经 Backend/SSE/历史保持不变、不同会话 URL 隔离、实际字节/文件类型/下载头一致、无会话/无权限/非法路径拒绝、非法 URL/MIME 拒绝最终消息；浏览器点击真实卡片后经 BFF/Backend 保存 CSV 并逐字节核对，验证未知 MIME 的通用图标/名称及刷新恢复。生产 owner 隔离与删除后拒绝访问还由 Backend 原下载接口测试覆盖。
 
 覆盖：有效 ImageBlock 的字段完整性、内部 Agent API 实际请求、Backend SSE 和事件序号回放、历史读取、图片可达、引用跳转、刷新恢复、空说明及加载失败占位；非法 URL、无对应 Reference 和重复 Block ID 必须使 Backend 拒绝最终结构化快照。其余旧文本沿用现有降级规则。
 

@@ -1,3 +1,4 @@
 .env*
 .next-e2e-agent-message-blocks/
+/tsconfig.e2e-shenzhi-blocks-e2e-*.json
 /public/topic-covers/

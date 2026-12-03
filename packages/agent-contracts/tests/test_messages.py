@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_contracts import AIMessage, ExecutionReportWire, PlatformEventWire, validate_history
-from agent_contracts.messages import ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
+from agent_contracts.messages import FileBlock, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
 
 
 def message(**overrides):
@@ -21,10 +21,11 @@ def test_message_round_trip_and_markdown_discriminator():
         'markdown': '#/$defs/MarkdownBlock',
         'image': '#/$defs/ImageBlock',
         'knowledge_entity': '#/$defs/KnowledgeEntityBlock',
+        'file': '#/$defs/FileBlock',
     }
 
 
-@pytest.mark.parametrize('block_type', ['chart', 'graph', 'file', 'custom'])
+@pytest.mark.parametrize('block_type', ['chart', 'graph', 'custom'])
 def test_unimplemented_blocks_are_not_part_of_v1(block_type):
     with pytest.raises(ValidationError):
         message(blocks=[{'id': 'b1', 'type': block_type}])
@@ -39,6 +40,34 @@ def test_image_block_preserves_optional_fields_and_reference_links():
         message(blocks=[block])
     with pytest.raises(ValidationError):
         message(blocks=[block, block], references=original.references)
+
+
+def test_file_roundtrip_and_duplicate_block_ids():
+    block = FileBlock(id='file1', filename='研究笔记.csv', mime_type='text/csv',
+                      url='/api/v2/agent/session/ses_example/file?path=exports%2Fnotes.csv&download=true')
+    original = message(blocks=[block])
+    assert AIMessage.model_validate_json(original.model_dump_json()) == original
+    with pytest.raises(ValidationError):
+        message(blocks=[block, block])
+
+
+@pytest.mark.parametrize('updates', [
+    {'id': ' '}, {'filename': ''}, {'filename': '../secret.csv'}, {'filename': 'C:\\notes.csv'},
+    {'filename': 'bad\n.csv'}, {'mime_type': 'pdf'}, {'mime_type': '*/*'},
+    {'mime_type': 'text/csv; charset=utf-8'}, {'mime_type': 'text/ csv'}, {'mime_type': None},
+    {'url': 'file:///srv/secret.csv'}, {'url': 'C:/secret.csv'}, {'url': 'https://example.org/notes.csv'},
+    {'url': '//example.org/notes.csv'}, {'url': '/srv/notes.csv'}, {'url': '/api/v2/agent/session/s/file'},
+    {'url': '/api/v2/agent/session/s/file?path=../secret.csv'},
+    {'url': '/api/v2/agent/session/s/file?path=%2Fetc%2Fpasswd'},
+    {'url': '/api/v2/agent/session/s/file?path=C%3A%5Csecret.csv'},
+    {'url': '/api/v2/agent/session/s/file?path=a.csv&path=b.csv'},
+    {'url': '/api/v2/agent/session/s/file?path=a.csv&owner_id=other'},
+    {'url': '/api/v2/agent/session/s/file?path=a.csv#fragment'}, {'size': 12},
+])
+def test_invalid_file_fields_and_unprotected_urls_rejected(updates):
+    with pytest.raises(ValidationError):
+        FileBlock.model_validate({'id': 'f', 'type': 'file', 'filename': 'notes.csv', 'mime_type': 'text/csv',
+                                  'url': '/api/v2/agent/session/s/file?path=notes.csv', **updates})
 
 
 def test_paper_card_optional_data_and_roundtrip():

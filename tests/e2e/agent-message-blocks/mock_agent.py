@@ -5,11 +5,13 @@ The real Backend must accept/reject the payload; no Runtime or LLM is imported.
 from __future__ import annotations
 
 from collections import Counter
+import base64
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import re
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -17,6 +19,20 @@ from fastapi.responses import FileResponse
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
 SCENARIOS = {
+    'file': {'title': 'File Block 正常下载',
+             'prompt': '我明天要讲 Transformer 的整体架构。请把各模块的输入和作用整理成一份可以用 Excel 打开的对照表，再给我一份阅读笔记，方便会前复习。'},
+    'file_unknown': {'title': 'File Block 通用文件类型',
+                     'prompt': '把 Transformer 架构的学习资料给我一个文件入口，我下载后再整理。'},
+    'file_missing': {'title': 'File Block 文件不存在',
+                     'prompt': '我想下载 Transformer 的架构对照表，再核对一下解码器的组成。'},
+    'file_unsafe_url': {'title': 'File Block 地址不安全',
+                       'prompt': '请把 Transformer 的阅读笔记作为文件发给我。',
+                       'fallback': '**文件暂不可用：下载地址未通过校验。**\n\n文件必须通过会话授权入口访问，不能直接使用服务器本地路径。'
+                                   '你可以先按编码器、掩码自注意力、交叉注意力三个部分整理阅读笔记。'},
+    'file_invalid_mime': {'title': 'File Block 文件类型不合法',
+                         'prompt': '请把 Transformer 的模块对照表导出为 CSV 文件。',
+                         'fallback': '**文件卡片暂不可用：文件类型格式不合法。**\n\n'
+                                     '对照表应包含模块、主要输入、作用和阅读注意点四列；文件类型信息补齐后再提供下载入口。'},
     'image': {'title': 'Image Block 正常',
               'prompt': '请结合 Transformer 原论文的架构图，解释编码器和解码器分别做什么，以及它们如何交互。'},
     'no_caption': {'title': 'Image Block 无说明文字',
@@ -63,7 +79,52 @@ ASSET = Path(__file__).parent / 'assets' / 'transformer-architecture.png'
 ENTITY_ASSETS = ASSET.parent / 'KnowledgeEntity'
 PAPER_CARD = json.loads((ENTITY_ASSETS / 'paper-card.json').read_text(encoding='utf-8'))
 PAPER_DETAIL = json.loads((ENTITY_ASSETS / 'paper-detail.json').read_text(encoding='utf-8'))
+FILE_DIR = ASSET.parent / 'FileBlock'
+FILE_BLOCKS = json.loads((FILE_DIR / 'blocks.json').read_text(encoding='utf-8'))
+FILE_ASSETS = {
+    'exports/' + FILE_BLOCKS[0]['filename']: (FILE_DIR / 'transformer-architecture.csv', 'text/csv'),
+    'exports/' + FILE_BLOCKS[1]['filename']: (FILE_DIR / 'transformer-reading-notes.md', 'text/markdown'),
+    'exports/Transformer架构资料.dat': (FILE_DIR / 'transformer-reading-notes.md', 'application/octet-stream'),
+}
 NOW = '2026-12-03T00:00:00+00:00'
+
+
+def file_fixture(case, session_id=None):
+    session_id = session_id or 'ses_file_preview'
+    files = deepcopy(FILE_BLOCKS)
+    for block in files:
+        block['url'] = block['url'].format(session_id=session_id)
+    if case in {'file_unknown', 'file_missing'}:
+        files = files[:1]
+        filename = 'Transformer架构资料.dat' if case == 'file_unknown' else 'Transformer历史对照表.csv'
+        files[0].update(filename=filename, mime_type='application/octet-stream' if case == 'file_unknown' else 'text/csv',
+                        url=f'/api/v2/agent/session/{session_id}/file?' + urlencode({'path': 'exports/' + filename, 'download': 'true'}))
+    elif case == 'file_unsafe_url':
+        files[0]['url'] = 'file:///srv/workspace/notes.csv'
+    elif case == 'file_invalid_mime':
+        files[0]['mime_type'] = 'csv'
+    intro = ('我把复习材料整理成了两份文件：**模块对照表**便于快速查阅，**阅读笔记**保留更完整的解释。\n\n'
+             '对照表包含模块、主要输入、作用和阅读注意点。建议先看编码器自注意力、解码器掩码自注意力与交叉注意力三行，'
+             '重点记住它们的信息来源不同：前两者处理各自序列，交叉注意力把编码器输出连接到目标生成。')
+    if case == 'file_unknown':
+        intro = '这里是 Transformer 架构学习资料的文件入口。下载后可以对照原论文 Figure 1，复习注意力的信息来源、目标序列右移和残差连接。'
+    elif case == 'file_missing':
+        intro = '你要找的是之前整理的 Transformer 模块对照表。下面保留了文件入口；若文件已经失效，可以重新导出，不影响先按编码器、解码器和交叉注意力三个部分复习。'
+    references = []
+    if case == 'file':
+        intro += '[[cite:paper_ref]]'
+        references = [{'id': 'paper_ref', 'type': 'paper', 'title': 'Attention Is All You Need',
+                       'url': 'https://arxiv.org/abs/1706.03762',
+                       'authors': ['Ashish Vaswani', 'Noam Shazeer'], 'year': 2017,
+                       'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762'}]
+    return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0, schema_version=1,
+                metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'}, references=references,
+                blocks=[{'id': 'intro', 'type': 'markdown', 'content': intro}, *files,
+                        {'id': 'outro', 'type': 'markdown', 'content':
+                         '复习时可以先用对照表串起整体流程，再阅读笔记里的三个自查问题。'
+                         'CSV 可用 Excel 等表格工具打开；Markdown 笔记可直接用文本编辑器阅读。\n\n'
+                         '两份材料依据《Attention Is All You Need》的架构描述整理，复习时建议对照原论文 Figure 1 阅读。[[cite:paper_ref]]' if case == 'file' else
+                         '建议保留原论文作为核对依据：Attention Is All You Need，NeurIPS 2017，https://arxiv.org/abs/1706.03762 。'}])
 
 
 def paper_fixture(case):
@@ -102,7 +163,9 @@ def paper_fixture(case):
                 blocks=blocks, references=references)
 
 
-def message_fixture(case='image', origin=None):
+def message_fixture(case='image', origin=None, session_id=None):
+    if case.startswith('file'):
+        return file_fixture(case, session_id)
     if case.startswith('paper'):
         return paper_fixture(case)
     origin = origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101')
@@ -199,7 +262,7 @@ def message_fixture(case='image', origin=None):
                             'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762'}]}
 
 
-def final_text_fixture(case):
+def final_text_fixture(case, session_id=None):
     """Meaningful legacy text, including distinct diagnostics for rejected data.
 
     This is authored fixture content, not Backend-generated error diagnosis.
@@ -207,14 +270,14 @@ def final_text_fixture(case):
     """
     if fallback := SCENARIOS[case].get('fallback'):
         return fallback
-    message = message_fixture(case)
-    parts = [block['content'] if block['type'] == 'markdown' else block['title']
-             for block in message['blocks'] if block['type'] in {'markdown', 'knowledge_entity'}]
+    message = message_fixture(case, session_id=session_id)
+    parts = [block['content'] if block['type'] == 'markdown' else block.get('title', block.get('filename', ''))
+             for block in message['blocks'] if block['type'] in {'markdown', 'knowledge_entity', 'file'}]
     return re.sub(r'\[\[cite:[^\]]+\]\]', '', '\n\n'.join(parts))
 
 
-def events_fixture(case, origin=None):
-    message = message_fixture(case, origin)
+def events_fixture(case, origin=None, session_id=None):
+    message = message_fixture(case, origin, session_id)
     events = [('message_start', {'message': {**message, 'status': 'running', 'blocks': [], 'references': []}})]
     events += [('reference_upsert', {'message_id': message['id'], 'reference': reference})
                for reference in message['references']]
@@ -225,13 +288,15 @@ def events_fixture(case, origin=None):
             events.append(('block_delta', {'message_id': message['id'], 'block_id': block['id'], 'delta': block['content']}))
         events.append(('block_end', {'message_id': message['id'], 'block_id': block['id']}))
     events.append(('message_end', {'message': message}))
-    return [dict(task_id='task_' + case, run_id='run_' + case, seq=index + 1,
+    suffix = case + ('__' + session_id if session_id and case.startswith('file') else '')
+    return [dict(task_id='task_' + suffix, run_id='run_' + suffix, seq=index + 1,
                  turn=1, name=name, data=data, occurred_at=NOW)
             for index, (name, data) in enumerate(events)]
 
 
 def app_factory():
     calls = Counter()
+    file_sessions = set()
     app = FastAPI(title='Agent message blocks mock (test only)')
 
     @app.middleware('http')
@@ -245,10 +310,28 @@ def app_factory():
             raise HTTPException(401)
 
     def case_for(identifier, prefix):
-        case = identifier.removeprefix(prefix)
+        case = identifier.removeprefix(prefix).split('__', 1)[0]
         if case not in CASES:
             raise HTTPException(404)
         return case
+
+    def file_session(identifier):
+        if '__' not in identifier:
+            return None
+        session_id = identifier.split('__', 1)[1]
+        if not re.fullmatch(r'ses_[0-9a-f]{32}', session_id):
+            raise HTTPException(404)
+        file_sessions.add(session_id)
+        return session_id
+
+    @app.get('/internal/v2/sessions/{session_id}/files', dependencies=[Depends(authenticate)])
+    def session_file(session_id: str, owner_id: str, path: str):
+        if owner_id != OWNER:
+            raise HTTPException(403)
+        if session_id not in file_sessions or path not in FILE_ASSETS:
+            raise HTTPException(404)
+        asset, media_type = FILE_ASSETS[path]
+        return {'content_base64': base64.b64encode(asset.read_bytes()).decode('ascii'), 'media_type': media_type}
 
     @app.get('/health')
     def health():
@@ -279,31 +362,36 @@ def app_factory():
     def task_runs(task_id: str, owner_id: str):
         if owner_id != OWNER:
             raise HTTPException(403)
-        return {'schema_version': 1, 'run_ids': ['run_' + case_for(task_id, 'task_')]}
+        case_for(task_id, 'task_')
+        return {'schema_version': 1, 'run_ids': ['run_' + task_id.removeprefix('task_')]}
 
     @app.get('/internal/v2/tasks/{task_id}', dependencies=[Depends(authenticate)])
     def task(task_id: str, owner_id: str):
-        case = case_for(task_id, 'task_')
+        case_for(task_id, 'task_')
         return {'schema_version': 1, 'task_id': task_id, 'owner_id': owner_id,
-                'status': 'completed', 'current_run_id': 'run_' + case, 'cancel_requested': False}
+                'status': 'completed', 'current_run_id': 'run_' + task_id.removeprefix('task_'), 'cancel_requested': False}
 
     @app.get('/internal/v2/runs/{run_id}', dependencies=[Depends(authenticate)])
     def run(run_id: str, owner_id: str):
         if owner_id != OWNER:
             raise HTTPException(403)
         case = case_for(run_id, 'run_')
-        result = {'stop_reason': 'stop', 'final_text': final_text_fixture(case), 'final_reasoning': '',
+        session_id = file_session(run_id) if case.startswith('file') else None
+        task_id = 'task_' + run_id.removeprefix('run_')
+        result = {'stop_reason': 'stop', 'final_text': final_text_fixture(case, session_id), 'final_reasoning': '',
                   'turns': 1, 'duration_ms': 1, 'prompt_tokens': 0, 'completion_tokens': 0,
-                  'truncated': False, 'message': message_fixture(case)}
-        return {'run_id': run_id, 'task_id': 'task_' + case, 'attempt': 1, 'status': 'completed',
+                  'truncated': False, 'message': message_fixture(case, session_id=session_id)}
+        return {'run_id': run_id, 'task_id': task_id, 'attempt': 1, 'status': 'completed',
                 'created_at': NOW, 'started_at': NOW, 'completed_at': NOW, 'task_status': 'completed',
-                'report': {'run_id': run_id, 'task_id': 'task_' + case, 'status': 'completed',
+                'report': {'run_id': run_id, 'task_id': task_id, 'status': 'completed',
                            'result': result, 'usage': {}, 'error_code': None, 'error_message': None}}
 
     @app.get('/internal/v2/runs/{run_id}/events', dependencies=[Depends(authenticate)])
     def events(run_id: str, owner_id: str, after_seq: int = 0):
         if owner_id != OWNER:
             raise HTTPException(403)
-        return {'events': [item for item in events_fixture(case_for(run_id, 'run_')) if item['seq'] > after_seq]}
+        case = case_for(run_id, 'run_')
+        session_id = file_session(run_id) if case.startswith('file') else None
+        return {'events': [item for item in events_fixture(case, session_id=session_id) if item['seq'] > after_seq]}
 
     return app
