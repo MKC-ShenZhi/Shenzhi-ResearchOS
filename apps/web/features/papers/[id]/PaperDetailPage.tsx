@@ -63,9 +63,9 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const { requestLocation } = usePaperAnnotations();
   const { data: paper, isPending, isError, error, refetch } = useKnowledgePaper(paperId);
   const { session, isPending: isIdentityPending } = useAuth();
-  const translation = usePaperTranslation(paperId);
-  const cancelTranslation = translation.cancel;
   const userId = session?.user?.id ?? null;
+  const translation = usePaperTranslation(paperId, userId);
+  const cancelTranslation = translation.cancel;
   const queryClient = useQueryClient();
   const safeReturnTo = normalizeInternalReturnTo(returnTo);
   const [viewMode, setViewMode] = useState<PaperViewMode>("abstract");

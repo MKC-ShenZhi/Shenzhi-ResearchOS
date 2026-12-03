@@ -1,8 +1,10 @@
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request
+import httpx
 from fastapi.exceptions import RequestValidationError
-from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_audio_guide, paper_resource, private_papers, profile, recommendations, settings, stats
+from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_audio_guide, paper_resource, paper_translation, private_papers, profile, recommendations, settings, stats
+from app.core.config import paper_translation_config
 from app.core.logging import configure_logging, http_logging_middleware, log_exception, request_duration_ms
 from app.core.errors import BusinessError, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE
 from app.core.responses import fail
@@ -18,6 +20,8 @@ from app.api.billing import router as billing_router
 from app.api.payment_webhooks import router as payment_webhooks_router
 from app.services.agent_entitlements.service import EntitlementError
 from app.services.agent_sessions.repository import agent_session_repository
+from app.integrations.translation.baidu import BaiduTranslationProvider
+from app.services.paper_translation import PaperTranslationService
 
 
 @asynccontextmanager
@@ -25,8 +29,19 @@ async def lifespan(_app: FastAPI):
     from app.services.discovery_pool.scheduler import start_home_feed_scheduler, stop_home_feed_scheduler
     await agent_session_repository.recover()
     home_feed_scheduler = start_home_feed_scheduler()
+    translation_config = paper_translation_config()
+    translation_client = httpx.AsyncClient(
+        timeout=translation_config.timeout_seconds,
+        trust_env=False,
+    )
+    _app.state.paper_translation_service = PaperTranslationService(
+        translation_config,
+        BaiduTranslationProvider(translation_config, translation_client),
+    )
     yield
     await stop_home_feed_scheduler(home_feed_scheduler)
+    await translation_client.aclose()
+    del _app.state.paper_translation_service
     await agent_session_repository.close()
     await dispose_engine()
 
@@ -50,6 +65,7 @@ for router in (
     knowledge.papers_router,
     paper_annotations.router,
     paper_audio_guide.router,
+    paper_translation.router,
     collections.router,
     interactions.router,
     history.router,

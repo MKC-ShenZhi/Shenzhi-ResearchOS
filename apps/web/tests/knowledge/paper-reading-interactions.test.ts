@@ -35,7 +35,8 @@ test("专注模式音频入口展开已收起的 Assistant", () => {
 
 test("普通翻译脱离 Agent 且摘要不会自动请求未配置的翻译服务", () => {
   assert.doesNotMatch(translationHook, /streamAgentRun|fetchAgentConfig/);
-  assert.match(translationHook, /翻译服务暂未配置/);
+  assert.match(translationHook, /translatePaperText/);
+  assert.match(translationHook, /AbortController/);
   assert.doesNotMatch(detailPage, /prewarm|prewarmedSummaryKeyRef/);
 });
 
