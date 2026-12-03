@@ -5,21 +5,21 @@ Run with --serve for manual review. No real DB, model, policy or Agent is used.
 from __future__ import annotations
 
 import argparse
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from html import escape
 import json
 import os
 from pathlib import Path
 import shutil
 import socket
-import subprocess
 import sys
 import tempfile
 import time
 
 import httpx
 
-from mock_agent import CASES, OWNER, TOKEN
+from mock_agent import CASES, OWNER, SCENARIOS, TOKEN
+from process_lifecycle import PreviewControl, ServiceProcesses, stop_preview
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).parent
@@ -46,9 +46,9 @@ def backend_app():
     app.state.cases = {}
 
     async def seed(case):
-        session = await repo.create(OWNER, f'Message Block mock：{case}', {'mode': 'fast'})
-        prompt = '请推荐一篇相关论文。' if case.startswith('paper') else '请展示 Transformer 架构图。'
-        await repo.start_turn(session.id, OWNER, prompt, {
+        scenario = SCENARIOS[case]
+        session = await repo.create(OWNER, scenario['title'], {'mode': 'fast'})
+        await repo.start_turn(session.id, OWNER, scenario['prompt'], {
             '_agent_protocol': 2, '_agent_owner_id': OWNER,
             'agent_task_id': 'task_' + case, 'agent_run_id': 'run_' + case,
         }, [])
@@ -79,11 +79,8 @@ def backend_app():
     async def preview():
         from fastapi.responses import HTMLResponse
         origin = os.environ['E2E_WEB_ORIGIN']
-        labels = {'image': '完整图片、说明和来源角标', 'no_caption': '无说明、无来源', 'broken': '图片加载失败占位',
-                  'paper': '完整论文卡片、引用和详情跳转',
-                  'paper_empty': '基础论文卡片（data 为空对象）'}
         links = ''.join(f'<li><a target="_blank" rel="noopener" href="{escape(origin)}/agents?session={identifier}">'
-                        f'{escape(labels[case])}</a></li>' for case, identifier in app.state.cases.items() if case in labels)
+                        f'{escape(SCENARIOS[case]["title"])}</a></li>' for case, identifier in app.state.cases.items())
         return HTMLResponse('<!doctype html><meta charset="utf-8"><title>Message Blocks 联调预览</title>'
                             '<h1>Message Blocks Mock → Backend → Web</h1><p>测试数据，不调用真实 Agent 或 LLM。</p>'
                             f'<ul>{links}</ul><p>首次打开通过真实 Backend SSE 转发；刷新后读取 Backend 历史消息。</p>')
@@ -98,7 +95,7 @@ def free_port():
 
 
 class Stack:
-    def __init__(self, *, mock_port=0, backend_port=0, web_port=0, web=True):
+    def __init__(self, *, mock_port=0, backend_port=0, web_port=0, web=True, stop_requested=None):
         self.mock_port = mock_port or free_port()
         self.backend_port = backend_port or free_port()
         self.web_port = web_port or free_port()
@@ -108,21 +105,27 @@ class Stack:
         self.with_web = web
         self.logs = Path(tempfile.mkdtemp(prefix='shenzhi-blocks-e2e-'))
         self.processes = []
+        self.services = ServiceProcesses()
+        self.names = []
         self.handles = []
+        self.stop_requested = stop_requested or (lambda: False)
 
     def spawn(self, name, command, cwd, env):
         handle = (self.logs / f'{name}.log').open('w', encoding='utf-8')
         self.handles.append(handle)
-        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT,
-                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        process = self.services.spawn(command, cwd=cwd, env=env, output=handle)
         self.processes.append(process)
+        self.names.append(name)
 
     def wait(self, url, timeout=150):
         deadline = time.monotonic() + timeout
         with httpx.Client(trust_env=False, timeout=3) as client:
             while time.monotonic() < deadline:
-                if any(process.poll() is not None for process in self.processes):
-                    raise RuntimeError(f'Test service exited; logs: {self.logs}')
+                if self.stop_requested():
+                    raise InterruptedError('Mock startup stopped')
+                for name, process in zip(self.names, self.processes):
+                    if process.poll() is not None:
+                        raise RuntimeError(f'{name} service exited ({process.returncode}); logs: {self.logs}')
                 try:
                     if client.get(url).status_code == 200:
                         return
@@ -132,6 +135,17 @@ class Stack:
         raise RuntimeError(f'Service did not become ready: {url}; logs: {self.logs}')
 
     def __enter__(self):
+        ports = [self.mock_port, self.backend_port] + ([self.web_port] if self.with_web else [])
+        if len(ports) != len(set(ports)):
+            raise RuntimeError('Mock, Backend and Web must use different ports.')
+        # Never accept a health response from an older instance on these ports.
+        for port in ports:
+            with socket.socket() as probe:
+                try:
+                    probe.bind(('127.0.0.1', port))
+                except OSError as error:
+                    raise RuntimeError(f'Port {port} is occupied. Stop the existing preview first; '
+                                       'this command will not reuse or kill another service.') from error
         env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(HERE), str(ROOT / 'apps/backend'),
                      str(ROOT / 'packages/agent-contracts/src')]), PYTHONDONTWRITEBYTECODE='1',
                    CHAT_DATABASE_URL='', AGENT_DATABASE_URL='', DATABASE_URL='',
@@ -169,32 +183,39 @@ class Stack:
             raise
 
     def __exit__(self, *_):
-        for process in reversed(self.processes):
-            if process.poll() is None:
-                if os.name == 'nt':
-                    subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
-                else:
-                    process.terminate()
-                process.wait(timeout=15)
-        for handle in self.handles:
-            handle.close()
+        try:
+            self.services.close()
+        finally:
+            for handle in self.handles:
+                handle.close()
         # Keep logs and browser profiles for inspection; never recursively delete.
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--serve', action='store_true', required=True)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--serve', action='store_true')
+    action.add_argument('--stop', action='store_true', help='Stop this workspace preview (Windows)')
     parser.add_argument('--mock-port', type=int, default=18101)
     parser.add_argument('--backend-port', type=int, default=18100)
     parser.add_argument('--web-port', type=int, default=3311)
     args = parser.parse_args()
-    with Stack(mock_port=args.mock_port, backend_port=args.backend_port, web_port=args.web_port) as stack:
-        cases = httpx.get(stack.backend + '/__e2e__/cases', trust_env=False).json()
-        print(json.dumps({'logs': str(stack.logs), 'preview': stack.backend + '/__e2e__/preview', 'review': {
-            case: stack.web + '/agents?session=' + session for case, session in cases.items()
-            if case in ('image', 'no_caption', 'broken', 'paper', 'paper_empty')}}, ensure_ascii=False, indent=2), flush=True)
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            pass
+    try:
+        if args.stop:
+            print('Mock preview stopped.' if stop_preview(ROOT) else 'No managed Mock preview is running.', flush=True)
+        else:
+            with (PreviewControl(ROOT) if os.name == 'nt' else nullcontext()) as control:
+                print('Mock preview starting...', flush=True)
+                with Stack(mock_port=args.mock_port, backend_port=args.backend_port, web_port=args.web_port,
+                           stop_requested=control.requested if control else None) as stack:
+                    cases = httpx.get(stack.backend + '/__e2e__/cases', trust_env=False).json()
+                    print(json.dumps({'logs': str(stack.logs), 'preview': stack.backend + '/__e2e__/preview', 'review': {
+                        case: stack.web + '/agents?session=' + session for case, session in cases.items()}}, ensure_ascii=False, indent=2), flush=True)
+                    print('Mock preview ready.', flush=True)
+                    while not (control and control.wait(0.3)):
+                        if control is None:
+                            time.sleep(0.3)
+    except (KeyboardInterrupt, InterruptedError):
+        pass
+    except (RuntimeError, OSError) as error:
+        parser.exit(1, f'{error}\n')

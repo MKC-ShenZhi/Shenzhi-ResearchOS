@@ -15,7 +15,7 @@ import httpx
 from websockets.sync.client import connect
 
 from fixtures import Stack, free_port
-from mock_agent import ASSET, PAPER_CARD, message_fixture
+from mock_agent import ASSET, PAPER_CARD, SCENARIOS, final_text_fixture, message_fixture
 
 
 def sse_events(text):
@@ -123,6 +123,19 @@ class ImageMessageE2E(unittest.TestCase):
         self.assertIn('text/event-stream', response.headers['content-type'])
         return sse_events(response.text)
 
+    def test_scenario_titles_prompts_and_preview_cover_all_cases(self):
+        cases = self.client.get('/__e2e__/cases').json()
+        self.assertEqual(set(cases), set(SCENARIOS))
+        preview = self.client.get('/__e2e__/preview').text
+        self.assertEqual(len({item['title'] for item in SCENARIOS.values()}), len(SCENARIOS))
+        for case, session_id in cases.items():
+            with self.subTest(case=case):
+                detail = self.client.get(f'/api/v2/agent/sessions/{session_id}').json()['data']
+                self.assertEqual(detail['title'], SCENARIOS[case]['title'])
+                self.assertEqual(detail['turns'][0]['user_content'], SCENARIOS[case]['prompt'])
+                self.assertIn(SCENARIOS[case]['title'], preview)
+                self.assertNotIn('Message Block mock', detail['title'])
+
     def test_http_sse_and_history_keep_every_image_field(self):
         preview = self.client.get('/__e2e__/preview')
         self.assertEqual(preview.status_code, 200)
@@ -149,6 +162,7 @@ class ImageMessageE2E(unittest.TestCase):
         self.assertGreater(requests['/internal/v2/runs/run_image'], 0)
 
     def test_backend_rejects_invalid_image_snapshots(self):
+        fallbacks = set()
         for case in ('unsafe_url', 'missing_reference', 'duplicate_block',
                      'paper_invalid_data', 'paper_missing_reference', 'paper_invalid_year'):
             with self.subTest(case=case):
@@ -156,8 +170,15 @@ class ImageMessageE2E(unittest.TestCase):
                 events = self.stream(session)
                 self.assertEqual(events[-1][1], 'result')
                 self.assertIsNone(events[-1][2]['message'])
+                text = events[-1][2]['final_text']
+                self.assertEqual(text, final_text_fixture(case))
+                self.assertNotIn('Mock 回复已完成', text)
+                self.assertNotIn('[[cite:', text)
+                fallbacks.add(text)
                 history = self.client.get(f'/api/v2/agent/sessions/{session}').json()['data']
                 self.assertIsNone(history['turns'][0]['message'])
+                self.assertEqual(history['turns'][0]['assistant_content'], text)
+        self.assertEqual(len(fallbacks), 6)
 
     def test_real_web_receives_image_citations_history_and_failure_placeholder(self):
         with Browser(self.stack.logs) as browser:

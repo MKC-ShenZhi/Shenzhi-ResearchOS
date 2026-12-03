@@ -9,14 +9,56 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
-CASES = ('image', 'no_caption', 'broken', 'unsafe_url', 'missing_reference', 'duplicate_block',
-         'paper', 'paper_empty', 'paper_invalid_data', 'paper_missing_reference', 'paper_invalid_year')
+SCENARIOS = {
+    'image': {'title': 'Image Block 正常',
+              'prompt': '请结合 Transformer 原论文的架构图，解释编码器和解码器分别做什么，以及它们如何交互。'},
+    'no_caption': {'title': 'Image Block 无说明文字',
+                   'prompt': '给我一张 Transformer 编码器—解码器架构图即可，不需要图注，方便我对照论文阅读。'},
+    'broken': {'title': 'Image Block 图片加载失败',
+               'prompt': '我在看 Transformer 的解码器，能结合架构图解释掩码自注意力和交叉注意力的区别吗？'},
+    'unsafe_url': {'title': 'Image Block 地址不安全',
+                   'prompt': '请展示 Transformer 的整体结构，并概括输入到输出的处理流程。',
+                   'fallback': '**图片暂不可用：资源地址未通过安全校验。**\n\n'
+                               '你可以先按这条路径理解：输入嵌入与位置编码 → 编码器 → 解码器 → 线性层与 Softmax。'
+                               '编码器提供输入序列的上下文表示，解码器结合已生成的内容逐步预测下一个词。'},
+    'missing_reference': {'title': 'Image Block 来源缺失',
+                          'prompt': '请给出 Transformer 原论文的架构图，并标注图片来源。',
+                          'fallback': '**图片暂未展示：来源记录不完整，无法提供可核验的引用。**\n\n'
+                                      'Transformer 的编码器使用自注意力理解输入，解码器通过交叉注意力读取编码器输出。'
+                                      '架构原图可在《Attention Is All You Need》的 Figure 1 中查阅。'},
+    'duplicate_block': {'title': 'Image Block 重复标识',
+                        'prompt': '请用一张整体架构图说明 Transformer 的编码器—解码器结构，避免重复展示。',
+                        'fallback': '**图片暂未展示：返回的图片存在重复标识。**\n\n'
+                                    '编码器和解码器分别由多层模块堆叠而成。每层都包含注意力与前馈网络，'
+                                    '并通过残差连接和层归一化组织信息流；解码器还增加了读取编码器输出的交叉注意力。'},
+    'paper': {'title': 'Paper Card 正常',
+              'prompt': 'Diffusion Policy 的推理需要多步去噪。有没有减少采样步数的相关论文？推荐一篇，并告诉我阅读时应该重点关注什么。'},
+    'paper_empty': {'title': 'Paper Card 仅标题',
+                    'prompt': '给我一个少步生成机器人动作的论文入口就好，我想自己打开详情阅读。'},
+    'paper_invalid_data': {'title': 'Paper Card 附加字段不合法',
+                          'prompt': '推荐一篇使用流匹配加速机器人策略推理的论文，附上作者、发表信息和摘要。',
+                          'fallback': '**论文卡片暂不可用：附加信息包含不支持的字段。**\n\n'
+                                      '建议阅读《Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings》。'
+                                      '它关注如何结合条件信息构造最优传输耦合，让机器人动作的流生成能够使用更少的积分步数。'},
+    'paper_missing_reference': {'title': 'Paper Card 来源缺失',
+                               'prompt': '请推荐一篇少步机器人策略论文，并给出与正文对应的参考来源。',
+                               'fallback': '**论文卡片暂未展示：引用缺少对应的来源记录。**\n\n'
+                                           '相关方向是利用条件最优传输耦合改善流匹配策略的少步生成。'
+                                           '阅读时可以重点比较耦合方式、采样步数和闭环控制效果；完整引用关联补齐前，不显示来源角标。'},
+    'paper_invalid_year': {'title': 'Paper Card 年份不合法',
+                          'prompt': '请推荐一篇关于机器人流策略的论文，并注明它的发表年份和会议。',
+                          'fallback': '**论文卡片暂不可用：发表年份未通过校验。**\n\n'
+                                      '可关注《Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings》。'
+                                      '这项工作研究流策略的少步推理；当前返回的卡片年份异常，因此不展示这份结构化卡片。'},
+}
+CASES = tuple(SCENARIOS)
 ASSET = Path(__file__).parent / 'assets' / 'transformer-architecture.png'
 ENTITY_ASSETS = ASSET.parent / 'KnowledgeEntity'
 PAPER_CARD = json.loads((ENTITY_ASSETS / 'paper-card.json').read_text(encoding='utf-8'))
@@ -29,13 +71,26 @@ def paper_fixture(case):
     references = [dict(id='paper_ref', type='paper', title=card['title'], entity_id=card['entity_id'],
                        url=PAPER_DETAIL.get('pdf_url') or PAPER_DETAIL.get('pdfUrl'),
                        authors=card['data']['authors'], year=card['data']['year'], venue=card['data']['venue']),
-                  dict(id='intro_ref', type='webpage', title='背景资料', url='https://example.org/background')]
-    blocks = [{'id': 'intro', 'type': 'markdown', 'content': '推荐进一步阅读以下论文。[[cite:intro_ref]]'}, card,
-              {'id': 'outro', 'type': 'markdown', 'content': '这篇论文与正文中的引用共享编号。[[cite:paper_ref]]'}]
+                  dict(id='intro_ref', type='paper', title='Diffusion Policy: Visuomotor Policy Learning via Action Diffusion',
+                       url='https://arxiv.org/abs/2303.04137', authors=['Cheng Chi', 'Zhenjia Xu', 'Siyuan Feng'],
+                       year=2023, venue='RSS')]
+    blocks = [{'id': 'intro', 'type': 'markdown', 'content':
+               '可以先把 Diffusion Policy 作为对照：它根据视觉观测，通过多步去噪生成动作序列。'
+               '这类方法能够表达复杂的动作分布，但采样开销会影响实时控制。[[cite:intro_ref]]\n\n'
+               '如果你关注的是**减少推理步数**，建议进一步阅读下面这篇 CoRL 2025 论文。'}, card,
+              {'id': 'outro', 'type': 'markdown', 'content':
+               '**阅读时建议重点关注三点：**\n\n'
+               '1. 条件信息如何进入最优传输耦合，为什么直接匹配噪声与动作样本还不够。\n'
+               '2. 耦合方式如何影响生成轨迹，以及少步积分下的动作质量。\n'
+               '3. 与 Diffusion Policy 对比时，采样步数、成功率和真实机器人实验分别说明了什么。[[cite:paper_ref]]\n\n'
+               '若你的系统主要瓶颈是推理延迟，这篇论文比单纯追求更复杂的策略网络更值得优先对照。'}]
     if case == 'paper_empty':
         card.pop('reference_ids')
         card['data'] = {}
-        blocks, references = [card], []
+        blocks = [{'id': 'intro', 'type': 'markdown', 'content':
+                   '可以从这篇论文读起。它讨论如何借助条件最优传输耦合，减少机器人流策略生成动作所需的积分步数。'
+                   '你可以打开论文详情，进一步查看作者、摘要和原文入口。'}, card]
+        references = []
     elif case == 'paper_invalid_data':
         card['data']['unknown_field'] = 'must be rejected'
     elif case == 'paper_missing_reference':
@@ -64,7 +119,74 @@ def message_fixture(case='image', origin=None):
         image['url'] = 'javascript:alert(1)'
     elif case == 'missing_reference':
         image['reference_ids'] = ['absent_ref']
-    blocks = [{'id': 'intro', 'type': 'markdown', 'content': '下面展示 Transformer 的整体架构。'}, image]
+    intro = ('Transformer 可以分成两条主线：**编码器理解输入，解码器逐步生成输出**。'
+             '下面的原论文架构图展示了二者的连接方式。')
+    if case == 'no_caption':
+        intro = '这是 Transformer 的编码器—解码器整体架构图，左侧为编码器，右侧为解码器。'
+    elif case == 'broken':
+        intro = ('解码器中的两种注意力处理不同的信息：**掩码自注意力只读取已经生成的位置，'
+                 '交叉注意力读取编码器提供的输入表示**。可以对照原论文架构图右侧的两个注意力子层理解。')
+    blocks = [{'id': 'intro', 'type': 'markdown', 'content': intro}, image]
+    if case != 'no_caption':
+        blocks.append({'id': 'outro', 'type': 'markdown', 'content':
+                       '**沿着数据流阅读：**\n\n'
+                       '- **输入侧**：词嵌入与位置编码相加，送入编码器。\n'
+                       '- **编码器**：自注意力聚合输入上下文，前馈网络进一步变换表示。\n'
+                       '- **解码器**：先用掩码自注意力处理已有输出，再通过交叉注意力读取编码结果。\n'
+                       '- **输出侧**：线性层与 Softmax 给出下一个词的概率分布。\n\n'
+                       '训练时，掩码用于阻止当前位置看到后面的目标词；生成时，解码器按顺序扩展输出。'})
+    if case == 'image':
+        blocks[0]['content'] = (
+            '可以。读这张图时，先抓住一条主线：**编码器把输入序列变成带上下文的信息表示，'
+            '解码器一边读取这些表示，一边根据已经生成的内容预测下一个词。**\n\n'
+            '以机器翻译为例，编码器接收整句源语言，解码器逐步生成目标语言。'
+            '图的左半边是编码器，右半边是解码器，中间横向连接的箭头就是二者交换信息的通道。'
+            '下面按“从下往上、先左后右”的顺序来看。')
+        blocks[-1]['content'] = (
+            '### 1. 底部：词嵌入与位置编码\n\n'
+            '输入的每个 token 先被映射为向量，再与位置编码相加。'
+            '注意力机制可以直接建立不同位置之间的联系，但仅靠这种计算并不能区分词序，'
+            '所以模型还需要知道每个 token 位于序列的哪个位置。'
+            '图中左右两侧都有位置编码：左侧作用于输入序列，右侧作用于目标序列。\n\n'
+            '### 2. 左侧编码器：理解整句输入\n\n'
+            '编码器每一层主要包含两个子层：\n\n'
+            '- **多头自注意力**：每个位置都可以从输入的其他位置聚合信息。'
+            '这里的 Query、Key、Value 都来自同一输入表示，所以称为“自注意力”。\n'
+            '- **逐位置前馈网络**：对注意力输出进行进一步变换。各位置使用同一组网络参数，'
+            '但分别处理各自的向量。\n\n'
+            '“多头”意味着模型可以在不同的表示子空间中学习不同的关联。'
+            '经过多层处理，每个位置的表示既包含自身的信息，也融合了整句的上下文。'
+            '图中的 `N×` 表示这组结构重复堆叠；原始 Transformer 使用了六层编码器和六层解码器。[[cite:paper_ref]]\n\n'
+            '### 3. 右侧解码器：结合已有输出继续生成\n\n'
+            '解码器比编码器多一个注意力子层，按图中自下而上的顺序分别是：\n\n'
+            '1. **掩码自注意力**：处理目标序列中已经可见的内容，不能读取当前位置后面的目标词。'
+            '这保证了模型训练时不会提前看到答案。\n'
+            '2. **编码器—解码器交叉注意力**：读取源序列的信息。'
+            'Query 来自解码器当前表示，Key 和 Value 来自编码器最终输出。\n'
+            '3. **逐位置前馈网络**：进一步整合和变换前面获得的信息。\n\n'
+            '因此，解码器在决定下一个词时，会同时考虑两件事：**前面已经说了什么，以及输入句子表达了什么。**'
+            '前者主要由掩码自注意力处理，后者通过交叉注意力接入。\n\n'
+            '### 4. 中间的箭头：两部分究竟怎样交互\n\n'
+            '编码器输出并不是直接拼到解码器的输出词后面，而是作为交叉注意力可查询的信息。'
+            '解码器在不同生成位置上，可以对源序列的不同部分分配不同权重。\n\n'
+            '| 模块 | 主要读取的信息 | 解决的问题 |\n'
+            '| --- | --- | --- |\n'
+            '| 编码器自注意力 | 整个输入序列 | 输入内部有哪些上下文关系？ |\n'
+            '| 解码器掩码自注意力 | 当前可见的目标序列 | 已有输出提供了什么约束？ |\n'
+            '| 交叉注意力 | 编码器输出 | 当前生成需要关注输入的哪一部分？ |\n\n'
+            '例如，把 “I love reading” 翻译成中文时，编码器先处理完整的英文输入。'
+            '解码器生成“我”之后，会结合已有目标内容和编码器表示继续预测后面的词。'
+            '这个过程不要求中英文词逐个一一对应，跨语言的信息关联由注意力权重来学习。\n\n'
+            '### 5. Add & Norm、输出层，以及训练与生成的区别\n\n'
+            '图中每个子层旁边的回路表示**残差连接**，`Add & Norm` 表示将子层输出与其输入相加后做层归一化。'
+            '它们帮助信息在深层网络中传播，是整套结构的重要组成部分。'
+            '顶部的 Linear 与 Softmax 则把解码器表示映射为词表上各个 token 的概率。\n\n'
+            '右下角的 `Outputs (shifted right)` 尤其值得注意：训练时，目标序列右移后作为解码器输入，'
+            '模型在每个位置预测下一个 token；结合因果掩码，多个目标位置可以并行计算。'
+            '实际生成时没有完整目标句，模型需要逐步选择新 token，再继续生成。[[cite:paper_ref]]\n\n'
+            '**把整张图串起来就是：输入序列经过编码器得到上下文表示，解码器通过交叉注意力读取它，'
+            '再结合已经生成的目标内容，逐步形成输出序列。**'
+            '这张图描述的是原论文的编码器—解码器 Transformer；理解后再看仅编码器或仅解码器模型，会更容易分清它们保留了哪些部分。')
     if case == 'duplicate_block':
         blocks.append(deepcopy(image))
     return {'id': 'message_' + case, 'role': 'assistant', 'status': 'done',
@@ -75,6 +197,20 @@ def message_fixture(case='image', origin=None):
                             'url': 'https://arxiv.org/abs/1706.03762', 'entity_id': None,
                             'authors': ['Ashish Vaswani', 'Noam Shazeer'], 'year': 2017,
                             'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762'}]}
+
+
+def final_text_fixture(case):
+    """Meaningful legacy text, including distinct diagnostics for rejected data.
+
+    This is authored fixture content, not Backend-generated error diagnosis.
+    Keep it in the original final_text channel to exercise the real fallback.
+    """
+    if fallback := SCENARIOS[case].get('fallback'):
+        return fallback
+    message = message_fixture(case)
+    parts = [block['content'] if block['type'] == 'markdown' else block['title']
+             for block in message['blocks'] if block['type'] in {'markdown', 'knowledge_entity'}]
+    return re.sub(r'\[\[cite:[^\]]+\]\]', '', '\n\n'.join(parts))
 
 
 def events_fixture(case, origin=None):
@@ -156,7 +292,7 @@ def app_factory():
         if owner_id != OWNER:
             raise HTTPException(403)
         case = case_for(run_id, 'run_')
-        result = {'stop_reason': 'stop', 'final_text': 'Mock 回复已完成。', 'final_reasoning': '',
+        result = {'stop_reason': 'stop', 'final_text': final_text_fixture(case), 'final_reasoning': '',
                   'turns': 1, 'duration_ms': 1, 'prompt_tokens': 0, 'completion_tokens': 0,
                   'truncated': False, 'message': message_fixture(case)}
         return {'run_id': run_id, 'task_id': 'task_' + case, 'attempt': 1, 'status': 'completed',

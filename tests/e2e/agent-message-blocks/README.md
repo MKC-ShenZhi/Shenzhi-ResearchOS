@@ -14,15 +14,40 @@ uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fix
 
 看到启动信息后打开 **http://127.0.0.1:18100/__e2e__/preview**，选择：
 
-- 完整图片、说明和来源角标：你提供的 Transformer 图，含 ImageBlock 所有字段。
-- 无说明、无来源：caption 为空，reference_ids 为空列表。
-- 图片加载失败占位：合法资源 URL 返回 404。
-- 完整论文卡片、引用和详情跳转：含所有字段，Markdown 与卡片共用引用编号。
-- 基础论文卡片：data 使用空对象；无元信息、摘要或来源占位。
+- Image Block 正常：Transformer 架构图与编码器/解码器解读，含说明和来源。
+- Image Block 无说明文字：caption 为空，reference_ids 为空列表。
+- Image Block 图片加载失败：合法资源 URL 返回 404，保留正文架构解读。
+- Paper Card 正常：以 Diffusion Policy 为对照，推荐少步流策略论文并给出阅读重点。
+- Paper Card 仅标题：data 使用空对象，保留论文入口。
+- 其他六个异常校验场景：图片地址不安全、来源缺失、重复标识，以及论文附加字段、来源、年份异常。全部会话仍在侧边栏和预览入口中保留。
+
+场景标题、用户问题和异常兜底文案统一定义在 mock_agent.py 的 SCENARIOS 中；服务启动时创建全部 11 个会话。标题用来区分用例，正文为预先编写的科研问答，配合真实图片及已记录的论文元数据演示消费者链路，不代表现场模型生成、检索或自动诊断。测试服务与元数据继续标记 Mock，不伪造真实模型调用记录。
+
+原先所有报告都返回相同的 final_text，结构化数据被拒绝后因而只显示“Mock 回复已完成”。现每个非法场景在原 final_text 通道提供不同的预设说明，真实 Backend 仍负责拒绝非法 message 并透传旧正文；没有修改生产错误分类或用文案替代字段校验。有效消息的旧正文由预设 Markdown/论文标题组成，不含内部引用键。
 
 这些链接打开真实 `/agents` 页面。首次打开自动续接 Backend SSE；刷新后显示 Backend 保存的历史消息。请直接查看预置回复，不发送新问题，因为本环境没有配置真实 Agent 或计费数据库。保持终端运行，按 Ctrl+C 关闭测试服务。
 
 默认仅监听本机：Mock Agent 18101、Backend 18100、Web 3311。端口占用时用 `--mock-port`、`--backend-port`、`--web-port` 指定其他端口，预览入口和日志目录以输出为准。测试服务不修改 `.env`，不重启现有 Docker 服务；Web 使用独立 `.next-e2e-agent-message-blocks` 构建目录及 tsconfig.e2e.json，不改开发用 tsconfig.json。
+
+### 启动、停止与重启快捷任务
+
+VS Code / Cursor 的「终端 → 运行任务」中选择：
+
+- **Mock：启动 Block 预览**：就绪后显示 `Mock preview ready.` 和预览入口。
+- **Mock：停止 Block 预览**：Windows 下停止当前工作区的预览，等待整套子进程清理。
+- **Mock：重启 Block 预览**：按顺序停止再启动，重新载入 Python Mock 数据和新建测试会话。
+
+Windows 也可以在另一终端执行停止命令：
+
+```powershell
+uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fixtures.py --stop
+```
+
+同一工作区只允许一个受管理的手动预览，即使换端口也不能重复启动。停止命令无需记 PID 或端口，只通知当前工作区的预览；未运行时直接返回。Python 数据修改后用重启任务，再从新打印的预览链接打开场景；Web 样式仍可热更新。非 Windows 平台沿用 Ctrl+C，暂不支持 `--stop` 快捷任务。
+
+Windows 通过系统 Job Object 的 `KILL_ON_JOB_CLOSE` 管理测试服务树。内部启动器先加入 Job 再启动原命令，覆盖 venv Python 重定向器、Next 启动器及它们的后代；Ctrl+C、任务终止或 supervisor 被强制结束时，系统会清理归属该 Job 的服务。正常退出不以直接启动器是否存活为清理条件，不按进程名称或端口批量终止服务。实现依据见 [Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)。
+
+启动前会检查三个端口是否空闲；占用即报错，不接受旧进程的健康响应，也不擅自终止占用者。旧版脚本已遗留、尚未纳入 Job 的进程，需要在首次切换时清理一次，之后新任务不再依赖手动 taskkill。服务和日志仍为独立测试环境，不清理构建目录或日志文件。
 
 ## 自动链路测试
 
@@ -46,6 +71,8 @@ PaperCard 额外覆盖：完整/空 data 经真实 Backend 校验、SSE 和历�
 
 - `mock_agent.py`：现有 `/internal/v2` 的配置、Task/Run、事件接口及测试图片资源。
 - `fixtures.py`：准备预置会话，管理隔离环境、服务进程和手动预览入口。
+- `process_lifecycle.py`：服务进程树归属、Windows 预览单实例锁和停止信号，以及内部受控启动器。
+- `test_process_lifecycle.py`：真实子进程回归测试，覆盖启动器提前退出、强制结束 supervisor、停止/重启和其他服务不受影响。
 - `test_message_blocks.py`：完整 HTTP/SSE/历史及真实 Web 冒烟验证。
 - `assets/transformer-architecture.png`：用户提供的原始架构图，测试不依赖外部图床。
 - `assets/KnowledgeEntity/paper-card.json`：包含全部可选字段的真实论文卡片 Mock。
