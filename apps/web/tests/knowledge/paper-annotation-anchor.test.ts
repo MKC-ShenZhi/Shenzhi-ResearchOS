@@ -21,6 +21,27 @@ test("跨行矩形不合并，锚点拒绝越界", () => {
   assert.equal(validateAnchor({ version: 1, prefix: "", suffix: "", pageWidth: 612, pageHeight: 792, rotation: 0, rects: [{ x: .9, y: .2, width: .2, height: .02 }] }), false);
 });
 
+test("同一视觉行只合并相邻片段，不跨选区中的明显空白", () => {
+  const rects = mergeSelectionRects([
+    { x: .1, y: .2, width: .12, height: .02 },
+    { x: .222, y: .2, width: .08, height: .02 },
+    { x: .34, y: .2, width: .1, height: .02 },
+  ]);
+  assert.equal(rects.length, 2);
+  assert.ok(Math.abs(rects[0].x - .1) < 1e-9);
+  assert.ok(Math.abs(rects[0].width - .202) < 1e-9);
+  assert.ok(Math.abs(rects[1].x - .34) < 1e-9);
+});
+
+test("视觉行归组容忍轻微的斜体基线偏差", () => {
+  const rects = mergeSelectionRects([
+    { x: .1, y: .2, width: .1, height: .02 },
+    { x: .202, y: .204, width: .1, height: .02 },
+  ]);
+  assert.equal(rects.length, 1);
+  assert.ok(Math.abs(rects[0].width - .202) < 1e-9);
+});
+
 test("选区工具条位置随页面滚动重新映射到选区锚点", () => {
   const selectionRect = { x: 0.2, y: 0.3, width: 0.4, height: 0.02 };
   const toolbarSize = { width: 300, height: 40 };

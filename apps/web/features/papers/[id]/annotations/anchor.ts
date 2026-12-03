@@ -49,7 +49,15 @@ export function mergeSelectionRects(rects: AnnotationRect[]): AnnotationRect[] {
   const merged: AnnotationRect[] = [];
   for (const rect of sorted) {
     const previous = merged.at(-1);
-    if (previous && Math.abs(previous.y - rect.y) < 0.003 && Math.abs(previous.height - rect.height) < 0.003 && rect.x <= previous.x + previous.width + 0.003) {
+    // getClientRects() can split one selected text run into several fragments.
+    // Merge only near-touching fragments on the same visual line; larger gaps
+    // can represent unselected spaces, columns, or unrelated PDF text runs.
+    const sameVisualLine = previous &&
+      Math.abs(previous.y + previous.height / 2 - (rect.y + rect.height / 2)) <= Math.max(previous.height, rect.height) * 0.35 &&
+      Math.abs(previous.height - rect.height) <= Math.max(previous.height, rect.height) * 0.35;
+    const horizontalGap = previous ? rect.x - (previous.x + previous.width) : Number.POSITIVE_INFINITY;
+    const adjacent = previous && horizontalGap <= Math.max(previous.height, rect.height) * 0.2;
+    if (previous && sameVisualLine && adjacent) {
       previous.width = Math.max(previous.x + previous.width, rect.x + rect.width) - previous.x;
     } else merged.push({ ...rect });
   }
