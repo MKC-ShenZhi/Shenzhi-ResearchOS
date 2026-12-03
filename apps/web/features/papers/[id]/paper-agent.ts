@@ -233,6 +233,7 @@ export function paperAgentRunRequest(
     prompt: buildPaperAgentPrompt(paper, question, selection),
     history: paperAgentHistory(turns, paper.id),
     mode: "fast" as const,
+    model: "",
     skills: [] as string[],
   };
 }

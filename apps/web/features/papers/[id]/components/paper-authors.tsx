@@ -2,17 +2,54 @@
 
 import { useState } from "react";
 import Image from "next/image";
+import { useQueries } from "@tanstack/react-query";
+import { BffKnowledgeClient } from "@/clients/knowledge/bff";
+import { scholarAvatarSource, scholarInitials } from "@/features/knowledge/scholars/presentation";
+import type { ScholarProfile } from "@/clients/knowledge/scholar-profiles";
 
 type PaperAuthor = string | { name: string; avatarUrl?: string | null };
+
+function normalizedName(value?: string | null) {
+  return value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase() ?? "";
+}
+
+function matchedAvatar(author: PaperAuthor, profiles: ScholarProfile[]) {
+  const name = typeof author === "string" ? author : author.name;
+  const explicit = typeof author === "string" ? null : author.avatarUrl;
+  if (explicit) return explicit;
+  const target = normalizedName(name);
+  const matches = profiles.filter((profile) =>
+    [profile.name_en, profile.name_zh, ...(profile.aliases ?? [])]
+      .some((candidate) => normalizedName(candidate) === target),
+  );
+  return matches.length === 1 ? matches[0].avatar_path ?? null : null;
+}
 
 export function PaperAuthors({
   authors,
   collapsedCount = 6,
+  compact = false,
 }: {
   authors: PaperAuthor[];
   collapsedCount?: number;
+  compact?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, string>>({});
+  const lookups = useQueries({
+    queries: authors.map((entry) => {
+      const name = typeof entry === "string" ? entry : entry.name;
+      const query = name.trim();
+      return {
+        queryKey: ["knowledge", "paper-author-scholar", normalizedName(query)],
+        queryFn: ({ signal }: { signal: AbortSignal }) =>
+          new BffKnowledgeClient().searchScholarProfiles(query, 10, 0, signal),
+        enabled: Boolean(query),
+        staleTime: 5 * 60_000,
+        retry: false,
+      };
+    }),
+  });
   if (authors.length === 0) {
     return <p className="text-sm text-muted">作者信息暂不可用</p>;
   }
@@ -24,14 +61,26 @@ export function PaperAuthors({
 
   return (
     <div aria-label="论文作者" className="min-w-0 text-sm leading-6 text-ink-2">
-      <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-2">
+      <ul className={`flex min-w-0 flex-wrap ${compact ? "gap-x-2.5 gap-y-1.5" : "gap-x-3 gap-y-2"}`}>
         {visibleAuthors.map((entry, index) => {
           const author = typeof entry === "string" ? { name: entry, avatarUrl: null } : entry;
-          const initial = Array.from(author.name.trim())[0] ?? "?";
+          const avatarUrl = matchedAvatar(entry, lookups[index]?.data?.items ?? []);
+          const safeAvatar = scholarAvatarSource(avatarUrl, failedImages[author.name] ?? null);
+          const initial = scholarInitials(author.name);
           return (
-            <li key={`${author.name}-${index}`} className="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <span aria-hidden="true" className="relative inline-flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary-soft text-[11px] font-medium text-primary">
-                {author.avatarUrl ? <Image src={author.avatarUrl} alt="" fill sizes="24px" unoptimized className="object-cover" /> : initial}
+            <li key={`${author.name}-${index}`} className={`inline-flex min-w-0 max-w-full items-center ${compact ? "gap-1.5 text-[13px]" : "gap-2 text-sm"}`}>
+              <span aria-hidden="true" className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-primary/10 bg-primary-soft font-medium tracking-wide text-primary ${compact ? "size-7 text-xs" : "size-8 text-sm"}`}>
+                {safeAvatar ? (
+                  <Image
+                    src={safeAvatar}
+                    alt=""
+                    fill
+                    sizes={compact ? "28px" : "32px"}
+                    unoptimized
+                    className="object-cover"
+                    onError={() => setFailedImages((current) => ({ ...current, [author.name]: safeAvatar }))}
+                  />
+                ) : initial}
               </span>
               <span className="break-words">{author.name}</span>
             </li>

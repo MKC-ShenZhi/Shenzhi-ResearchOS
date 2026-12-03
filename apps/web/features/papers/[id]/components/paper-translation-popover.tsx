@@ -156,7 +156,7 @@ export function PaperTranslationPopover({
       {loading && <p role="status" className="text-xs text-muted">{controls.status === "streaming" ? "正在生成译文…" : "正在连接 Agent…"}</p>}
       {failure && <p role="alert" className="text-xs text-danger">{controls.error || "翻译失败，请重试"}</p>}
       {current && (completed || loading) && <div className="space-y-2 border-t border-line pt-2">
-        <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文 · AI 生成</span>{completed && <button type="button" onClick={() => void navigator.clipboard.writeText(current.translatedText).then(() => setCopyStatus("译文已复制")).catch(() => setCopyStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary"><Copy className="size-3.5" />复制</button>}</div>
+        <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文</span>{completed && <button type="button" onClick={() => void navigator.clipboard.writeText(current.translatedText).then(() => setCopyStatus("译文已复制")).catch(() => setCopyStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary"><Copy className="size-3.5" />复制</button>}</div>
         <LatexRenderer content={current.translatedText} aria-label="选段译文" className="text-sm leading-6 text-ink-2" />
         {completed && <button type="button" onClick={() => onExpand(current)} className="min-h-8 rounded-md border border-line px-2.5 text-xs">展开阅读</button>}
         {copyStatus && <p role="status" className="text-xs text-muted">{copyStatus}</p>}

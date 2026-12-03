@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { streamAgentRun } from "@/clients/backend/agent";
+import { fetchAgentConfig, streamAgentRun } from "@/clients/backend/agent";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { isAbortError, requestIdForApiError } from "@/clients/backend/http";
 import {
@@ -20,6 +20,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
   const sendLockedRef = useRef(false);
   const sequenceRef = useRef(0);
   const pendingRunsRef = useRef(new Map<string, PendingPaperAgentRun>());
+  const modelRef = useRef<string | null>(null);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -53,6 +54,10 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
     dispatch({ type: "start", question, userId, assistantId, selection });
 
     try {
+      const model = modelRef.current ?? (await fetchAgentConfig()).default_model?.trim();
+      if (!model) throw new Error("当前没有可用的 AI 对话模型，请检查模型配置后重试");
+      modelRef.current = model;
+      operation.request.model = model;
       await streamAgentRun(operation.request, {
         onRunStart: (runId) => dispatch({ type: "run_start", assistantId, runId }),
         onMessageEvent: (event) => dispatch({ type: "message_event", assistantId, event }),

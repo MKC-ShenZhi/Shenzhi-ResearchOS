@@ -5,7 +5,6 @@ import { Badge } from "@/components/ui/badge";
 import { paperDoiUrl } from "@/lib/navigation/paper";
 import { PaperAuthors } from "./paper-authors";
 import { PaperCitationPanel } from "./paper-citation-panel";
-import type { TranslationMode } from "../paper-translation";
 
 function InfoSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -16,10 +15,9 @@ function InfoSection({ title, children }: { title: string; children: React.React
   );
 }
 
-export function PaperInfoPanel({ paper, focusCitationToken = 0, focusAudioToken = 0, audioGuide, translationMode = "original", onTranslationModeChange }: {
-  paper: KnowledgePaperDetail; focusCitationToken?: number; translationMode?: TranslationMode;
+export function PaperInfoPanel({ paper, focusCitationToken = 0, focusAudioToken = 0, audioGuide }: {
+  paper: KnowledgePaperDetail; focusCitationToken?: number;
   focusAudioToken?: number; audioGuide?: ReactNode;
-  onTranslationModeChange?: (mode: TranslationMode) => void;
 }) {
   const citationSectionRef = useRef<HTMLElement>(null);
   const audioGuideRef = useRef<HTMLElement>(null);
@@ -50,7 +48,7 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0, focusAudioToken 
       </InfoSection>
 
       <InfoSection title="作者">
-        <PaperAuthors authors={paper.authors} />
+        <PaperAuthors authors={paper.authors} compact />
       </InfoSection>
 
       <section ref={citationSectionRef} id="paper-citation-information" className="scroll-mt-4 border-b border-line/70 px-4 py-4 last:border-b-0">
@@ -93,12 +91,6 @@ export function PaperInfoPanel({ paper, focusCitationToken = 0, focusAudioToken 
           </div>
         </InfoSection>
       )}
-
-      {onTranslationModeChange && <InfoSection title="摘要双语阅读">
-        <div role="group" aria-label="摘要阅读模式" className="flex gap-1 rounded-lg bg-chip p-1">
-          {([ ["original", "原文"], ["translated", "中文"], ["bilingual", "双语"] ] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={translationMode === mode} onClick={() => onTranslationModeChange(mode)} className="min-h-9 flex-1 rounded-md px-2 text-xs text-muted aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm">{label}</button>)}
-        </div>
-      </InfoSection>}
 
       {audioGuide && <section ref={audioGuideRef} id="paper-audio-guide" className="scroll-mt-4 border-b border-line/70 px-4 py-4 last:border-b-0">{audioGuide}</section>}
     </div>

@@ -489,8 +489,6 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
               translation={{ ...translation, selection: translationSelection, onClearSelection: () => { translation.cancel(); setTranslationSelection(null); }, onExpand: expandTranslation, onSaved: () => { setRightPanelTab("notes"); setMobilePanel("assistant"); }, onLocateSelection: handleLocateSelection }}
               expandedTranslation={expandedTranslation}
               onCloseTranslation={closeExpandedTranslation}
-              translationMode={translationMode}
-              onTranslationModeChange={handleTranslationModeChange}
               onCollapse={() => setAssistantCollapsed(true)}
               onMobileClose={() => setMobilePanel("reader")}
             />
