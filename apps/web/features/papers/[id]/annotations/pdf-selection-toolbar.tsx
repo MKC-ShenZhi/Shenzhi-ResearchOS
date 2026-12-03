@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown, Highlighter } from "lucide-react";
 import { authClient } from "@/components/auth/auth-client";
 import type { AnnotationAnchor, AnnotationColor } from "@/clients/backend/paper-annotations";
 import { getSelectionToolbarPosition } from "./anchor";
@@ -28,7 +29,6 @@ export function PdfSelectionToolbar({ selection, notice, onClose, onCreated, pap
   const colorButtonRef = useRef<HTMLButtonElement>(null);
   const colorPanelRef = useRef<HTMLDivElement>(null);
   const [colorPanelPosition, setColorPanelPosition] = useState({ left: 8, top: 8 });
-  useEffect(() => { setColorOpen(false); }, [selection]);
   useEffect(() => {
     if (!colorOpen) return;
     const closeOutside = (event: PointerEvent) => { if (!toolbarRef.current?.contains(event.target as Node) && !colorPanelRef.current?.contains(event.target as Node)) setColorOpen(false); };
@@ -40,7 +40,7 @@ export function PdfSelectionToolbar({ selection, notice, onClose, onCreated, pap
     const place = () => {
       const rect = colorButtonRef.current?.getBoundingClientRect();
       if (!rect) return;
-      setColorPanelPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 200)), top: rect.bottom + 8 + 110 <= window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 118) });
+      setColorPanelPosition({ left: Math.max(8, Math.min(rect.right - 96, window.innerWidth - 200)), top: rect.bottom + 8 + 70 <= window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 78) });
     };
     place();
     window.addEventListener("resize", place);
@@ -130,18 +130,15 @@ export function PdfSelectionToolbar({ selection, notice, onClose, onCreated, pap
   };
   const selectionContext = (): PaperSelectionContext => ({ paperId: selection.paperId, paperTitle, pageNumber: selection.pageNumber, selectedText: selection.selectedText, anchor: selection.anchor, documentFingerprint: selection.documentFingerprint });
   const choose = (callback?: (context: PaperSelectionContext) => void) => { callback?.(selectionContext()); onClose(); };
-  return <div role="toolbar" aria-label="论文选区操作" className="fixed z-50 flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-lg border border-line bg-card p-1 text-xs text-ink shadow-card" ref={toolbarRef} style={{ left: position.left, top: position.top }}>
+  return <div data-paper-selection-toolbar role="toolbar" aria-label="论文选区操作" className="fixed z-50 flex max-w-[calc(100vw-16px)] flex-wrap items-center gap-1 rounded-xl border border-line bg-card p-1 text-xs text-ink shadow-card" ref={toolbarRef} style={{ left: position.left, top: position.top }}>
     {onAskAI && <button type="button" className="rounded px-2 py-1 text-primary hover:bg-primary-soft" onClick={() => choose(onAskAI)}>问 AI</button>}
     {onTranslate && <button type="button" className="rounded px-2 py-1 text-primary hover:bg-primary-soft" onClick={() => choose(onTranslate)}>翻译</button>}
-    <div className="flex h-8 shrink-0 items-center">
-      <button type="button" className="flex h-8 flex-col items-center justify-center rounded-l px-2 hover:bg-chip" disabled={isSaving} onClick={() => void add("highlight")}>{isSaving ? "保存中…" : "高亮"}<span aria-hidden="true" className="mt-0.5 block h-0.5 w-6 rounded" style={{ backgroundColor: highlightColor(recentColor).swatch }} /></button>
-      <button ref={colorButtonRef} type="button" aria-label="选择高亮颜色" aria-expanded={colorOpen} className="flex h-8 w-6 items-center justify-center rounded-r hover:bg-chip" disabled={isSaving} onClick={() => setColorOpen((open) => !open)}><span aria-hidden="true">⌄</span></button>
-    </div>
+    <button ref={colorButtonRef} type="button" aria-label="高亮，选择颜色" aria-expanded={colorOpen} disabled={isSaving} onClick={() => setColorOpen((open) => !open)} className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-black/5 px-2.5 font-medium text-ink transition-[filter,box-shadow] hover:brightness-[0.97] focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50" style={{ backgroundColor: highlightColor(recentColor).swatch }}><Highlighter size={14} strokeWidth={1.8} aria-hidden="true" />{isSaving ? "保存中…" : "高亮"}<ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" className={`ml-0.5 transition-transform ${colorOpen ? "rotate-180" : ""}`} /></button>
     <button type="button" className="rounded px-2 py-1 hover:bg-chip" disabled={isSaving} onClick={() => void add("note")}>{isSaving ? "保存中…" : "批注"}</button>
     <button type="button" className="rounded px-2 py-1 hover:bg-chip" onClick={() => void navigator.clipboard.writeText(selection.selectedText).then(onClose).catch(() => setError("复制失败，请检查浏览器权限"))}>复制</button>
     <button type="button" aria-label="关闭选区工具条" onClick={onClose}>×</button>
     {notice && <span role="status" className="absolute left-0 top-full rounded bg-card p-2 text-muted shadow-card">{notice}</span>}
     {error && <span role="alert" className="absolute left-0 top-full rounded bg-card p-2 text-danger shadow-card">{error}</span>}
-    {colorOpen && createPortal(<div ref={colorPanelRef} className="fixed z-[100]" style={colorPanelPosition} onPointerDown={(event) => event.preventDefault()}><HighlightColorPanel current={recentColor} disabled={isSaving} onChoose={(color) => { setRecentColor(color); setColorOpen(false); void add("highlight", color); }} /></div>, document.body)}
+    {colorOpen && createPortal(<div data-highlight-color-panel ref={colorPanelRef} className="fixed z-[100]" style={colorPanelPosition} onPointerDown={(event) => event.preventDefault()}><HighlightColorPanel current={recentColor} disabled={isSaving} onChoose={(color) => { setRecentColor(color); setColorOpen(false); void add("highlight", color); }} /></div>, document.body)}
   </div>;
 }

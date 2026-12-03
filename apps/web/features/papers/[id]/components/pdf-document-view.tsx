@@ -5,6 +5,7 @@ import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import { cn } from "@/lib/utils";
 import { normalizeSelectionRects, selectionContext } from "../annotations/anchor";
+import { highlightColor } from "../annotations/highlight-colors";
 import { PdfAnnotationLayer } from "../annotations/pdf-annotation-layer";
 import { PdfSelectionToolbar, type PdfSelection } from "../annotations/pdf-selection-toolbar";
 import { usePaperAnnotations } from "../annotations/paper-annotations-context";
@@ -264,6 +265,7 @@ export function PdfDocumentView({
       setSelection({ paperId, pageNumber, selectedText, documentFingerprint: fingerprintRef.current, anchor: { version: 1, ...context, pageWidth, pageHeight, rotation, rects } });
     };
     const onPointerUp = (event: PointerEvent) => window.requestAnimationFrame(() => {
+        if (event.target instanceof Element && event.target.closest('[data-paper-selection-toolbar], [data-highlight-color-panel], [data-highlight-editor]')) return;
         const current = window.getSelection();
         if (current && !current.isCollapsed) { readSelection(); return; }
         const target = event.target instanceof Element ? event.target : null;
@@ -291,7 +293,7 @@ export function PdfDocumentView({
 
   const locationRequest = useMemo(() => targetSelection
     ? { kind: "selection" as const, page: targetSelection.pageNumber, anchor: targetSelection.anchor, fingerprint: targetSelection.documentFingerprint, id: `${targetSelection.paperId}:${targetSelection.pageNumber}:${targetSelection.selectedText.slice(0, 40)}` }
-    : targetItem ? { kind: "annotation" as const, page: targetItem.page_number, anchor: targetItem.anchor, fingerprint: targetItem.document_fingerprint, id: `annotation:${targetItem.id}:${targetItem.version}` }
+    : targetItem ? { kind: "annotation" as const, page: targetItem.page_number, anchor: targetItem.anchor, fingerprint: targetItem.document_fingerprint, color: targetItem.kind === "highlight" ? targetItem.color : null, id: `annotation:${targetItem.id}:${targetItem.version}` }
       : null, [targetSelection, targetItem]);
   useEffect(() => {
     const request = locationRequest;
@@ -316,7 +318,7 @@ export function PdfDocumentView({
     const frame = root.querySelector<HTMLElement>(`[data-pdf-page-number="${request.page}"]`);
     if (!frame) return;
     if (!readyPagesRef.current.has(request.page) || !frame.querySelector(".textLayer")) {
-      frame.scrollIntoView({ block: "start", behavior: "smooth" });
+      root.scrollTop += frame.getBoundingClientRect().top - root.getBoundingClientRect().top;
       return;
     }
     const animation = window.requestAnimationFrame(() => {
@@ -328,11 +330,40 @@ export function PdfDocumentView({
         else onSelectionLocated();
         return;
       }
-      frame.scrollIntoView({ block: "start", behavior: "smooth" });
       const rect = request.anchor.rects[0];
-      if (rect) root.scrollBy({ top: rect.y * frame.clientHeight - root.clientHeight / 3, behavior: "smooth" });
-      frame.classList.add("outline", "outline-2", "outline-primary");
-      window.setTimeout(() => frame.classList.remove("outline", "outline-2", "outline-primary"), 1800);
+      if (!rect) return;
+      const frameBounds = frame.getBoundingClientRect();
+      const rootBounds = root.getBoundingClientRect();
+      const targetTop = frameBounds.top + rect.y * frameBounds.height;
+      const targetLeft = frameBounds.left + rect.x * frameBounds.width;
+      root.scrollTop += targetTop - rootBounds.top - root.clientHeight / 3;
+      if (targetLeft < rootBounds.left || targetLeft > rootBounds.right) {
+        root.scrollLeft += targetLeft - rootBounds.left - root.clientWidth / 3;
+      }
+      const locationColor = request.kind === "annotation" && request.color
+        ? highlightColor(request.color).overlay
+        : "rgb(255 214 102 / 0.28)";
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      for (const selectionRect of request.anchor.rects) {
+        const marker = document.createElement("span");
+        marker.setAttribute("aria-hidden", "true");
+        marker.className = "pointer-events-none absolute z-[4] rounded-[2px] mix-blend-multiply";
+        Object.assign(marker.style, {
+          left: `${selectionRect.x * 100}%`, top: `${selectionRect.y * 100}%`,
+          width: `${selectionRect.width * 100}%`, height: `${selectionRect.height * 100}%`,
+          backgroundColor: locationColor,
+        });
+        frame.appendChild(marker);
+        if (reducedMotion) {
+          window.setTimeout(() => marker.remove(), 1200);
+        } else {
+          const animation = marker.animate([
+            { opacity: 0, offset: 0 }, { opacity: 1, offset: 0.08 },
+            { opacity: 1, offset: 0.65 }, { opacity: 0, offset: 1 },
+          ], { duration: 1700, easing: "ease-out", fill: "forwards" });
+          animation.onfinish = () => marker.remove();
+        }
+      }
       if (request.kind === "annotation") clearLocation();
       else onSelectionLocated();
     });

@@ -2,30 +2,34 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ArrowUpRight, Check, ChevronDown, Trash2 } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { fetchPaperAnnotations, fetchPaperAnnotationOverlay, paperAnnotationsQueryKey, type AnnotationColor, type AnnotationItem } from "@/clients/backend/paper-annotations";
 import { useAuth } from "@/components/auth/auth-provider";
 import { usePaperAnnotations } from "./paper-annotations-context";
-
-const colors: { value: AnnotationColor; label: string; swatch: string }[] = [
-  { value: "yellow", label: "黄色", swatch: "bg-amber-300" },
-  { value: "green", label: "绿色", swatch: "bg-emerald-300" },
-  { value: "blue", label: "蓝色", swatch: "bg-sky-300" },
-  { value: "pink", label: "粉色", swatch: "bg-pink-300" },
-  { value: "purple", label: "紫色", swatch: "bg-violet-300" },
-];
+import { highlightColor, highlightColors } from "./highlight-colors";
 
 function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (item: AnnotationItem) => void }) {
   const { fingerprint, update, remove, userId, paperId, hoveredItemId, setHoveredItemId } = usePaperAnnotations();
   const [draft, setDraft] = useState(item.note_content ?? "");
   const [current, setCurrent] = useState(item);
   const [editing, setEditing] = useState(false);
+  const [colorOpen, setColorOpen] = useState(false);
+  const colorMenuRef = useRef<HTMLDivElement>(null);
   const [originalExpanded, setOriginalExpanded] = useState(false);
   const [status, setStatus] = useState<"saved" | "dirty" | "saving" | "error" | "conflict">("saved");
   const pending = useRef<Promise<unknown> | null>(null);
   const latest = useRef(draft);
   const currentRef = useRef(current);
   useEffect(() => { currentRef.current = current; }, [current]);
+  useEffect(() => {
+    if (!colorOpen) return;
+    const closeOutside = (event: PointerEvent) => { if (!colorMenuRef.current?.contains(event.target as Node)) setColorOpen(false); };
+    const closeEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setColorOpen(false); };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeEscape);
+    return () => { document.removeEventListener("pointerdown", closeOutside); document.removeEventListener("keydown", closeEscape); };
+  }, [colorOpen]);
   const enqueue = <T,>(operation: () => Promise<T>): Promise<T> => {
     const previous = pending.current ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(operation);
@@ -94,7 +98,7 @@ function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (it
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, status, editing]);
   const changedPdf = !fingerprint || !item.document_fingerprint || fingerprint !== item.document_fingerprint;
-  const color = colors.find((entry) => entry.value === current.color) ?? colors[0];
+  const color = highlightColor(current.color);
   const statusLabel = status === "saved" ? "已保存" : status === "dirty" ? "待保存" : status === "saving" ? "保存中" : status === "conflict" ? "版本冲突" : "保存失败";
   const isHovered = hoveredItemId === item.id;
 
@@ -104,43 +108,43 @@ function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (it
     onMouseLeave={() => setHoveredItemId(hoveredItemId === item.id ? null : hoveredItemId)}
     onFocus={() => setHoveredItemId(item.id)}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setHoveredItemId(hoveredItemId === item.id ? null : hoveredItemId); }}
-    className={`space-y-3 rounded-xl border bg-card p-4 transition-colors ${isHovered ? "border-primary/40" : "border-line"}`}
+    className={`space-y-3 rounded-xl border bg-card p-4 transition-colors ${isHovered ? "border-primary/50 bg-primary-soft/10" : "border-line"}`}
   >
-    <header className="flex items-center justify-between gap-3">
+    <header className="flex items-center justify-between gap-3 border-b border-line/70 pb-3">
       <div className="flex min-w-0 items-center gap-2">
-        <span className={`size-2.5 shrink-0 rounded-full ${color.swatch}`} aria-hidden="true" />
-        <span className="truncate text-xs font-medium text-ink-2">{item.kind === "note" ? "批注笔记" : "原文高亮"}</span>
-        <span className="shrink-0 rounded-full bg-chip px-2 py-0.5 text-[11px] text-muted">第 {item.page_number} 页</span>
+        <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color.swatch }} aria-hidden="true" />
+        <span className="truncate text-sm font-semibold text-ink">{item.kind === "note" ? "批注笔记" : "原文高亮"}</span>
+        <span className="shrink-0 text-xs tabular-nums text-muted">第 {item.page_number} 页</span>
       </div>
       <span role="status" className={`shrink-0 text-[11px] ${status === "error" || status === "conflict" ? "text-danger" : "text-muted"}`}>{statusLabel}</span>
     </header>
 
-    <section aria-label="论文原文" className="space-y-1.5">
-      <h3 className="text-[11px] font-medium text-muted">原文摘录</h3>
-      <blockquote className={`break-words border-l-2 border-line pl-3 text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-3"}`}>{item.selected_text}</blockquote>
+    <section aria-label="论文原文" className="space-y-2">
+      <h3 className="text-xs font-medium text-muted">原文摘录</h3>
+      <blockquote className={`break-words rounded-lg bg-chip/60 px-3 py-2.5 text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-3"}`}>{item.selected_text}</blockquote>
       {item.selected_text.length > 180 && <button type="button" aria-expanded={originalExpanded} onClick={() => setOriginalExpanded((value) => !value)} className="min-h-8 rounded px-1 text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-primary">{originalExpanded ? "收起原文" : "展开原文"}</button>}
     </section>
 
-    {item.kind === "note" && <section aria-label="我的笔记" className="space-y-1.5 border-t border-line/70 pt-3">
-      <div className="flex items-center justify-between gap-2"><h3 className="text-[11px] font-medium text-muted">我的笔记</h3>{!editing && <button type="button" onClick={() => setEditing(true)} className="min-h-8 rounded px-2 text-xs font-medium text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary">编辑笔记</button>}</div>
+    {item.kind === "note" && <section aria-label="我的笔记" className="space-y-2">
+      <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-medium text-muted">我的笔记</h3>{!editing && <button type="button" onClick={() => setEditing(true)} className="min-h-8 rounded px-2 text-xs font-medium text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary">编辑</button>}</div>
       {editing ? <>
         <textarea autoFocus aria-label="批注内容" value={draft} maxLength={20000} onChange={(event) => { latest.current = event.target.value; setDraft(event.target.value); setStatus("dirty"); }} className="min-h-24 w-full resize-y rounded-lg border border-line bg-background p-3 text-sm leading-6 text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/15" />
         <div className="flex flex-wrap items-center justify-end gap-2"><button type="button" disabled={status === "saving"} onClick={cancelEdit} className="min-h-9 rounded-lg px-3 text-xs text-muted hover:bg-chip disabled:opacity-50">取消</button><button type="button" disabled={status === "saving"} onClick={() => void saveAndClose()} className="min-h-9 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-50">{status === "saving" ? "正在保存…" : "保存笔记"}</button></div>
-      </> : draft.trim() ? <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm leading-6 text-ink">{draft}</p> : <p className="text-sm text-muted">还没有笔记</p>}
+      </> : draft.trim() ? <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{draft}</p> : <p className="text-sm text-muted">还没有笔记</p>}
     </section>}
 
     {changedPdf && <p className="rounded-md bg-chip/70 px-2.5 py-2 text-xs text-muted">PDF 版本未知或已变化，标注位置待确认</p>}
     {(status === "error" || status === "conflict") && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-danger/5 px-3 py-2 text-xs text-danger"><span>{status === "conflict" ? "其他位置已更新；本地草稿仍在此页。" : "保存失败，内容仍在此页。"}</span>{status === "error" && <button type="button" onClick={() => void save()} className="underline underline-offset-2">重试</button>}{status === "conflict" && <button type="button" onClick={() => void reloadServer()} className="underline underline-offset-2">载入服务端内容</button>}<button type="button" onClick={() => void navigator.clipboard.writeText(draft)} className="underline underline-offset-2">复制内容</button></div>}
 
-    <footer className="flex items-center justify-between border-t border-line/70 pt-2">
-      <button type="button" onClick={() => onLocate(item)} className="min-h-9 rounded-lg px-2 text-xs font-medium text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary">定位到原文</button>
-      <details className="group relative">
-        <summary className="flex min-h-9 cursor-pointer list-none items-center rounded-lg px-3 text-xs text-muted hover:bg-chip focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">更多操作<span aria-hidden="true" className="ml-1 transition-transform group-open:rotate-180">⌄</span></summary>
-        <div className="absolute bottom-full right-0 z-20 mb-1 w-44 space-y-3 rounded-xl border border-line bg-card p-3 shadow-card">
-          <label className="block space-y-1.5 text-xs text-muted"><span>标注颜色</span><select aria-label="标注颜色" value={current.color} onChange={(event) => { void changeColor(event.target.value as AnnotationColor); }} className="min-h-9 w-full rounded-md border border-line bg-background px-2 text-ink">{colors.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <button type="button" className="min-h-9 w-full rounded-md px-2 text-left text-xs text-danger hover:bg-danger/5 focus-visible:outline-2 focus-visible:outline-danger" onClick={() => { if (window.confirm("删除这条标注？")) void deleteItem(); }}>删除标注</button>
-        </div>
-      </details>
+    <footer className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.8fr)] gap-1.5 border-t border-line/70 pt-3">
+      <button type="button" onClick={() => onLocate(current)} className="inline-flex min-h-10 min-w-0 items-center justify-center gap-1 rounded-lg bg-primary-soft px-1.5 text-xs font-semibold text-primary hover:bg-primary-soft/70 focus-visible:outline-2 focus-visible:outline-primary">定位原文 <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" /></button>
+      <div ref={colorMenuRef} className="relative min-w-0">
+        <button type="button" aria-label={`修改标注颜色，当前${color.label}`} aria-expanded={colorOpen} disabled={status === "saving"} onClick={() => setColorOpen((open) => !open)} className="inline-flex min-h-10 w-full items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium text-ink-2 hover:bg-chip focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"><span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color.swatch }} aria-hidden="true" />颜色 <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" /></button>
+        {colorOpen && <div role="group" aria-label="选择标注颜色" className="absolute bottom-full left-1/2 z-20 mb-2 flex w-52 -translate-x-1/2 items-center justify-between gap-1 rounded-xl border border-line bg-card p-2.5 shadow-lg">
+          {highlightColors.map((choice) => <button key={choice.value} type="button" title={choice.label} aria-label={`${choice.label}标注`} aria-pressed={current.color === choice.value} disabled={status === "saving"} onClick={() => { setColorOpen(false); void changeColor(choice.value); }} className="flex size-8 shrink-0 items-center justify-center rounded-full border border-black/10 text-ink transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50" style={{ backgroundColor: choice.swatch }}>{current.color === choice.value && <Check aria-hidden="true" className="size-4" />}</button>)}
+        </div>}
+      </div>
+      <button type="button" disabled={status === "saving"} onClick={() => void deleteItem()} className="inline-flex min-h-10 min-w-0 items-center justify-center gap-1 rounded-lg px-1 text-xs font-medium text-danger hover:bg-danger/5 focus-visible:outline-2 focus-visible:outline-danger disabled:opacity-50"><Trash2 aria-hidden="true" className="size-3.5 shrink-0" />删除</button>
     </footer>
   </article>;
 }
