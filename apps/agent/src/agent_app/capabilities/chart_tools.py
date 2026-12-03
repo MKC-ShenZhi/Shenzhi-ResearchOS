@@ -179,16 +179,19 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
             if saved:
                 cached.append(saved)
         if not cached:
-            # 渠道有响应但拿不到图（当前 Exa /search 不返回图片字段，只抽文本）：
-            # 这是**能力不可用**而不是查询错误——如实声明，让技能退回 draw_chart。
+            # Keep missing search links distinct from download/cache failures.
             return ToolOutput(
                 content=json.dumps({
                     'provider': 'Exa',
+                    'query': args.query,
                     'images': [],
+                    'markdown': '',
                     'unavailable': 'image_search',
-                    'note': '当前图片检索渠道没有返回任何可用图片（Exa /search 只抽文本内容，'
-                            '不提供图片链接）。改用 draw_chart 用来源里的数字自行渲图，'
-                            '或不要配图。',
+                    'reason': 'image_download_or_cache_failed' if images else 'no_image_links',
+                    'candidate_count': len(images),
+                    'note': ('Exa 返回了图片链接，但尝试的图片均未能下载并缓存。'
+                             if images else '本次 Exa 搜索结果没有可用图片链接。')
+                            + '可根据已有证据使用 draw_chart 绘图，或不配图。',
                 }, ensure_ascii=False))
         return json.dumps({
             'provider': 'Exa',
