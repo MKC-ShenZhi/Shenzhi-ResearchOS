@@ -205,5 +205,5 @@ flowchart TB
 | Agent 内核与配置 | `apps/agent/src/agent_app/execution/tools.py`、`runtime.py`、`api/shared.py` | `latent` 拦截、内核去业务化、`/internal/v2/config` 透传 `label` |
 | Backend 权限与套餐 | `apps/backend/app/api/agent.py`、`services/agent_entitlements/plans.py`、`data/agent_default_plans.json` | `/config` 按用户套餐标注可用态、去硬编码、依赖校验卡口与默认快照 |
 | Web 前端 | `apps/web/clients/backend/agent.ts`、`components/common/composer/composer.tsx`、`features/agent-chat/*` | 数据驱动展示 `label`、未授权 Skill 置灰禁用 |
-| Admin 控制台 | `apps/admin/src/features/agent/AgentCapabilitiesPanel.tsx`、`AgentManagement.tsx` | 「模型与供应商 / 用量与花销 / Skills & Tools」三 Tab 视图 |
+| Admin 控制台 | `apps/admin/src/features/agent/AgentCapabilitiesPanel.tsx`、`AgentManagement.tsx` | 「模型与供应商 / Token 用量 / Skills & Tools」三 Tab 视图 |
 | 自动化测试 | `apps/agent/tests/test_management_catalog_layering.py`、`test_skill_onboarding_e2e.py`、`apps/backend/tests/test_agent_skill_onboarding.py` | 分层漂移卡口、最小 `drawing` Skill 全链路接入与套餐校验 |

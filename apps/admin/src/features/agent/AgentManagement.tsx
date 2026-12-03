@@ -442,7 +442,7 @@ function CatalogDetail({ kind, id }: { kind: Catalog; id: string }) {
 
 const modules = [
   { id: 'providers', title: '模型与供应商', description: 'Provider / Model', icon: Layers },
-  { id: 'usage', title: '用量与花销', description: 'Token / 参考费用', icon: BarChart3 },
+  { id: 'usage', title: 'Token 用量', description: 'Token / 调用统计', icon: BarChart3 },
   { id: 'capabilities', title: 'Skills & Tools', description: '能力编排与工具池', icon: Wrench },
 ] as const;
 

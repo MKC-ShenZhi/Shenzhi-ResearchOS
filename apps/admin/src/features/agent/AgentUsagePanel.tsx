@@ -3,27 +3,17 @@ import { RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { useResource } from '../../useResource';
 
 type UsageWindow = { from_at: string; to_at: string; granularity: string };
-type PricingBasis = {
-  currency: string;
-  usd_to_cny: number;
-  price_mode: 'member' | 'standard';
-  provider_groups: Record<string, string>;
-  unpriced_models: string[];
-  disclaimer: string;
-};
 type UsageSummary = {
   window: UsageWindow;
-  pricing_basis: PricingBasis;
   totals: {
     calls: number;
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
     partial_calls: number;
     unknown_calls: number;
     estimated_calls: number;
-    unpriced_calls: number;
+    disclaimer: string;
   };
   trend: {
     date: string;
@@ -31,7 +21,6 @@ type UsageSummary = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
   }[];
   by_provider: {
     provider_id: string;
@@ -39,8 +28,6 @@ type UsageSummary = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
-    unpriced_calls: number;
   }[];
   by_model: {
     model_id: string;
@@ -50,10 +37,6 @@ type UsageSummary = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
-    pricing_tier_used: string | null;
-    unit_currency: string | null;
-    priced: boolean;
   }[];
   by_purpose: {
     purpose: string;
@@ -61,13 +44,11 @@ type UsageSummary = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
   }[];
 };
 
 type UserUsagePage = {
   window: UsageWindow;
-  pricing_basis: PricingBasis;
   items: {
     owner_id: string;
     user_id: string | null;
@@ -78,7 +59,6 @@ type UserUsagePage = {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
-    estimated_cost_cny: number;
     partial_calls: number;
     unknown_calls: number;
     estimated_calls: number;
@@ -89,7 +69,6 @@ type UserUsagePage = {
 };
 
 const fmtInt = (value: number) => value.toLocaleString('zh-CN');
-const fmtCny = (value: number) => '¥' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const fmtShortDate = (iso: string) => {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -108,9 +87,9 @@ function toLocalInput(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function compactAxisValue(value: number, metric: 'estimated_cost_cny' | 'total_tokens'): string {
-  if (metric === 'estimated_cost_cny') {
-    return value === 0 ? '¥0' : '¥' + value.toLocaleString('zh-CN', { maximumFractionDigits: value < 1 ? 3 : 2 });
+function compactAxisValue(value: number, metric: 'total_tokens' | 'calls'): string {
+  if (metric === 'calls') {
+    return fmtInt(Math.round(value));
   }
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
@@ -122,7 +101,7 @@ function TrendChart({
   metric,
 }: {
   points: UsageSummary['trend'];
-  metric: 'estimated_cost_cny' | 'total_tokens';
+  metric: 'total_tokens' | 'calls';
 }) {
   if (!points.length) return <p className="empty">当前时间窗暂无趋势数据</p>;
   const width = 820;
@@ -134,7 +113,7 @@ function TrendChart({
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
   const rawMax = Math.max(...points.map(p => p[metric]), 0);
-  const maxVal = rawMax > 0 ? rawMax * 1.15 : metric === 'estimated_cost_cny' ? 0.01 : 10;
+  const maxVal = rawMax > 0 ? rawMax * 1.15 : 10;
   const ticks = [0, 0.33, 0.67, 1];
   const step = plotW / points.length;
   const barW = Math.max(10, Math.min(34, step * 0.56));
@@ -142,7 +121,7 @@ function TrendChart({
 
   return (
     <div className="usage-chart-wrap">
-      <svg className="usage-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="按天用量与花销趋势图">
+      <svg className="usage-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="按天 Token 用量趋势图">
         {ticks.map(ratio => {
           const y = padTop + plotH * (1 - ratio);
           const tickVal = maxVal * ratio;
@@ -169,7 +148,7 @@ function TrendChart({
           const barH = val > 0 ? Math.max(4, (val / maxVal) * plotH) : 0;
           const x = padLeft + index * step + (step - barW) / 2;
           const y = padTop + plotH - barH;
-          const tooltip = `${point.date} · ${point.calls} 次 · ${fmtInt(point.total_tokens)} Token · ${fmtCny(point.estimated_cost_cny)}`;
+          const tooltip = `${point.date} · ${point.calls} 次 · ${fmtInt(point.total_tokens)} Token`;
           const valueLabel = val > 0 ? compactAxisValue(val, metric) : '';
           return (
             <g key={point.date}>
@@ -208,27 +187,17 @@ function ShareBar({ value, total }: { value: number; total: number }) {
   );
 }
 
-function formatProviderGroups(groups?: Record<string, string>): string {
-  if (!groups) return '';
-  return Object.entries(groups)
-    .map(([providerId, groupName]) => `${providerId}:${groupName}`)
-    .join(', ');
-}
-
 export function AgentUsagePanel() {
   const [windowRange, setWindowRange] = useState<{ from: string; to: string }>(() => presetRange(7));
   const [presetDays, setPresetDays] = useState<number | null>(7);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [purpose, setPurpose] = useState('');
-  const [priceModeOverride, setPriceModeOverride] = useState<'' | 'member' | 'standard'>('');
-  const [usdToCnyOverride, setUsdToCnyOverride] = useState('');
-  const [providerGroupOverride, setProviderGroupOverride] = useState<string | null>(null);
-  const [metric, setMetric] = useState<'estimated_cost_cny' | 'total_tokens'>('estimated_cost_cny');
+  const [metric, setMetric] = useState<'total_tokens' | 'calls'>('total_tokens');
   const [breakdownTab, setBreakdownTab] = useState<'model' | 'provider' | 'purpose'>('model');
 
   const [searchDraft, setSearchDraft] = useState('');
   const [search, setSearch] = useState('');
-  const [sortBy, setSortBy] = useState<'estimated_cost_cny' | 'total_tokens' | 'calls'>('estimated_cost_cny');
+  const [sortBy, setSortBy] = useState<'total_tokens' | 'calls'>('total_tokens');
   const [page, setPage] = useState(1);
 
   const sharedParams = useMemo(() => {
@@ -236,22 +205,9 @@ export function AgentUsagePanel() {
       from_at: windowRange.from,
       to_at: windowRange.to,
     });
-    if (priceModeOverride) {
-      params.set('price_mode', priceModeOverride);
-    }
-    const rawRate = usdToCnyOverride.trim();
-    if (rawRate) {
-      const parsedRate = Number(rawRate);
-      if (Number.isFinite(parsedRate) && parsedRate > 0 && parsedRate <= 1000) {
-        params.set('usd_to_cny', String(parsedRate));
-      }
-    }
     if (purpose) params.set('purpose', purpose);
-    if (providerGroupOverride !== null && providerGroupOverride.trim()) {
-      params.set('provider_groups', providerGroupOverride.trim());
-    }
     return params;
-  }, [windowRange, priceModeOverride, usdToCnyOverride, purpose, providerGroupOverride]);
+  }, [windowRange, purpose]);
 
   const summary = useResource<UsageSummary>('/agent/usage/summary?' + sharedParams.toString());
   const usersParams = useMemo(() => {
@@ -275,32 +231,19 @@ export function AgentUsagePanel() {
     setPresetDays(7);
     setWindowRange(presetRange(7));
     setPurpose('');
-    setPriceModeOverride('');
-    setUsdToCnyOverride('');
-    setProviderGroupOverride(null);
     setPage(1);
   }
 
-  const basis = summary.data?.pricing_basis;
   const totals = summary.data?.totals;
-  const effectivePriceMode = priceModeOverride || basis?.price_mode || 'member';
-  const effectiveUsdToCny = usdToCnyOverride !== '' ? usdToCnyOverride : (basis ? String(basis.usd_to_cny) : '');
-  const effectiveProviderGroup = providerGroupOverride !== null
-    ? providerGroupOverride
-    : formatProviderGroups(basis?.provider_groups);
-  const activeProviderGroups = formatProviderGroups(basis?.provider_groups);
-  const abnormalCount = totals ? totals.unknown_calls + totals.estimated_calls + totals.unpriced_calls : 0;
+  const abnormalCount = totals ? totals.unknown_calls + totals.estimated_calls : 0;
   const inputRatioPct = totals && totals.total_tokens > 0 ? (totals.prompt_tokens / totals.total_tokens) * 100 : 50;
-  const totalShareDenominator = totals
-    ? (totals.estimated_cost_cny > 0 ? totals.estimated_cost_cny : totals.total_tokens)
-    : 0;
-  const shareValueOf = (cost: number, tokens: number) => (totals && totals.estimated_cost_cny > 0 ? cost : tokens);
+  const totalShareDenominator = totals ? totals.total_tokens : 0;
 
   return (
     <div className="usage-panel">
       <div className="usage-topbar">
         <div className="usage-topbar-title">
-          <h2>用量与花销</h2>
+          <h2>Token 用量</h2>
           <p>统计窗口：{fmtShortDate(windowRange.from)} – {fmtShortDate(windowRange.to)}（按天聚合）</p>
         </div>
         <div className="usage-topbar-controls">
@@ -317,7 +260,7 @@ export function AgentUsagePanel() {
             onClick={() => setShowAdvanced(prev => !prev)}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
-            筛选与试算
+            筛选
           </button>
           <button
             type="button"
@@ -328,19 +271,6 @@ export function AgentUsagePanel() {
             刷新
           </button>
         </div>
-      </div>
-
-      <div className="usage-basis-bar">
-        <span>
-          当前试算口径：<strong>{effectivePriceMode === 'member' ? '会员价优先' : '标准价优先'}</strong>
-          {' · '}价格来源 <strong>静态快照（定期人工更新）</strong>
-          {' · '}汇率 <strong>1 USD = {basis?.usd_to_cny ?? (effectiveUsdToCny || '—')} CNY</strong>
-          {' · '}用途 <strong>{purpose || '全部'}</strong>
-          {activeProviderGroups && <> · 分组 <strong>{activeProviderGroups}</strong></>}
-        </span>
-        <button type="button" className="usage-link-btn" onClick={() => setShowAdvanced(prev => !prev)}>
-          {showAdvanced ? '收起参数' : '调整试算参数'}
-        </button>
       </div>
 
       {showAdvanced && (
@@ -368,43 +298,19 @@ export function AgentUsagePanel() {
               <option value="summary">摘要 (summary)</option>
             </select>
           </label>
-          <label>计价档位
-            <select value={effectivePriceMode} onChange={e => { setPriceModeOverride(e.target.value as 'member' | 'standard'); setPage(1); }}>
-              <option value="member">会员价优先</option>
-              <option value="standard">标准价优先</option>
-            </select>
-          </label>
-          <label>USD → CNY 汇率
-            <input type="number" min="0.1" max="1000" step="0.1" value={effectiveUsdToCny}
-              onChange={e => { setUsdToCnyOverride(e.target.value); setPage(1); }} />
-          </label>
-          <label>渠道分组（可选）
-            <input placeholder="如 openlux:Self-Deployed-2" maxLength={120} value={effectiveProviderGroup}
-              onChange={e => { setProviderGroupOverride(e.target.value); setPage(1); }}
-              onBlur={() => {
-                if (providerGroupOverride !== null && !providerGroupOverride.trim()) {
-                  setProviderGroupOverride(null);
-                }
-              }} />
-          </label>
           <div>
             <button type="button" onClick={resetFilters}>重置默认</button>
           </div>
         </div>
       )}
 
-      {summary.loading && <p role="status">正在统计用量与花销…</p>}
+      {summary.loading && <p role="status">正在统计 Token 用量…</p>}
       {summary.error && <p className="error" role="alert">{summary.error}</p>}
 
-      {summary.data && totals && basis && (
+      {summary.data && totals && (
         <>
           <div className="usage-kpi-grid">
             <div className="usage-kpi-card is-primary">
-              <p className="usage-kpi-label">参考花销 ({basis.currency})</p>
-              <strong className="usage-kpi-value">{fmtCny(totals.estimated_cost_cny)}</strong>
-              <p className="usage-kpi-sub">{basis.price_mode === 'member' ? '会员价优先' : '标准价优先'} · 1 USD = {basis.usd_to_cny} CNY</p>
-            </div>
-            <div className="usage-kpi-card">
               <p className="usage-kpi-label">总 Token</p>
               <strong className="usage-kpi-value">{fmtInt(totals.total_tokens)}</strong>
               <p className="usage-kpi-sub">输入 {fmtInt(totals.prompt_tokens)} · 输出 {fmtInt(totals.completion_tokens)}</p>
@@ -419,10 +325,10 @@ export function AgentUsagePanel() {
               <p className="usage-kpi-sub">含 {fmtInt(totals.partial_calls)} 笔 Partial 计量</p>
             </div>
             <div className={`usage-kpi-card${abnormalCount > 0 ? ' is-warn' : ''}`}>
-              <p className="usage-kpi-label">异常 / 缺价调用</p>
+              <p className="usage-kpi-label">计量异常调用</p>
               <strong className="usage-kpi-value">{fmtInt(abnormalCount)}</strong>
               <p className="usage-kpi-sub">
-                Unknown {fmtInt(totals.unknown_calls)} · 估算 {fmtInt(totals.estimated_calls)} · 缺单价 {fmtInt(totals.unpriced_calls)}
+                Unknown {fmtInt(totals.unknown_calls)} · 估算 {fmtInt(totals.estimated_calls)}
               </p>
             </div>
           </div>
@@ -431,10 +337,10 @@ export function AgentUsagePanel() {
             <div className="usage-card-head">
               <h3>每日趋势</h3>
               <div className="usage-segmented" role="group" aria-label="趋势指标">
-                <button type="button" aria-pressed={metric === 'estimated_cost_cny'}
-                  onClick={() => setMetric('estimated_cost_cny')}>按参考花销 (¥)</button>
                 <button type="button" aria-pressed={metric === 'total_tokens'}
                   onClick={() => setMetric('total_tokens')}>按总 Token</button>
+                <button type="button" aria-pressed={metric === 'calls'}
+                  onClick={() => setMetric('calls')}>按调用次数</button>
               </div>
             </div>
             <TrendChart points={summary.data.trend} metric={metric} />
@@ -442,8 +348,8 @@ export function AgentUsagePanel() {
 
           <div className="usage-card">
             <div className="usage-card-head">
-              <h3>消费构成</h3>
-              <div className="usage-tabs" role="tablist" aria-label="消费构成维度">
+              <h3>用量构成</h3>
+              <div className="usage-tabs" role="tablist" aria-label="用量构成维度">
                 {([
                   ['model', `按模型 (${summary.data.by_model.length})`],
                   ['provider', `按供应商 (${summary.data.by_provider.length})`],
@@ -474,9 +380,7 @@ export function AgentUsagePanel() {
                         <th className="num">输入 Token</th>
                         <th className="num">输出 Token</th>
                         <th className="num">总 Token</th>
-                        <th>计价档位</th>
                         <th className="num">占比</th>
-                        <th className="num">参考花销</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -487,14 +391,8 @@ export function AgentUsagePanel() {
                           <td className="num">{fmtInt(row.calls)}</td>
                           <td className="num">{fmtInt(row.prompt_tokens)}</td>
                           <td className="num">{fmtInt(row.completion_tokens)}</td>
-                          <td className="num">{fmtInt(row.total_tokens)}</td>
-                          <td>{row.priced
-                            ? `${row.pricing_tier_used ?? '默认'} (${row.unit_currency ?? 'CNY'})`
-                            : row.total_tokens === 0
-                              ? '未核价（无有效用量）'
-                              : '缺单价 / 未命中档位（按 ¥0）'}</td>
-                          <td className="num"><ShareBar value={shareValueOf(row.estimated_cost_cny, row.total_tokens)} total={totalShareDenominator} /></td>
-                          <td className="num"><strong>{fmtCny(row.estimated_cost_cny)}</strong></td>
+                          <td className="num"><strong>{fmtInt(row.total_tokens)}</strong></td>
+                          <td className="num"><ShareBar value={row.total_tokens} total={totalShareDenominator} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -514,9 +412,7 @@ export function AgentUsagePanel() {
                         <th className="num">输入 Token</th>
                         <th className="num">输出 Token</th>
                         <th className="num">总 Token</th>
-                        <th className="num">缺价调用</th>
                         <th className="num">占比</th>
-                        <th className="num">参考花销</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -526,10 +422,8 @@ export function AgentUsagePanel() {
                           <td className="num">{fmtInt(row.calls)}</td>
                           <td className="num">{fmtInt(row.prompt_tokens)}</td>
                           <td className="num">{fmtInt(row.completion_tokens)}</td>
-                          <td className="num">{fmtInt(row.total_tokens)}</td>
-                          <td className="num">{fmtInt(row.unpriced_calls)}</td>
-                          <td className="num"><ShareBar value={shareValueOf(row.estimated_cost_cny, row.total_tokens)} total={totalShareDenominator} /></td>
-                          <td className="num"><strong>{fmtCny(row.estimated_cost_cny)}</strong></td>
+                          <td className="num"><strong>{fmtInt(row.total_tokens)}</strong></td>
+                          <td className="num"><ShareBar value={row.total_tokens} total={totalShareDenominator} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -550,7 +444,6 @@ export function AgentUsagePanel() {
                         <th className="num">输出 Token</th>
                         <th className="num">总 Token</th>
                         <th className="num">占比</th>
-                        <th className="num">参考花销</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -560,9 +453,8 @@ export function AgentUsagePanel() {
                           <td className="num">{fmtInt(row.calls)}</td>
                           <td className="num">{fmtInt(row.prompt_tokens)}</td>
                           <td className="num">{fmtInt(row.completion_tokens)}</td>
-                          <td className="num">{fmtInt(row.total_tokens)}</td>
-                          <td className="num"><ShareBar value={shareValueOf(row.estimated_cost_cny, row.total_tokens)} total={totalShareDenominator} /></td>
-                          <td className="num"><strong>{fmtCny(row.estimated_cost_cny)}</strong></td>
+                          <td className="num"><strong>{fmtInt(row.total_tokens)}</strong></td>
+                          <td className="num"><ShareBar value={row.total_tokens} total={totalShareDenominator} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -576,7 +468,7 @@ export function AgentUsagePanel() {
 
       <div className="usage-card">
         <div className="usage-card-head">
-          <h3>用户用量与花销排行</h3>
+          <h3>用户用量排行</h3>
           <div className="usage-card-tools">
             <form onSubmit={e => {
               e.preventDefault();
@@ -586,7 +478,6 @@ export function AgentUsagePanel() {
               <input aria-label="搜索用户" placeholder="搜索邮箱、昵称或用户 ID" maxLength={255} value={searchDraft}
                 onChange={e => setSearchDraft(e.target.value)} />
               <select aria-label="排序依据" value={sortBy} onChange={e => { setSortBy(e.target.value as typeof sortBy); setPage(1); }}>
-                <option value="estimated_cost_cny">按参考花销</option>
                 <option value="total_tokens">按总 Token</option>
                 <option value="calls">按调用次数</option>
               </select>
@@ -611,7 +502,6 @@ export function AgentUsagePanel() {
                       <th className="num">输出 Token</th>
                       <th className="num">总 Token</th>
                       <th className="num">Partial / 估算 / Unknown</th>
-                      <th className="num">参考花销</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -625,9 +515,8 @@ export function AgentUsagePanel() {
                         <td className="num">{fmtInt(row.calls)}</td>
                         <td className="num">{fmtInt(row.prompt_tokens)}</td>
                         <td className="num">{fmtInt(row.completion_tokens)}</td>
-                        <td className="num">{fmtInt(row.total_tokens)}</td>
+                        <td className="num"><strong>{fmtInt(row.total_tokens)}</strong></td>
                         <td className="num">{fmtInt(row.partial_calls)} / {fmtInt(row.estimated_calls)} / {fmtInt(row.unknown_calls)}</td>
-                        <td className="num"><strong>{fmtCny(row.estimated_cost_cny)}</strong></td>
                       </tr>
                     ))}
                   </tbody>
@@ -646,12 +535,9 @@ export function AgentUsagePanel() {
         )}
       </div>
 
-      {basis && (
+      {totals && (
         <div className="usage-footer-note">
-          <p>{basis.disclaimer}</p>
-          {basis.unpriced_models.length > 0 && (
-            <p>缺单价或未命中档位模型（已按 ¥0 折算）：{basis.unpriced_models.join('、')}</p>
-          )}
+          <p>{totals.disclaimer}</p>
         </div>
       )}
     </div>

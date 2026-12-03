@@ -1,31 +1,25 @@
-"""Read-only Token usage and estimated cost aggregation over agent_usage_projections."""
+"""Read-only Token usage aggregation over agent_usage_projections."""
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy import and_, bindparam, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.errors import BusinessError
 from app.core.time import utc_now
 from app.models.agent_entitlements import OwnerEntitlementRow, UsageProjectionRow
-from app.schemas.model_metadata import ModelMetadata
-from app.services.model_metadata import (
-    SHANGHAI_TZ,
-    default_pricing_options,
-    estimate_call_cost_cny,
-    load_all_model_metadata,
-    match_price_tier,
-    parse_provider_groups,
-)
+
+SHANGHAI_TZ = ZoneInfo('Asia/Shanghai')
 
 DISCLAIMER_TEXT = (
-    '参考花销基于随包静态价格快照与已观测输入/输出 Token（measured + partial）估算；'
-    'unknown 与 estimated 用量调用不参与当前核价，未扣除缓存折扣，缺单价或未命中档位模型按 ¥0 折算，实际费用以供应商账单为准。'
+    'Token 统计基于已观测输入/输出 Token（measured + partial）；'
+    'unknown 与 estimated 状态调用仅计入调用次数，不计入有效 Token 用量。'
 )
 
 
@@ -35,25 +29,15 @@ class UsageWindowView(BaseModel):
     granularity: Literal['day'] = 'day'
 
 
-class PricingBasisView(BaseModel):
-    currency: Literal['CNY'] = 'CNY'
-    usd_to_cny: float
-    price_mode: Literal['member', 'standard']
-    provider_groups: dict[str, str]
-    unpriced_models: list[str]
-    disclaimer: str = DISCLAIMER_TEXT
-
-
 class UsageTotalsView(BaseModel):
     calls: int
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
     partial_calls: int
     unknown_calls: int
     estimated_calls: int
-    unpriced_calls: int
+    disclaimer: str = DISCLAIMER_TEXT
 
 
 class UsageTrendPoint(BaseModel):
@@ -62,7 +46,6 @@ class UsageTrendPoint(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
 
 
 class ProviderUsageRow(BaseModel):
@@ -71,8 +54,6 @@ class ProviderUsageRow(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
-    unpriced_calls: int
 
 
 class ModelUsageRow(BaseModel):
@@ -83,10 +64,6 @@ class ModelUsageRow(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
-    pricing_tier_used: str | None
-    unit_currency: str | None
-    priced: bool
 
 
 class PurposeUsageRow(BaseModel):
@@ -95,12 +72,10 @@ class PurposeUsageRow(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
 
 
 class UsageSummaryResponse(BaseModel):
     window: UsageWindowView
-    pricing_basis: PricingBasisView
     totals: UsageTotalsView
     trend: list[UsageTrendPoint]
     by_provider: list[ProviderUsageRow]
@@ -118,7 +93,6 @@ class UserUsageRow(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
-    estimated_cost_cny: float
     partial_calls: int
     unknown_calls: int
     estimated_calls: int = 0
@@ -126,7 +100,6 @@ class UserUsageRow(BaseModel):
 
 class UserUsagePageResponse(BaseModel):
     window: UsageWindowView
-    pricing_basis: PricingBasisView
     items: list[UserUsageRow]
     total: int
     page: int
@@ -141,13 +114,8 @@ class _EvaluatedCall:
     purpose: str
     started_at: datetime
     usage_status: str
-    has_usage: bool
     prompt_tokens: int
     completion_tokens: int
-    cost_cny: float
-    priced: bool
-    tier_label: str | None
-    unit_currency: str | None
 
 
 def resolve_usage_window(from_at: datetime | None, to_at: datetime | None) -> tuple[datetime, datetime]:
@@ -160,40 +128,19 @@ def resolve_usage_window(from_at: datetime | None, to_at: datetime | None) -> tu
     return start, end
 
 
-def resolve_pricing_params(
-    price_mode: str | None,
-    usd_to_cny: float | None,
-    provider_groups: str | None,
-) -> tuple[Literal['member', 'standard'], float, dict[str, str]]:
-    default_mode, default_rate, default_groups = default_pricing_options()
-    mode = (price_mode or default_mode).strip().lower()
-    if mode not in ('member', 'standard'):
-        raise BusinessError(20001, '计价档位必须是 member 或 standard', 422)
-    rate = default_rate if usd_to_cny is None else usd_to_cny
-    if rate <= 0 or rate > 1000:
-        raise BusinessError(20001, '汇率必须为正数', 422)
-    merged_groups = dict(default_groups)
-    merged_groups.update(parse_provider_groups(provider_groups))
-    return mode, rate, merged_groups  # type: ignore[return-value]
-
-
 def validate_usage_params(
     *,
     from_at: datetime | None = None,
     to_at: datetime | None = None,
     purpose: str | None = None,
-    price_mode: str | None = None,
-    usd_to_cny: float | None = None,
-    provider_groups: str | None = None,
-    sort_by: str = 'estimated_cost_cny',
+    sort_by: str = 'total_tokens',
     order: str = 'desc',
 ) -> None:
     resolve_usage_window(from_at, to_at)
-    resolve_pricing_params(price_mode, usd_to_cny, provider_groups)
     clean_purpose = purpose.strip() if purpose and purpose.strip() else None
     if clean_purpose is not None and clean_purpose not in ('main', 'summary'):
         raise BusinessError(20001, '用途参数不合法', 422)
-    if sort_by not in ('estimated_cost_cny', 'total_tokens', 'calls'):
+    if sort_by not in ('total_tokens', 'calls'):
         raise BusinessError(20001, '排序字段不合法', 422)
     if order not in ('desc', 'asc'):
         raise BusinessError(20001, '排序方向不合法', 422)
@@ -222,10 +169,7 @@ async def _load_evaluated_calls(
     provider_id: str | None = None,
     model_id: str | None = None,
     purpose: str | None = None,
-    price_mode: Literal['member', 'standard'] = 'member',
-    usd_to_cny: float = 7.2,
-    provider_groups: dict[str, str] | None = None,
-) -> tuple[list[_EvaluatedCall], list[str]]:
+) -> list[_EvaluatedCall]:
     purpose = purpose.strip() if purpose and purpose.strip() else None
     provider_id = provider_id.strip() if provider_id and provider_id.strip() else None
     model_id = model_id.strip() if model_id and model_id.strip() else None
@@ -239,10 +183,7 @@ async def _load_evaluated_calls(
         )
     )
     rows = (await db.execute(stmt)).all()
-    metadata_map = load_all_model_metadata()
-    groups = provider_groups or {}
     calls: list[_EvaluatedCall] = []
-    unpriced_models: set[str] = set()
 
     for _call_id, payload in rows:
         if not isinstance(payload, dict):
@@ -272,36 +213,14 @@ async def _load_evaluated_calls(
             continue
 
         status = str(payload.get('usage_status') or 'unknown')
-        has_usage = status in ('measured', 'partial')
-        if has_usage:
+        if status in ('measured', 'partial'):
             raw_prompt = payload.get('prompt_tokens')
             raw_completion = payload.get('completion_tokens')
             prompt = raw_prompt if isinstance(raw_prompt, int) and raw_prompt >= 0 else 0
             completion = raw_completion if isinstance(raw_completion, int) and raw_completion >= 0 else 0
-            meta = metadata_map.get(call_model, ModelMetadata())
-            tier = match_price_tier(
-                meta,
-                started_at=started_at,
-                prompt_tokens=prompt,
-                price_mode=price_mode,
-                provider_group=groups.get(call_provider),
-            )
-            priced = tier is not None
-            if not priced:
-                unpriced_models.add(call_model)
-            cost = estimate_call_cost_cny(
-                tier,
-                prompt_tokens=prompt,
-                completion_tokens=completion,
-                usd_to_cny=usd_to_cny,
-            )
         else:
-            # Unknown / estimated / unsettled usage is never marked as priced-at-0.
             prompt = 0
             completion = 0
-            tier = None
-            priced = False
-            cost = 0.0
 
         calls.append(_EvaluatedCall(
             owner_id=str(payload.get('owner_id') or ''),
@@ -310,15 +229,10 @@ async def _load_evaluated_calls(
             purpose=call_purpose,
             started_at=started_at,
             usage_status=status,
-            has_usage=has_usage,
             prompt_tokens=prompt,
             completion_tokens=completion,
-            cost_cny=cost,
-            priced=priced,
-            tier_label=tier.label if tier else None,
-            unit_currency=tier.currency if tier else None,
         ))
-    return calls, sorted(unpriced_models)
+    return calls
 
 
 async def usage_summary(
@@ -329,96 +243,65 @@ async def usage_summary(
     provider_id: str | None = None,
     model_id: str | None = None,
     purpose: str | None = None,
-    price_mode: str | None = None,
-    usd_to_cny: float | None = None,
-    provider_groups: str | None = None,
 ) -> UsageSummaryResponse:
     start, end = resolve_usage_window(from_at, to_at)
-    mode, rate, groups = resolve_pricing_params(price_mode, usd_to_cny, provider_groups)
-    calls, unpriced_models = await _load_evaluated_calls(
+    calls = await _load_evaluated_calls(
         db,
         start,
         end,
         provider_id=provider_id,
         model_id=model_id,
         purpose=purpose,
-        price_mode=mode,
-        usd_to_cny=rate,
-        provider_groups=groups,
     )
 
     total_prompt = 0
     total_completion = 0
-    total_cost = 0.0
     partial_calls = 0
     unknown_calls = 0
     estimated_calls = 0
-    unpriced_calls = 0
 
     trend_agg: dict[str, dict] = {}
     day_cursor = start.astimezone(SHANGHAI_TZ).date()
     end_day = (end - timedelta(microseconds=1)).astimezone(SHANGHAI_TZ).date()
     while day_cursor <= end_day:
-        trend_agg[day_cursor.isoformat()] = {'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0}
+        trend_agg[day_cursor.isoformat()] = {'calls': 0, 'prompt': 0, 'completion': 0}
         day_cursor += timedelta(days=1)
 
-    provider_agg: dict[str, dict] = defaultdict(lambda: {
-        'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0, 'unpriced': 0,
-    })
-    model_agg: dict[str, dict] = defaultdict(lambda: {
-        'provider_id': '', 'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0,
-        'tier_counts': defaultdict(int), 'currency': None, 'priced_calls': 0,
-    })
-    purpose_agg: dict[str, dict] = defaultdict(lambda: {
-        'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0,
-    })
+    provider_agg: dict[str, dict] = defaultdict(lambda: {'calls': 0, 'prompt': 0, 'completion': 0})
+    model_agg: dict[str, dict] = defaultdict(lambda: {'provider_id': '', 'calls': 0, 'prompt': 0, 'completion': 0})
+    purpose_agg: dict[str, dict] = defaultdict(lambda: {'calls': 0, 'prompt': 0, 'completion': 0})
 
     for item in calls:
         total_prompt += item.prompt_tokens
         total_completion += item.completion_tokens
-        total_cost += item.cost_cny
         if item.usage_status == 'partial':
             partial_calls += 1
         elif item.usage_status == 'unknown':
             unknown_calls += 1
         elif item.usage_status == 'estimated':
             estimated_calls += 1
-        if item.has_usage and not item.priced:
-            unpriced_calls += 1
 
         day_key = item.started_at.astimezone(SHANGHAI_TZ).date().isoformat()
-        day_row = trend_agg.setdefault(day_key, {'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0})
+        day_row = trend_agg.setdefault(day_key, {'calls': 0, 'prompt': 0, 'completion': 0})
         day_row['calls'] += 1
         day_row['prompt'] += item.prompt_tokens
         day_row['completion'] += item.completion_tokens
-        day_row['cost'] += item.cost_cny
 
         prow = provider_agg[item.provider_id]
         prow['calls'] += 1
         prow['prompt'] += item.prompt_tokens
         prow['completion'] += item.completion_tokens
-        prow['cost'] += item.cost_cny
-        if item.has_usage and not item.priced:
-            prow['unpriced'] += 1
 
         mrow = model_agg[item.model_id]
         mrow['provider_id'] = item.provider_id
         mrow['calls'] += 1
         mrow['prompt'] += item.prompt_tokens
         mrow['completion'] += item.completion_tokens
-        mrow['cost'] += item.cost_cny
-        if item.priced:
-            mrow['priced_calls'] += 1
-        if item.tier_label:
-            mrow['tier_counts'][item.tier_label] += 1
-        if item.unit_currency and not mrow['currency']:
-            mrow['currency'] = item.unit_currency
 
         pur_row = purpose_agg[item.purpose]
         pur_row['calls'] += 1
         pur_row['prompt'] += item.prompt_tokens
         pur_row['completion'] += item.completion_tokens
-        pur_row['cost'] += item.cost_cny
 
     trend = [
         UsageTrendPoint(
@@ -427,7 +310,6 @@ async def usage_summary(
             prompt_tokens=row['prompt'],
             completion_tokens=row['completion'],
             total_tokens=row['prompt'] + row['completion'],
-            estimated_cost_cny=round(row['cost'], 4),
         )
         for date_key, row in sorted(trend_agg.items())
     ]
@@ -440,33 +322,27 @@ async def usage_summary(
                 prompt_tokens=row['prompt'],
                 completion_tokens=row['completion'],
                 total_tokens=row['prompt'] + row['completion'],
-                estimated_cost_cny=round(row['cost'], 4),
-                unpriced_calls=row['unpriced'],
             )
             for pid, row in provider_agg.items()
         ),
-        key=lambda r: (-r.estimated_cost_cny, -r.total_tokens, r.provider_id),
+        key=lambda r: (-r.total_tokens, -r.calls, r.provider_id),
     )
 
-    model_rows = []
-    for mid, row in model_agg.items():
-        tier_label = None
-        if row['tier_counts']:
-            tier_label = max(row['tier_counts'].items(), key=lambda kv: (kv[1], kv[0]))[0]
-        model_rows.append(ModelUsageRow(
-            model_id=mid,
-            provider_id=row['provider_id'],
-            label=mid.partition('/')[2] or mid,
-            calls=row['calls'],
-            prompt_tokens=row['prompt'],
-            completion_tokens=row['completion'],
-            total_tokens=row['prompt'] + row['completion'],
-            estimated_cost_cny=round(row['cost'], 4),
-            pricing_tier_used=tier_label,
-            unit_currency=row['currency'],
-            priced=row['priced_calls'] > 0,
-        ))
-    model_rows.sort(key=lambda r: (-r.estimated_cost_cny, -r.total_tokens, r.model_id))
+    model_rows = sorted(
+        (
+            ModelUsageRow(
+                model_id=mid,
+                provider_id=row['provider_id'],
+                label=mid.partition('/')[2] or mid,
+                calls=row['calls'],
+                prompt_tokens=row['prompt'],
+                completion_tokens=row['completion'],
+                total_tokens=row['prompt'] + row['completion'],
+            )
+            for mid, row in model_agg.items()
+        ),
+        key=lambda r: (-r.total_tokens, -r.calls, r.model_id),
+    )
 
     purpose_rows = sorted(
         (
@@ -476,31 +352,22 @@ async def usage_summary(
                 prompt_tokens=row['prompt'],
                 completion_tokens=row['completion'],
                 total_tokens=row['prompt'] + row['completion'],
-                estimated_cost_cny=round(row['cost'], 4),
             )
             for pur, row in purpose_agg.items()
         ),
-        key=lambda r: (-r.estimated_cost_cny, -r.total_tokens, r.purpose),
+        key=lambda r: (-r.total_tokens, -r.calls, r.purpose),
     )
 
     return UsageSummaryResponse(
         window=UsageWindowView(from_at=start, to_at=end),
-        pricing_basis=PricingBasisView(
-            usd_to_cny=rate,
-            price_mode=mode,
-            provider_groups=groups,
-            unpriced_models=unpriced_models,
-        ),
         totals=UsageTotalsView(
             calls=len(calls),
             prompt_tokens=total_prompt,
             completion_tokens=total_completion,
             total_tokens=total_prompt + total_completion,
-            estimated_cost_cny=round(total_cost, 4),
             partial_calls=partial_calls,
             unknown_calls=unknown_calls,
             estimated_calls=estimated_calls,
-            unpriced_calls=unpriced_calls,
         ),
         trend=trend,
         by_provider=provider_rows,
@@ -545,43 +412,35 @@ async def usage_users(
     provider_id: str | None = None,
     model_id: str | None = None,
     purpose: str | None = None,
-    price_mode: str | None = None,
-    usd_to_cny: float | None = None,
-    provider_groups: str | None = None,
     search: str = '',
-    sort_by: str = 'estimated_cost_cny',
+    sort_by: str = 'total_tokens',
     order: str = 'desc',
     page: int = 1,
     page_size: int = 20,
 ) -> UserUsagePageResponse:
-    if sort_by not in ('estimated_cost_cny', 'total_tokens', 'calls'):
+    if sort_by not in ('total_tokens', 'calls'):
         raise BusinessError(20001, '排序字段不合法', 422)
     if order not in ('desc', 'asc'):
         raise BusinessError(20001, '排序方向不合法', 422)
 
     start, end = resolve_usage_window(from_at, to_at)
-    mode, rate, groups = resolve_pricing_params(price_mode, usd_to_cny, provider_groups)
-    calls, unpriced_models = await _load_evaluated_calls(
+    calls = await _load_evaluated_calls(
         db,
         start,
         end,
         provider_id=provider_id,
         model_id=model_id,
         purpose=purpose,
-        price_mode=mode,
-        usd_to_cny=rate,
-        provider_groups=groups,
     )
 
     agg: dict[str, dict] = defaultdict(lambda: {
-        'calls': 0, 'prompt': 0, 'completion': 0, 'cost': 0.0, 'partial': 0, 'unknown': 0, 'estimated': 0,
+        'calls': 0, 'prompt': 0, 'completion': 0, 'partial': 0, 'unknown': 0, 'estimated': 0,
     })
     for item in calls:
         row = agg[item.owner_id]
         row['calls'] += 1
         row['prompt'] += item.prompt_tokens
         row['completion'] += item.completion_tokens
-        row['cost'] += item.cost_cny
         if item.usage_status == 'partial':
             row['partial'] += 1
         elif item.usage_status == 'unknown':
@@ -612,7 +471,6 @@ async def usage_users(
             prompt_tokens=row['prompt'],
             completion_tokens=row['completion'],
             total_tokens=row['prompt'] + row['completion'],
-            estimated_cost_cny=round(row['cost'], 4),
             partial_calls=row['partial'],
             unknown_calls=row['unknown'],
             estimated_calls=row['estimated'],
@@ -626,12 +484,6 @@ async def usage_users(
 
     return UserUsagePageResponse(
         window=UsageWindowView(from_at=start, to_at=end),
-        pricing_basis=PricingBasisView(
-            usd_to_cny=rate,
-            price_mode=mode,
-            provider_groups=groups,
-            unpriced_models=unpriced_models,
-        ),
         items=page_items,
         total=total,
         page=page,
