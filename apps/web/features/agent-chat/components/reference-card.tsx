@@ -13,6 +13,9 @@ export function ReferenceCard({ reference, number, preview = false }: {
   const [expanded, setExpanded] = useState(false);
   const link = referenceLink(reference);
   const metadata = referenceCardDetails(reference);
+  const typeLabel = reference.type === "paper"
+    ? reference.entity_id?.trim() ? "站内论文" : "站外论文"
+    : REFERENCE_TYPE[reference.type];
   const abstract = reference.abstract?.trim();
   const title = <LatexRenderer content={reference.title} inline />;
   const titleClass = "after:absolute after:inset-0 after:rounded-xl hover:text-primary focus-visible:outline-2 focus-visible:outline-primary";
@@ -20,7 +23,7 @@ export function ReferenceCard({ reference, number, preview = false }: {
     <div className="mb-2 flex items-start justify-between gap-3 text-[11px] leading-5 text-muted">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         {metadata && <p className="break-words" title={reference.authors?.join("、")}>{metadata}</p>}
-        <span className="inline-flex rounded bg-chip px-1.5 text-ink-2">{REFERENCE_TYPE[reference.type]}</span>
+        <span className="inline-flex rounded bg-chip px-1.5 text-ink-2">{typeLabel}</span>
       </div>
       <span className="shrink-0 rounded bg-chip px-1.5" aria-label={`来源 ${number}`}>{number}</span>
     </div>
