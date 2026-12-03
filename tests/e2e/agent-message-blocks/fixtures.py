@@ -1,0 +1,191 @@
+"""Isolated local Mock Agent -> real Backend -> real Next stack.
+
+Run with --serve for manual review. No real DB, model, policy or Agent is used.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import asynccontextmanager
+from html import escape
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+import httpx
+
+from mock_agent import CASES, OWNER, TOKEN
+
+ROOT = Path(__file__).resolve().parents[3]
+HERE = Path(__file__).parent
+
+
+def backend_app():
+    """Use production routes, HTTP Gateway, validation, SSE and session repository.
+
+    Seed already admitted task IDs to avoid testing billing admission. Only the
+    test identity and usage settlement are substituted; Agent reads remain HTTP.
+    """
+    from app.main import app
+    from app.core.identity import request_owner
+    from app.services.agent_gateway import gateway
+    from app.services.agent_sessions.repository import agent_session_repository as repo
+
+    class FixtureGateway(gateway.AgentGateway):
+        async def usage(self, task_id, owner):
+            return {}  # No billing DB in a message-contract fixture.
+
+    gateway.AgentGateway = FixtureGateway
+    app.dependency_overrides[request_owner] = lambda: OWNER
+    original_lifespan = app.router.lifespan_context
+    app.state.cases = {}
+
+    async def seed(case):
+        session = await repo.create(OWNER, f'ImageBlock mock：{case}', {'mode': 'fast'})
+        await repo.start_turn(session.id, OWNER, '请展示 Transformer 架构图。', {
+            '_agent_protocol': 2, '_agent_owner_id': OWNER,
+            'agent_task_id': 'task_' + case, 'agent_run_id': 'run_' + case,
+        }, [])
+        app.state.cases[case] = session.id
+        return {'session_id': session.id, 'path': '/agents?session=' + session.id}
+
+    @asynccontextmanager
+    async def lifespan(application):
+        async with original_lifespan(application):
+            for case in CASES:
+                await seed(case)
+            yield
+
+    app.router.lifespan_context = lifespan
+
+    @app.get('/__e2e__/cases')
+    async def cases():
+        return app.state.cases
+
+    @app.post('/__e2e__/cases/{case}')
+    async def fresh(case: str):
+        from fastapi import HTTPException
+        if case not in CASES:
+            raise HTTPException(404)
+        return await seed(case)
+
+    @app.get('/__e2e__/preview')
+    async def preview():
+        from fastapi.responses import HTMLResponse
+        origin = os.environ['E2E_WEB_ORIGIN']
+        labels = {'image': '完整图片、说明和来源角标', 'no_caption': '无说明、无来源', 'broken': '图片加载失败占位'}
+        links = ''.join(f'<li><a target="_blank" rel="noopener" href="{escape(origin)}/agents?session={identifier}">'
+                        f'{escape(labels[case])}</a></li>' for case, identifier in app.state.cases.items() if case in labels)
+        return HTMLResponse('<!doctype html><meta charset="utf-8"><title>ImageBlock 联调预览</title>'
+                            '<h1>ImageBlock Mock → Backend → Web</h1><p>测试数据，不调用真实 Agent 或 LLM。</p>'
+                            f'<ul>{links}</ul><p>首次打开通过真实 Backend SSE 转发；刷新后读取 Backend 历史消息。</p>')
+
+    return app
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        return listener.getsockname()[1]
+
+
+class Stack:
+    def __init__(self, *, mock_port=0, backend_port=0, web_port=0, web=True):
+        self.mock_port = mock_port or free_port()
+        self.backend_port = backend_port or free_port()
+        self.web_port = web_port or free_port()
+        self.agent = f'http://127.0.0.1:{self.mock_port}'
+        self.backend = f'http://127.0.0.1:{self.backend_port}'
+        self.web = f'http://127.0.0.1:{self.web_port}'
+        self.with_web = web
+        self.logs = Path(tempfile.mkdtemp(prefix='shenzhi-blocks-e2e-'))
+        self.processes = []
+        self.handles = []
+
+    def spawn(self, name, command, cwd, env):
+        handle = (self.logs / f'{name}.log').open('w', encoding='utf-8')
+        self.handles.append(handle)
+        process = subprocess.Popen(command, cwd=cwd, env=env, stdout=handle, stderr=subprocess.STDOUT,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self.processes.append(process)
+
+    def wait(self, url, timeout=150):
+        deadline = time.monotonic() + timeout
+        with httpx.Client(trust_env=False, timeout=3) as client:
+            while time.monotonic() < deadline:
+                if any(process.poll() is not None for process in self.processes):
+                    raise RuntimeError(f'Test service exited; logs: {self.logs}')
+                try:
+                    if client.get(url).status_code == 200:
+                        return
+                except httpx.HTTPError:
+                    pass
+                time.sleep(0.3)
+        raise RuntimeError(f'Service did not become ready: {url}; logs: {self.logs}')
+
+    def __enter__(self):
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(HERE), str(ROOT / 'apps/backend'),
+                     str(ROOT / 'packages/agent-contracts/src')]), PYTHONDONTWRITEBYTECODE='1',
+                   CHAT_DATABASE_URL='', AGENT_DATABASE_URL='', DATABASE_URL='',
+                   KNOWLEDGE_BASE_API_URL='', BACKGROUND_JOBS_ENABLED='false',
+                   AGENT_INTERNAL_URL=self.agent, E2E_AGENT_ORIGIN=self.agent, E2E_WEB_ORIGIN=self.web,
+                   AGENT_SERVICE_TOKEN=TOKEN, AGENT_GATEWAY_TOKEN=TOKEN,
+                   BACKEND_BFF_SECRET='e2e-blocks-bff-only', BUSINESS_BACKEND_URL=self.backend,
+                   BETTER_AUTH_SECRET='e2e-blocks-auth-only-00000000000000000000',
+                   BETTER_AUTH_URL=self.web, BETTER_AUTH_TRUSTED_ORIGINS=self.web,
+                   NEXT_DIST_DIR='.next-e2e-agent-message-blocks', NEXT_TSCONFIG_PATH='tsconfig.e2e.json',
+                   ENVIRONMENT='development')
+        try:
+            for name, app, port in [('mock', 'mock_agent:app_factory', self.mock_port),
+                                    ('backend', 'fixtures:backend_app', self.backend_port)]:
+                self.spawn(name, [sys.executable, '-m', 'uvicorn', app, '--factory', '--host', '127.0.0.1',
+                                  '--port', str(port)], ROOT, env)
+            self.wait(self.agent + '/health')
+            self.wait(self.backend + '/__e2e__/cases')
+            if self.with_web:
+                node = shutil.which('node')
+                if not node:
+                    raise RuntimeError('Node.js is required for the real Web app')
+                self.spawn('web', [node, 'node_modules/next/dist/bin/next', 'dev', '--hostname', '127.0.0.1',
+                                   '--port', str(self.web_port)], ROOT / 'apps/web', env)
+                self.wait(self.web + '/agents')
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
+    def __exit__(self, *_):
+        for process in reversed(self.processes):
+            if process.poll() is None:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
+                else:
+                    process.terminate()
+                process.wait(timeout=15)
+        for handle in self.handles:
+            handle.close()
+        # Keep logs and browser profiles for inspection; never recursively delete.
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--serve', action='store_true', required=True)
+    parser.add_argument('--mock-port', type=int, default=18101)
+    parser.add_argument('--backend-port', type=int, default=18100)
+    parser.add_argument('--web-port', type=int, default=3311)
+    args = parser.parse_args()
+    with Stack(mock_port=args.mock_port, backend_port=args.backend_port, web_port=args.web_port) as stack:
+        cases = httpx.get(stack.backend + '/__e2e__/cases', trust_env=False).json()
+        print(json.dumps({'logs': str(stack.logs), 'preview': stack.backend + '/__e2e__/preview', 'review': {
+            case: stack.web + '/agents?session=' + session for case, session in cases.items()
+            if case in ('image', 'no_caption', 'broken')}}, ensure_ascii=False, indent=2), flush=True)
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass

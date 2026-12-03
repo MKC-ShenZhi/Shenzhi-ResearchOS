@@ -12,6 +12,25 @@ export const markdownBlockSchema = z.object({
   content: z.string(),
 }).strict();
 
+function imageResourceUrl(value: string): boolean {
+  if (!value || /[\s\\\x00-\x1f\x7f]/u.test(value)) return false;
+  if (value.startsWith("/") && !value.startsWith("//")) return true;
+  try {
+    const url = new URL(value);
+    return /^https?:\/\//i.test(value) && ["http:", "https:"].includes(url.protocol)
+      && !!url.hostname && !url.username && !url.password && url.port !== "0";
+  } catch { return false; }
+}
+
+export const imageBlockSchema = z.object({
+  id: identifier.refine((value) => /\S/u.test(value)),
+  type: z.literal("image"),
+  url: z.string().refine(imageResourceUrl, "Invalid image resource URL"),
+  alt: z.string().nullable().optional(),
+  caption: z.string().nullable().optional(),
+  reference_ids: z.array(identifier.regex(/^[A-Za-z0-9_.:-]+$/)).nullable().optional(),
+}).strict();
+
 export const referenceSchema = z.object({
   id: identifier.regex(/^[A-Za-z0-9_.:-]+$/),
   type: z.enum(["paper", "author", "institution", "webpage", "dataset", "funding"]),
@@ -25,12 +44,11 @@ export const referenceSchema = z.object({
 }).strict();
 
 // Preserve future blocks as opaque data so the dispatcher can show a fallback.
-// No other concrete block schema is defined at this stage. A malformed Markdown
-// block must still fail validation rather than entering the fallback branch.
+// A malformed known block must fail validation rather than entering the fallback.
 const unknownBlockSchema = z.object({
-  id: identifier, type: identifier.refine((value) => value !== "markdown"),
+  id: identifier, type: identifier.refine((value) => !["markdown", "image"].includes(value)),
 }).catchall(z.unknown());
-const blockSchema = z.union([markdownBlockSchema, unknownBlockSchema]);
+const blockSchema = z.union([markdownBlockSchema, imageBlockSchema, unknownBlockSchema]);
 export const agentMessageSchema = z.object({
   id: identifier,
   role: z.literal("assistant"),
@@ -49,6 +67,11 @@ export const agentMessageSchema = z.object({
   }
   const ids = new Set(message.references.map((reference) => reference.id));
   for (const block of message.blocks) {
+    if (block.type === "image" && Array.isArray(block.reference_ids)) {
+      for (const id of block.reference_ids ?? []) {
+        if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved image reference" });
+      }
+    }
     if (block.type !== "markdown" || typeof block.content !== "string") continue;
     for (const id of markdownCitationIds(block.content)) {
       if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved citation" });
@@ -58,11 +81,16 @@ export const agentMessageSchema = z.object({
 
 export type AgentMessage = z.infer<typeof agentMessageSchema>;
 export type MarkdownBlock = z.infer<typeof markdownBlockSchema>;
+export type ImageBlock = z.infer<typeof imageBlockSchema>;
 export type ContentBlock = AgentMessage["blocks"][number];
 export type Reference = z.infer<typeof referenceSchema>;
 
 export function isMarkdownBlock(block: ContentBlock): block is MarkdownBlock {
   return block.type === "markdown" && typeof block.content === "string";
+}
+
+export function isImageBlock(block: ContentBlock): block is ImageBlock {
+  return block.type === "image" && typeof block.url === "string";
 }
 
 // API v2 adds its own version at the event envelope, outside the AIMessage.

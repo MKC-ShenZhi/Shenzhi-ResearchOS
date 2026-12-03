@@ -373,3 +373,22 @@ class MessageExportTests(unittest.TestCase):
         self.assertNotIn('duplicate legacy', rendered)
         self.assertIn('old format', rendered)
         self.assertIn('&lt;user&gt;', rendered)
+
+
+class ImageMessageValidationTests(unittest.TestCase):
+    def test_backend_copy_preserves_full_image_payload(self):
+        message = make_message()
+        image = {'id': 'figure', 'type': 'image', 'url': '/api/v2/agent/assets/session/images/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        message['blocks'].append(image)
+        self.assertEqual(copy_message(message), message)
+
+    def test_backend_rejects_invalid_image_fields_duplicates_and_unresolved_references(self):
+        image = {'id': 'figure', 'type': 'image', 'url': 'https://example.test/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        for updates in ({'url': 'javascript:alert(1)'}, {'url': '//example.test/a.png'},
+                        {'alt': 12}, {'reference_ids': ['missing']}, {'id': '   '}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**make_message(), 'blocks': [{**image, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**make_message(), 'blocks': [image, image]})

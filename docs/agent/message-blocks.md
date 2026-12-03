@@ -1,10 +1,10 @@
 # Agent 结构化消息 V1
 
-本阶段验证 Agent Service 的消息组织边界，只定义 Message Metadata、MarkdownBlock、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。
+当前定义 Message Metadata、MarkdownBlock、ImageBlock、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。Block 协议由 Backend 校验，Web 选择字段展示；Agent 的具体字段生成适配与这条消费者链路独立。
 
-Backend 已接入消息传输、存储和历史读取；实现与部署迁移见 [会话持久化](session-persistence.md#结构化消息投影)。当前仍未扩展其他 Block 类型。
+Backend 已接入消息传输、存储和历史读取；实现与部署迁移见 [会话持久化](session-persistence.md#结构化消息投影)。ImageBlock 沿用同一 JSON 快照字段，无需新增数据库迁移。其余 Block 类型尚未定义。
 
-Web Client、SSE 事件分发、会话状态及 Markdown Block 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
+Web Client、SSE 事件分发、会话状态及 Markdown/Image Block 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
 
 ## 代码职责
 
@@ -24,6 +24,7 @@ Web Client、SSE 事件分发、会话状态及 Markdown Block 和引用渲染�
 | `apps/web/features/agent-chat/components/message-renderer.tsx` | 消息组织、创建时间与状态展示 |
 | `apps/web/features/agent-chat/components/block-renderer.tsx` | Block 类型分发与未知类型降级 |
 | `apps/web/features/agent-chat/components/blocks/markdown-block.tsx` | MarkdownBlock 协议到正文 Renderer 的适配 |
+| `apps/web/features/agent-chat/components/blocks/image-block.tsx` | 原始比例图片、说明、来源角标和失败占位 |
 | `apps/web/features/agent-chat/components/streamdown-renderer.tsx` | 流式 Markdown、公式、代码及引用角标渲染 |
 | `apps/web/features/agent-chat/components/references-renderer.tsx` | 独立来源列表和来源跳转 |
 | `apps/web/features/agent-chat/components/citation-markers.ts` / `message-presentation.ts` | 引用 AST 转换、编号、展示字段与安全链接规则 |
@@ -52,6 +53,10 @@ Provider 的 `AssistantMessage` 是模型上下文与工具往返 transcript；`
 `message_end` 用于替换/校准最终状态，不追加正文。原 `delta`、思考、工具、steer、反问及 `run_end` 事件保留；消费者应选择旧正文事件或 Block 事件中的一套，避免重复显示。
 
 ## 来源和异常
+
+ImageBlock 字段为必填 `id/type=image/url`，可选 `alt/caption/reference_ids`。ID 非空且消息内唯一；URL 接受无凭证的 HTTP(S) 地址或站内根相对资源路径，拒绝协议相对地址、脚本/data/file 协议、空白/控制字符和反斜杠。校验不发起图片请求，资源不可达由浏览器占位处理。每个 reference_ids 必须在最终消息的 References 中存在；Backend 复用共享契约，不复制校验模型，也不改写字段。
+
+图片通过一次完整 block_start 加 block_end 传输，不使用 block_delta。Web 的已知 image 载荷无效时必须拒绝，不能绕过校验进入未知 Block 降级。未知的未来类型仍保留原有安全占位。
 
 来源处理区分“候选池”和“实际引用列表”：工具返回资料时，程序预注册候选来源；模型在正文里明确选择已有 ID；只有实际引用的条目进入 AIMessage.references。预注册不表示把全部搜索结果展示成参考文献。
 
@@ -117,7 +122,9 @@ Feature 在每个助手 Turn 的 `structured` 中保存 `AgentMessageState`，�
 
 `MarkdownBlock` 将 content 交给局部 `StreamdownRenderer`；当前打开的块随 SSE 增量以 streaming 模式渲染，已闭合块和历史使用 static。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。思考和工具过程保留；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
 
-MessageRenderer 跨全部 Markdown Block 收集首次引用顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
+MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock.reference_ids 的首次出现顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
+
+图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标链接到本消息的 References；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
 
 `ReferencesRenderer` 展示 title、中文 type、已有作者、年份、venue、DOI 与来源链接。超过两位作者显示第一作者加 et al.，悬停可查看完整列表；缺少作者时可显示来源域名，不补造作者。可选字段缺失时省略对应元素。
 
@@ -126,6 +133,8 @@ MessageRenderer 跨全部 Markdown Block 收集首次引用顺序，角标和来
 工具来源适配器将知识库返回的真实 paper_id 原样保留到 entity_id；外部来源没有知识库 ID 时省略该字段，不根据标题或 arXiv 编号猜测。站内链接由 Web 构造，不改写协议中的原始 url；链接选择本身不新增检索、外部抓取或工具调用，不改变 Agent loop 的执行策略。
 
 ## 验证
+
+根目录 `tests/e2e/agent-message-blocks` 提供独立 HTTP Mock Agent、真实 Backend 和真实 Web 测试机制。预置已关联 Task/Run 的会话，复用现有续接 SSE 及历史读取；只替换测试身份和账单 Usage，不替换消息校验、Gateway HTTP、BFF 或渲染。使用内存会话仓库，不连接业务 PostgreSQL，不调用真实 Agent 或 LLM。启动命令与手动查看入口见该目录 README；Web 使用独立构建目录，避免覆盖正常开发输出。
 
 在 `apps/agent` 执行 `uv run --locked python -m pytest tests -q`；共享契约在 `packages/agent-contracts` 执行 `uv run --group dev python -m pytest tests -q`。
 

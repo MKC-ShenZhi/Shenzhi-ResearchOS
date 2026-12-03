@@ -1,4 +1,4 @@
-"""Message schema v1: only Markdown and independently registered references.
+"""Message schema v1: typed content blocks and independently registered references.
 
 Presentation messages are separate from the provider's tool-call transcript.
 Add future block models to ContentBlock; transport envelopes stay unchanged.
@@ -6,12 +6,14 @@ Add future block models to ContentBlock; transport envelopes stay unchanged.
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from agent_contracts.citations import CITATION, citation_ids
 MessageStatus = Literal['running', 'done', 'failed', 'stopped', 'timeout', 'awaiting_input']
 ReferenceType = Literal['paper', 'author', 'institution', 'webpage', 'dataset', 'funding']
+_http_url = TypeAdapter(AnyHttpUrl)
 
 
 class MessageModel(BaseModel):
@@ -24,7 +26,35 @@ class MarkdownBlock(MessageModel):
     content: str = ''
 
 
-ContentBlock = Annotated[MarkdownBlock, Field(discriminator='type')]
+class ImageBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['image'] = 'image'
+    url: str = Field(min_length=1)
+    alt: str | None = None
+    caption: str | None = None
+    reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
+
+    @field_validator('url')
+    @classmethod
+    def valid_resource_url(cls, value: str) -> str:
+        # Root-relative assets are used by Agent workspace downloads. Never fetch
+        # the URL during validation; type/availability is checked by the browser.
+        if '\\' in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError('invalid image resource URL')
+        try:
+            parts = urlsplit(value)
+            if value.startswith('/') and not value.startswith('//') and not parts.netloc:
+                return value
+            if (parts.scheme in {'http', 'https'} and parts.hostname and not parts.username
+                    and not parts.password and (parts.port is None or parts.port > 0)):
+                _http_url.validate_python(value)
+                return value
+        except ValueError:
+            pass
+        raise ValueError('image URL must be HTTP(S) or a root-relative resource path')
+
+
+ContentBlock = Annotated[MarkdownBlock | ImageBlock, Field(discriminator='type')]
 
 
 class Reference(MessageModel):
@@ -64,6 +94,10 @@ class AIMessage(MessageMetadata):
                 missing = set(citation_ids(block.content)) - references
                 if missing:
                     raise ValueError(f'unresolved citations: {sorted(missing)}')
+            elif isinstance(block, ImageBlock):
+                missing = set(block.reference_ids or []) - references
+                if missing:
+                    raise ValueError(f'unresolved image references: {sorted(missing)}')
         return self
 
 

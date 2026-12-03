@@ -7,6 +7,15 @@ import { messageFixture } from "./message-fixtures";
 
 type Node = Parameters<ReturnType<typeof remarkCitations>>[0];
 
+test("image references share first-use numbering with Markdown blocks", () => {
+  const ids = citedReferenceIds([
+    { id: "first", type: "image", url: "/diagram.png", reference_ids: ["r1", "r2", "r1"] },
+    { id: "text", type: "markdown", content: "重复 [[cite:r1]]" },
+  ]);
+  assert.deepEqual(ids, ["r1", "r2"]);
+  assert.deepEqual(citationTargets(messageFixture().references, "image-test", ids).map((item) => item.number), [1, 2]);
+});
+
 test("citation numbering follows body order across blocks, independent of source arrival", () => {
   const message = messageFixture();
   const sources = [...message.references].reverse();

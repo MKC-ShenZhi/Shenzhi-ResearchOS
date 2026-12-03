@@ -1,4 +1,4 @@
-import { isMarkdownBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
+import { isImageBlock, isMarkdownBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
 import { paperHref } from "../../../lib/navigation/paper";
 import { markdownCitationIds } from "../../../clients/backend/message-citations";
 import type { CitationTarget } from "./citation-markers";
@@ -59,6 +59,9 @@ export function referenceAnchor(prefix: string, number: number): string {
 export function citedReferenceIds(blocks: AgentMessage["blocks"]): string[] {
   const ids = new Set<string>();
   for (const block of blocks) {
+    if (isImageBlock(block)) {
+      for (const id of block.reference_ids ?? []) ids.add(id);
+    }
     if (!isMarkdownBlock(block)) continue;
     for (const id of markdownCitationIds(block.content)) ids.add(id);
   }

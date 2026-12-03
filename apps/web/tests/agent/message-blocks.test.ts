@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AgentMessageProtocolError, parseAgentMessage, parseAgentMessageEvent } from "../../clients/backend/agent-message";
+import { AgentMessageProtocolError, isMarkdownBlock, parseAgentMessage, parseAgentMessageEvent } from "../../clients/backend/agent-message";
 import {
   applyMessageEvent, initialMessageState, reconcileMessage, startMessageRun, type AgentMessageState,
 } from "../../features/agent-chat/message-state";
@@ -19,7 +19,7 @@ test("wire validation preserves code examples without treating them as unresolve
     const message = messageFixture();
     message.references = [];
     message.blocks = [{ id: "example", type: "markdown", content }];
-    assert.equal(parseAgentMessage(message).blocks[0].content, content);
+    assert.equal(parseAgentMessage(message).blocks.filter(isMarkdownBlock)[0].content, content);
   }
 });
 
@@ -29,6 +29,35 @@ test("message protocol preserves Markdown, metadata, nulls and omitted fields", 
   assert.equal(Object.hasOwn(parseAgentMessage(message).references[1], "authors"), false);
   assert.equal(parseAgentMessage(message).references[0].url, null);
   assert.equal(parseAgentMessageEvent({ event: "delta", data: "{}" }), null);
+});
+
+test("image blocks validate fields and reference links without entering unknown fallback", () => {
+  const message = messageFixture();
+  const image = { id: "image", type: "image" as const, url: "/api/v2/agent/assets/session/images/a.png",
+    alt: "Architecture", caption: "Figure 1", reference_ids: [message.references[0].id] };
+  assert.deepEqual(parseAgentMessage({ ...message, blocks: [image] }).blocks, [image]);
+  for (const invalid of [
+    { ...image, url: "javascript:alert(1)" }, { ...image, url: "//example.test/a.png" },
+    { ...image, url: "https://user:pass@example.test/a.png" }, { ...image, url: "" },
+    { ...image, url: "file:///a.png" }, { ...image, alt: 42 }, { ...image, id: " " },
+    { ...image, reference_ids: ["missing"] },
+  ]) assert.throws(() => parseAgentMessage({ ...message, blocks: [invalid] }), AgentMessageProtocolError);
+});
+
+test("image block start/end assemble without text deltas and reject Markdown deltas", () => {
+  const message = messageFixture();
+  const image = { id: "image", type: "image" as const, url: "https://example.test/diagram.png",
+    alt: null, caption: "Figure", reference_ids: [message.references[0].id] };
+  let state = apply(initialMessageState(), messageEvents()[0]);
+  state = apply(state, { id: "1", event: "reference_upsert", data: { message_id: message.id, reference: message.references[0] } });
+  state = apply(state, { id: "2", event: "block_start", data: { message_id: message.id, block: image } });
+  assert.deepEqual(state.message?.blocks, [image]);
+  const invalid = apply(state, { id: "3", event: "block_delta", data: { message_id: message.id, block_id: image.id, delta: "bad" } });
+  assert.equal(invalid.protocolError, "Text delta requires a Markdown block");
+  assert.deepEqual(invalid.message?.blocks, [image]);
+  state = apply(state, { id: "4", event: "block_end", data: { message_id: message.id, block_id: image.id } });
+  state = apply(state, { id: "5", event: "message_end", data: { message: { ...message, blocks: [image] } } });
+  assert.deepEqual(state.message?.blocks, [image]);
 });
 
 test("malformed snapshots and duplicate IDs are rejected; unknown blocks stay opaque", () => {
@@ -120,7 +149,7 @@ test("reference arrival can follow deltas and citation markers can span deltas",
     state = apply(state, { id: String(index + 2), event: "block_delta", data: { message_id: message.id, block_id: "b", delta } });
   }
   state = apply(state, { id: "5", event: "reference_upsert", data: { message_id: message.id, reference: message.references[0] } });
-  assert.equal(state.message?.blocks[0].content, "结果 [[cite:r2]]");
+  assert.equal(state.message?.blocks.filter(isMarkdownBlock)[0].content, "结果 [[cite:r2]]");
   assert.equal(state.message?.references[0].id, "r2");
 });
 

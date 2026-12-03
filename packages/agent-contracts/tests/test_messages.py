@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_contracts import AIMessage, ExecutionReportWire, PlatformEventWire, validate_history
-from agent_contracts.messages import MarkdownBlock, Reference
+from agent_contracts.messages import ImageBlock, MarkdownBlock, Reference
 
 
 def message(**overrides):
@@ -19,13 +19,33 @@ def test_message_round_trip_and_markdown_discriminator():
     schema = AIMessage.model_json_schema()
     assert schema['properties']['blocks']['items']['discriminator']['mapping'] == {
         'markdown': '#/$defs/MarkdownBlock',
+        'image': '#/$defs/ImageBlock',
     }
 
 
-@pytest.mark.parametrize('block_type', ['image', 'chart', 'graph', 'knowledge_entity', 'file', 'custom'])
+@pytest.mark.parametrize('block_type', ['chart', 'graph', 'knowledge_entity', 'file', 'custom'])
 def test_unimplemented_blocks_are_not_part_of_v1(block_type):
     with pytest.raises(ValidationError):
         message(blocks=[{'id': 'b1', 'type': block_type}])
+
+
+def test_image_block_preserves_optional_fields_and_reference_links():
+    block = ImageBlock(id='image', url='/api/v2/agent/assets/session/images/a.png',
+                       alt='Architecture', caption='Figure 1', reference_ids=['r1'])
+    original = message(blocks=[block], references=[Reference(id='r1', type='paper', title='Paper')])
+    assert AIMessage.model_validate_json(original.model_dump_json()) == original
+    with pytest.raises(ValidationError):
+        message(blocks=[block])
+    with pytest.raises(ValidationError):
+        message(blocks=[block, block], references=original.references)
+
+
+@pytest.mark.parametrize('url', ['', 'javascript:alert(1)', 'data:image/png;base64,AA', 'file:///tmp/a.png',
+                                '//example.test/a.png', 'https://', 'https://user:pass@example.test/a.png',
+                                'https://example.test/a b.png', '/\\example.test/a.png'])
+def test_unsafe_image_resource_urls_are_rejected(url):
+    with pytest.raises(ValidationError):
+        ImageBlock(id='image', url=url)
 
 
 @pytest.mark.parametrize('overrides', [

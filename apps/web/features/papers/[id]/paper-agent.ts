@@ -1,6 +1,7 @@
 import type { AgentRunResult } from "@/clients/backend/agent";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import type { AgentMessageEvent } from "../../../clients/backend/agent-message";
+import { isMarkdownBlock } from "../../../clients/backend/agent-message";
 import { applyMessageEvent, initialMessageState, reconcileMessage, startMessageRun,
   type AgentMessageState } from "../../agent-chat/message-state";
 
@@ -158,7 +159,7 @@ export function paperAgentHistory(turns: PaperAgentTurn[]): Array<Record<string,
   return turns.flatMap((turn): Array<Record<string, unknown>> => {
     if (turn.role === "user") return [{ kind: "user", text: turn.content }];
     const message = turn.structured?.message;
-    const body = message?.blocks.filter((block) => block.type === "markdown" && typeof block.content === "string")
+    const body = message?.blocks.filter(isMarkdownBlock)
       .map((block) => block.content).join("\n\n") || turn.content;
     if (!body.trim()) return [];
     // Sources are transcript text, never an AIMessage Provider payload.

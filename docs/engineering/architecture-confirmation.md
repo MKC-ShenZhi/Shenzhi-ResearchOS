@@ -542,6 +542,9 @@ components/renderers/ # 跨 Feature 正文渲染组件
 Agent 专用的 `StreamdownRenderer` 位于 `features/agent-chat/components/`，用于会话正文和思考文本，
 `isStreaming` 控制是否补全未闭合的 Markdown。`MessageRenderer` 组织时间、状态、内容块和参考来源，
 `BlockRenderer` 按类型分发，`blocks/markdown-block.tsx` 适配协议后调用 `StreamdownRenderer`。
+`blocks/image-block.tsx` 负责 ImageBlock 的图片、说明和来源角标；共享契约及 Backend 校验字段和引用关联，
+图片按完整块传输。Agent 的字段生成适配与消费者链路独立，根目录 tests/e2e/agent-message-blocks
+通过独立 Agent HTTP Mock 驱动真实 Backend、BFF 和 Web 消息组件，不依赖 LLM。
 引用通过 Markdown AST 转为角标，底层通用 Markdown、数学与 LaTeX 工具仍留在全局层。
 Agent 通过工具声明的纯来源适配器预注册候选资料，模型只在 Markdown 中引用已有 citation_id，
 不再生成 references JSON。Agent Service 只组装正文实际引用的来源，Web 按首次引用顺序统一编号。
