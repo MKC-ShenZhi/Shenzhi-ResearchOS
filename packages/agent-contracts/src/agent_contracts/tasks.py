@@ -28,7 +28,6 @@ class TaskSubmission:
     idempotency_key: str | None = None
     turn_id: str | None = None
     mode: str = 'fast'
-    feature: str | None = None
     model: str | None = None
     workspace_id: str | None = None
     skills: tuple[str, ...] = ()

@@ -109,7 +109,7 @@ async def _submit_stateless_request(gateway, owner: str, key: str, body: AgentRu
     attachment_text, warnings, files = await resolve_agent_attachments(body.attachments, owner)
     payload = {
         'owner_id': owner, 'prompt': body.prompt + attachment_text,
-        'session_id': body.session_id, 'mode': body.mode, 'feature': body.feature, 'model': body.model,
+        'session_id': body.session_id, 'mode': body.mode, 'model': body.model,
         'workspace_id': body.workspace_id, 'skills': body.skills, 'history': body.history,
         'idempotency_key': key,
     }

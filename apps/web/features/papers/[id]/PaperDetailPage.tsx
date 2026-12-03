@@ -89,7 +89,6 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const [expandedTranslation, setExpandedTranslation] = useState<PaperTranslationResult | null>(null);
   const expandedTranslationUiRef = useRef<{ rightPanelTab: string; mobilePanel: "reader" | "assistant"; focusReading: boolean }>({ rightPanelTab: "info", mobilePanel: "reader", focusReading: false });
   const activePaperIdRef = useRef(paperId);
-  const prewarmedSummaryKeyRef = useRef<string | null>(null);
   const [focusCitationToken, setFocusCitationToken] = useState(0);
   const [focusAudioToken, setFocusAudioToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
@@ -242,24 +241,6 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const summaryTranslation = summaryText
     ? translation.getCached(summaryText, ABSTRACT_TRANSLATION_LANGUAGE) ?? (translation.result?.source === "abstract" && translation.result.sourceText === summaryText && translation.result.targetLanguage === ABSTRACT_TRANSLATION_LANGUAGE ? translation.result : null)
     : null;
-  const getCachedTranslation = translation.getCached;
-  const translatePaperText = translation.translate;
-
-  useEffect(() => {
-    if (isIdentityPending || !userId || isPending || !summaryText) return;
-    const prewarmKey = JSON.stringify([userId, paperId, paperTranslationCacheKey(summaryText, ABSTRACT_TRANSLATION_LANGUAGE)]);
-    if (prewarmedSummaryKeyRef.current === prewarmKey) return;
-    if (getCachedTranslation(summaryText, ABSTRACT_TRANSLATION_LANGUAGE)) {
-      prewarmedSummaryKeyRef.current = prewarmKey;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      prewarmedSummaryKeyRef.current = prewarmKey;
-      void translatePaperText({ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" });
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [getCachedTranslation, isIdentityPending, isPending, paperId, summaryText, translatePaperText, userId]);
-
   useEffect(() => {
     if (activePaperIdRef.current === paperId) return;
     activePaperIdRef.current = paperId;

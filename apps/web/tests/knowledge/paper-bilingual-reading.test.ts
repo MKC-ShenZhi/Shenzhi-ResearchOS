@@ -29,14 +29,12 @@ test("摘要翻译复用缓存，缺失和失败时保留原文", () => {
   assert.match(abstractView, /当前论文暂无摘要/);
 });
 
-test("论文摘要加载后预热简体中文翻译，模式切换复用同一请求且不与选段语言串用", () => {
+test("论文摘要翻译按需请求，模式切换复用缓存且不与选段语言串用", () => {
   assert.match(detailPage, /const ABSTRACT_TRANSLATION_LANGUAGE = "中文（简体）"/);
-  assert.match(detailPage, /void translatePaperText\(\{ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" \}\)/);
   assert.match(detailPage, /translation\.getCached\(summaryText, ABSTRACT_TRANSLATION_LANGUAGE\)/);
   assert.match(detailPage, /targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract"/);
   assert.match(detailPage, /summaryKey = JSON\.stringify\(\[paperId, paperTranslationCacheKey\(summaryText, ABSTRACT_TRANSLATION_LANGUAGE\)\]\)/);
-  assert.match(translationHook, /inFlightRef/);
-  assert.match(translationHook, /inFlightRef\.current\?\.key === key/);
+  assert.doesNotMatch(translationHook, /streamAgentRun|fetchAgentConfig/);
 });
 
 test("展开译文使用独立视图，助手保留挂载且关闭后恢复原标签", () => {

@@ -218,7 +218,6 @@ export function uploadWorkspaceFile(workspaceId: string, file: File, relativePat
 export async function streamAgentRun(
   body: { prompt: string; history?: Array<Record<string, unknown>>; model?: string;
           mode?: "fast" | "deep" | "idea" | "doubt";
-          feature?: "paper_translation";
           attachments?: unknown[]; workspace_id?: string; skills?: string[];
           session_id?: string },
   handlers: {
