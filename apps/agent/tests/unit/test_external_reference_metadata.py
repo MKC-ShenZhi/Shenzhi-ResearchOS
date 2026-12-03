@@ -9,7 +9,9 @@ import httpx
 
 from agent_app import AgentRuntime, Finish, StopReason, TextDelta, ToolCallEvent
 from agent_app.capabilities.fetch_url import fetch_url_tool
-from agent_app.capabilities.html import html_metadata
+from agent_app.capabilities.html import html_metadata, text_abstract
+from agent_app.capabilities.reference_adapters import paper_detail_references, paper_search_references, web_search_references
+from agent_app.execution.references import ReferenceRegistry, source_reference
 from agent_app.capabilities.read_paper import read_paper_tool
 from agent_app.execution.message_stream import MessageStream
 from agent_app.execution.tools import ToolRegistry
@@ -29,17 +31,47 @@ ABSTRACT = b'''<html><head><meta charset="utf-8">
 <meta name="citation_author" content="First Author">
 <meta name="citation_date" content="2017/06/12">
 <meta name="citation_doi" content="https://doi.org/10.1234/fixture">
+<meta name="citation_abstract" content="A declared abstract from the original paper.">
 </head><body><main>Abstract evidence.</main></body></html>'''
 ADDRESSES = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP,
               '', ('203.0.113.10', 443))]
 
 
 class HtmlMetadataTests(unittest.TestCase):
+    def test_abstract_meta_priority_and_labelled_body_fallback(self):
+        self.assertEqual(html_metadata(b'<meta name="og:description" content="OG"><meta name="DC.Description" content="DC"><meta name="citation_abstract" content="Citation">')['abstract'], 'Citation')
+        self.assertEqual(html_metadata(b'<meta property="og:description" content="OG"><meta name="DC.Description" content="DC">')['abstract'], 'DC')
+        self.assertEqual(html_metadata(b'<meta property="og:description" content="OG">')['abstract'], 'OG')
+        self.assertEqual(html_metadata(b'<meta name="citation_abstract" content="&lt;p&gt;&lt;/p&gt;"><section id="abstract">Body fallback.</section>')['abstract'], 'Body fallback.')
+        self.assertEqual(html_metadata(b'<meta name="citation_title" content="Paper"><section id="abstract"><h2>Abstract</h2><p>A labelled body abstract.</p></section>')['abstract'], 'A labelled body abstract.')
+        self.assertEqual(html_metadata(b'<h2>Abstract</h2><p>First abstract paragraph.</p><p>Second paragraph.</p><h2>Introduction</h2><p>Not abstract.</p>')['abstract'], 'First abstract paragraph. Second paragraph.')
+        self.assertNotIn('abstract', html_metadata(b'<meta name="citation_title" content="Paper"><article><p>Introduction without an abstract.</p></article>'))
+        excerpt = 'An actual leading article paragraph used as the webpage excerpt, without generating a new summary.'
+        self.assertEqual(html_metadata(f'<main><p>{excerpt}</p></main>'.encode())['abstract'], excerpt)
+        self.assertEqual(text_abstract('Title\nAbstract\nA PDF abstract across\ntwo lines.\n1 Introduction\nNot abstract.'), 'A PDF abstract across two lines.')
+        self.assertEqual(text_abstract('This document has no abstract heading.'), '')
+
+    def test_library_and_search_adapters_preserve_abstract(self):
+        item = {'paper_id': 'paper:opaque', 'title': 'Paper', 'abstract': 'Library abstract'}
+        for result in (paper_detail_references(json.dumps(item)), paper_search_references(json.dumps({'results': [item]}))):
+            self.assertEqual(result.references[0].abstract, 'Library abstract')
+        result = web_search_references(json.dumps([{'title': 'Page', 'url': 'https://example.org/page', 'snippet': 'Search excerpt'}]))
+        self.assertEqual(result.references[0].abstract, 'Search excerpt')
+        self.assertEqual(result.references[0].type, 'webpage')
+
+    def test_empty_or_external_abstract_does_not_erase_library_abstract(self):
+        known = source_reference(type='paper', title='Known', entity_id='paper:opaque', url=PDF_URL, abstract='Library abstract')
+        registry = ReferenceRegistry([known])
+        for abstract in ('', '  ', 'External abstract'):
+            result, _ = registry.upsert(source_reference(type='paper', title='Known', url=PDF_URL, abstract=abstract))
+            self.assertEqual(result.abstract, 'Library abstract')
+
     def test_declared_bibliography_takes_priority_over_browser_title(self):
         metadata = html_metadata(ABSTRACT)
         self.assertEqual(metadata, {
             'title': 'Attention Is All You Need', 'authors': ['First Author', 'Second Author'],
             'year': 2017, 'doi': '10.1234/fixture', 'document_type': 'paper',
+            'abstract': 'A declared abstract from the original paper.',
         })
         self.assertNotIn('venue', metadata)  # Never infer a conference from a preprint.
 
@@ -79,6 +111,17 @@ class HtmlMetadataTests(unittest.TestCase):
 
 
 class ExternalReferenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pdf_abstract_without_html_metadata_and_outside_requested_pages(self):
+        registry = ToolRegistry([read_paper_tool(transport=httpx.MockTransport(lambda request:
+            httpx.Response(200, headers={'content-type': 'application/pdf'}, content=b'PDF fixture')))])
+        pages = ['Title\nAbstract\nA real PDF abstract.\n1 Introduction\nBody.', 'Methods evidence.']
+        with patch.object(security.socket, 'getaddrinfo', return_value=ADDRESSES), \
+                patch('agent_app.capabilities.read_paper._pdf_pages', return_value=('Paper', pages, 2)):
+            result = await registry.dispatch(ToolCall('pdf', 'read_paper', {'url': 'https://papers.example/paper.pdf', 'page_from': 2}))
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual(result.references[0].abstract, 'A real PDF abstract.')
+        self.assertIn('Methods evidence.', json.loads(result.content)['text'])
+
     async def dispatch(self, registry, url, name='read_paper'):
         return await registry.dispatch(ToolCall('read', name, {'url': url}))
 
@@ -99,6 +142,7 @@ class ExternalReferenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(reference.doi, '10.1234/fixture')
                 self.assertIsNone(reference.entity_id)
                 self.assertIsNone(reference.venue)
+                self.assertEqual(reference.abstract, 'A declared abstract from the original paper.')
 
     async def test_abstract_then_pdf_reuses_metadata_and_one_reference(self):
         requested = []
@@ -172,7 +216,8 @@ class ExternalReferenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_runtime_final_message_keeps_external_metadata_without_model_json(self):
         from agent_app.execution.references import source_reference
         source = source_reference(type='paper', title='Attention Is All You Need', url=PDF_URL,
-                                  authors=['First Author', 'Second Author'], year=2017, doi='10.1234/fixture')
+                                  authors=['First Author', 'Second Author'], year=2017, doi='10.1234/fixture',
+                                  abstract='A declared abstract from the original paper.')
         provider = FakeProvider([
             [ToolCallEvent(ToolCall('pdf', 'read_paper', {'url': PDF_URL})), Finish(StopReason.TOOL_CALLS)],
             [TextDelta(f'正文 [[cite:{source.id}]]。再次引用 [[cite:{source.id}]]。'), Finish(StopReason.STOP)],

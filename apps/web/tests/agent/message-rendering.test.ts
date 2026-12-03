@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { remarkCitations } from "../../features/agent-chat/components/citation-markers";
 import { citationTargets, citedReferenceIds, doiUrl, messageTime, MESSAGE_STATUS, referenceDetails,
-  REFERENCE_TYPE, safeReferenceUrl } from "../../features/agent-chat/components/message-presentation";
+  REFERENCE_TYPE, safeReferenceUrl, referenceCardDetails, referenceLink, referenceSummary } from "../../features/agent-chat/components/message-presentation";
 import { messageFixture } from "./message-fixtures";
 
 type Node = Parameters<ReturnType<typeof remarkCitations>>[0];
@@ -118,4 +118,17 @@ test("Message metadata interprets created_at as seconds and maps all statuses", 
   });
   assert.equal(messageTime(Infinity), null);
   assert.deepEqual(Object.keys(MESSAGE_STATUS), ["running", "done", "failed", "stopped", "timeout", "awaiting_input"]);
+});
+
+test("source cards select type-specific metadata and direct navigation", () => {
+  const paper = { id: "r", type: "paper" as const, title: "Paper", venue: "CoRL", year: 2025,
+    authors: ["First", "Second", "Third"], entity_id: "paper:opaque", url: "https://example.org/paper" };
+  assert.equal(referenceCardDetails(paper), "CoRL · 2025 · First et al.");
+  assert.equal(referenceCardDetails({ id: "w", type: "webpage", title: "Page", authors: ["Do not force into page metadata"] }), "");
+  assert.equal(referenceCardDetails({ id: "r", type: "paper", title: "Paper" }), "");
+  assert.deepEqual(referenceLink(paper), { href: "/papers/paper%3Aopaque", external: false });
+  assert.deepEqual(referenceLink({ ...paper, entity_id: undefined }), { href: "https://example.org/paper", external: true });
+  assert.equal(referenceSummary([paper]), "1 篇论文");
+  assert.equal(referenceSummary([{ id: "w", type: "webpage", title: "Page" }]), "1 个网页");
+  assert.equal(referenceSummary([paper, { id: "w", type: "webpage", title: "Page" }]), "2 个来源");
 });

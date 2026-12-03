@@ -142,6 +142,13 @@ class Reference(MessageModel):
     year: int | None = None
     venue: str | None = None
     doi: str | None = None
+    abstract: str | None = None
+
+    @model_validator(mode='after')
+    def abstract_source_type(self) -> Reference:
+        if self.abstract is not None and self.type not in {'paper', 'webpage'}:
+            raise ValueError('abstract is supported only for paper and webpage references')
+        return self
 
 
 class MessageMetadata(MessageModel):

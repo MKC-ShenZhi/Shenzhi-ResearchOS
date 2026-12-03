@@ -32,6 +32,13 @@ test("message protocol preserves Markdown, metadata, nulls and omitted fields", 
   assert.equal(parseAgentMessageEvent({ event: "delta", data: "{}" }), null);
 });
 
+test("reference abstracts survive paper/page validation without becoming required", () => {
+  const message = messageFixture();
+  message.references = message.references.map((reference) => ({ ...reference, abstract: "Original source abstract" }));
+  assert.deepEqual(parseAgentMessage(message), message);
+  assert.throws(() => parseAgentMessage({ ...message, references: [{ id: "a", type: "author", title: "Author", abstract: "Invalid" }], blocks: [] }), AgentMessageProtocolError);
+});
+
 test("file blocks accept only strict fields and authenticated access URLs", () => {
   const message = messageFixture();
   const file = { id: "file", type: "file", filename: "notes.csv", mime_type: "text/csv",

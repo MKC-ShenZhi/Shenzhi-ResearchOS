@@ -70,6 +70,9 @@ class ReferenceRegistry:
                       if value is not None and value != []}
             if source.title == source.url and previous.title != previous.url:
                 values.pop('title', None)  # A PDF/page URL fallback is not a better title.
+            if (not source.abstract or not source.abstract.strip()
+                    or (previous.abstract and previous.entity_id and not source.entity_id)):
+                values.pop('abstract', None)
             reference = Reference(**{**previous.model_dump(), **values, 'id': identifier})
         else:
             reference = source

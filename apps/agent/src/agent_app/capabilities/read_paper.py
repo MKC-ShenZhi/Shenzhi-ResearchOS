@@ -27,7 +27,7 @@ from agent_app.errors import BusinessError
 from agent_app.integrations.paper_resource.agent_sources import arxiv_abstract_url, pdf_candidates, unpaywall_pdf
 from agent_app.integrations.public_web.fetch import fetch_public
 from agent_app.integrations.public_web.security import BlockedUrlError, looks_like_pdf
-from agent_app.capabilities.html import REFERENCE_FIELDS, html_metadata, html_text
+from agent_app.capabilities.html import REFERENCE_FIELDS, html_metadata, html_text, text_abstract
 
 _html_text = html_text  # compatibility for prior capability callers
 from agent_app.execution.tools import Tool, ToolOutput, tool
@@ -146,7 +146,7 @@ def read_paper_tool(*, knowledge: Any = None, transport: httpx.BaseTransport | N
         payload = json.loads(content)
         if detail is not None and resolved and payload.get('url') == resolved:
             payload['paper_id'] = lookup_id
-            for key in ('title', 'authors', 'year', 'venue', 'doi'):
+            for key in REFERENCE_FIELDS:
                 value = getattr(detail, key, None)
                 if value is not None and value != '' and value != []:
                     payload[key] = value
@@ -202,6 +202,9 @@ def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
                 continue
             payload = {'title': title or candidate, 'url': candidate, 'pdf': True,
                        **meta, 'text': text}
+            abstract = text_abstract('\n'.join(pages[:2]))
+            if abstract:
+                payload['abstract'] = abstract
             _enrich_arxiv_metadata(payload, known_metadata or {}, transport)
             return json.dumps(payload, ensure_ascii=False)
         except (BlockedUrlError, ValueError, httpx.HTTPError) as exc:

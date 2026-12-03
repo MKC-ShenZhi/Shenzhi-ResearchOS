@@ -8,28 +8,29 @@ from agent_app.execution.references import source_reference
 from agent_app.execution.tools import ToolOutput
 
 
-def _paper(item: dict):
+def _paper(item: dict, abstracts: dict | None = None):
     if not item.get('paper_id') or not item.get('title'):
         return None
     return source_reference(type='paper', entity_id=item['paper_id'], title=item['title'],
                             **{key: item[key] for key in ('authors', 'year', 'venue', 'doi') if item.get(key) is not None},
+                            abstract=(abstracts.get(item['paper_id'], item.get('abstract')) if abstracts is not None else item.get('abstract')) or None,
                             url=item.get('pdf_url') or item.get('url'))
 
 
-def paper_search_references(content: str) -> ToolOutput:
+def paper_search_references(content: str, *, abstracts: dict | None = None) -> ToolOutput:
     payload = json.loads(content)
     sources = []
     for item in payload.get('results', []):
-        reference = _paper(item)
+        reference = _paper(item, abstracts)
         if reference:
             item['citation_id'] = reference.id
             sources.append(reference)
     return ToolOutput(content=json.dumps(payload, ensure_ascii=False), references=tuple(sources))
 
 
-def paper_detail_references(content: str) -> ToolOutput:
+def paper_detail_references(content: str, *, abstracts: dict | None = None) -> ToolOutput:
     payload = json.loads(content)
-    reference = _paper(payload)
+    reference = _paper(payload, abstracts)
     if reference:
         payload['citation_id'] = reference.id
     return ToolOutput(content=json.dumps(payload, ensure_ascii=False), references=(reference,) if reference else ())
@@ -41,7 +42,10 @@ def web_search_references(content: str) -> ToolOutput:
     sources = []
     for item in items:
         if item.get('title') and item.get('url'):
-            reference = source_reference(type='webpage', title=item['title'], url=item['url'])
+            abstract = next((item[key] for key in ('abstract', 'description', 'snippet', 'summary', 'text')
+                             if isinstance(item.get(key), str) and item[key].strip()), None)
+            reference = source_reference(type='webpage', title=item['title'], url=item['url'],
+                                         abstract=abstract[:6000] if abstract else None)
             item['citation_id'] = reference.id
             sources.append(reference)
     return ToolOutput(content=json.dumps(payload, ensure_ascii=False), references=tuple(sources))
@@ -58,6 +62,6 @@ def document_references(content: str) -> ToolOutput:
     reference = source_reference(type='paper' if paper else 'webpage',
         title=payload.get('title') or url, url=url,
         entity_id=payload.get('paper_id'),
-        **{key: payload[key] for key in ('authors', 'year', 'venue', 'doi') if payload.get(key) is not None})
+        **{key: payload[key] for key in ('authors', 'year', 'venue', 'doi', 'abstract') if payload.get(key) is not None})
     payload['citation_id'] = reference.id
     return ToolOutput(content=json.dumps(payload, ensure_ascii=False), references=(reference,))

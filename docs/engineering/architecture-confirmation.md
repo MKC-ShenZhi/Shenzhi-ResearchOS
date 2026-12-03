@@ -551,8 +551,13 @@ Mock 在同一服务回放已验证真实论文 ID 的详情快照，详情读�
 `blocks/file-block.tsx` 展示文件名称和 MIME 映射的类型/图标，FileBlock 复用共享校验和既有 owner-checked 会话文件入口，
 不新增文件服务或 Tool。Mock 通过原内部会话文件 HTTP 接口回放实际文件字节，真实 Backend/BFF 完成授权边界和下载响应。
 引用通过 Markdown AST 转为角标，底层通用 Markdown、数学与 LaTeX 工具仍留在全局层。
+`ReferenceCitation` 负责角标悬停预览和直接访问来源，`ReferenceCard` 共用于预览及详情列表；
+`ReferencesRenderer` 只显示底部来源汇总，`ReferenceWorkspace` 在会话内管理一个来源面板，
+桌面停靠、窄屏及论文助手使用抽屉。状态留在 agent-chat Feature，不修改全局 AppShell。
 Agent 通过工具声明的纯来源适配器预注册候选资料，模型只在 Markdown 中引用已有 citation_id，
 不再生成 references JSON。Agent Service 只组装正文实际引用的来源，Web 按首次引用顺序统一编号。
+Reference.abstract 为 paper/webpage 的可选字段，经原工具来源通道、共享校验及 Backend 原样传递；
+知识库使用已有完整摘要，外部使用 HTML Meta/正文或 PDF 中实际提取的摘要，不新增 LLM 调用。
 预注册、历史恢复和输出适配复用现有工具结果通道，不改变 Agent loop 的核心调度与终止策略；
 具体约定见 [结构化消息](../agent/message-blocks.md)。
 

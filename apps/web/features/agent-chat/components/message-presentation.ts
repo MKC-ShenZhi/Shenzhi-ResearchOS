@@ -51,6 +51,20 @@ export function referenceDetails(reference: Reference): string {
   return [authorText || hostname, publication].filter(Boolean).join(" · ");
 }
 
+export function referenceCardDetails(reference: Reference): string {
+  if (reference.type !== "paper") return "";
+  const authors = reference.authors?.filter((author) => author.trim()) ?? [];
+  const authorText = authors.length > 2 ? `${authors[0]} et al.` : authors.join("、");
+  return [reference.venue?.trim(), reference.year, authorText]
+    .filter((value) => value !== null && value !== undefined && value !== "").join(" · ");
+}
+
+export function referenceSummary(references: readonly Reference[]): string {
+  if (references.every((reference) => reference.type === "paper")) return `${references.length} 篇论文`;
+  if (references.every((reference) => reference.type === "webpage")) return `${references.length} 个网页`;
+  return `${references.length} 个来源`;
+}
+
 export function referenceAnchor(prefix: string, number: number): string {
   return `${prefix}-reference-${number}`;
 }
@@ -75,6 +89,6 @@ export function citationTargets(references: readonly Reference[], prefix: string
     const source = sources.get(id);
     if (!source && !allowPending) return [];
     return [{ id, number: index + 1, href: `#${referenceAnchor(prefix, index + 1)}`,
-      title: source?.title ?? "正在整理参考来源", pending: !source }];
+      title: source?.title ?? "正在整理参考来源", pending: !source, reference: source }];
   });
 }

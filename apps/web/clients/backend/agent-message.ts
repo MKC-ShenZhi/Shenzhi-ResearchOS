@@ -83,7 +83,9 @@ export const referenceSchema = z.object({
   year: z.number().int().nullable().optional(),
   venue: z.string().nullable().optional(),
   doi: z.string().nullable().optional(),
-}).strict();
+  abstract: z.string().nullable().optional(),
+}).strict().refine((reference) => reference.abstract == null || ["paper", "webpage"].includes(reference.type),
+  "Abstract is supported only for paper and webpage references");
 
 // Preserve future blocks as opaque data so the dispatcher can show a fallback.
 // A malformed known block must fail validation rather than entering the fallback.

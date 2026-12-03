@@ -12,6 +12,21 @@ def message(**overrides):
     return AIMessage(id='m1', created_at=1.0, **overrides)
 
 
+@pytest.mark.parametrize('kind', ['paper', 'webpage'])
+def test_reference_abstract_optional_and_roundtrip(kind):
+    for abstract in (None, '', '真实来源返回的摘要。'):
+        reference = Reference(id='ref', type=kind, title='Source', abstract=abstract)
+        original = message(references=[reference])
+        assert AIMessage.model_validate_json(original.model_dump_json()) == original
+    with pytest.raises(ValidationError):
+        Reference(id='ref', type=kind, title='Source', abstract=42)
+
+
+def test_other_reference_types_do_not_accept_abstract():
+    with pytest.raises(ValidationError):
+        Reference(id='ref', type='author', title='Author', abstract='Not a paper or page')
+
+
 def test_message_round_trip_and_markdown_discriminator():
     original = message(status='done', blocks=[MarkdownBlock(id='b1', content='结果 [[cite:r1]]')],
                        references=[Reference(id='r1', type='paper', title='A paper', year=2026)])

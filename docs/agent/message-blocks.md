@@ -30,7 +30,9 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/File �
 | `apps/web/features/agent-chat/components/blocks/entities/paper-entity-card.tsx` | 论文卡片展示字段和 paperHref 导航 |
 | `apps/web/features/agent-chat/components/reference-markers.tsx` | 图片及实体卡片共用来源角标 |
 | `apps/web/features/agent-chat/components/streamdown-renderer.tsx` | 流式 Markdown、公式、代码及引用角标渲染 |
-| `apps/web/features/agent-chat/components/references-renderer.tsx` | 独立来源列表和来源跳转 |
+| `apps/web/features/agent-chat/components/references-renderer.tsx` | 消息底部来源汇总入口 |
+| `apps/web/features/agent-chat/components/reference-citation.tsx` / `reference-card.tsx` | 角标直达来源、悬停预览与共用来源卡片 |
+| `apps/web/features/agent-chat/components/reference-workspace.tsx` | 会话内共享来源面板、桌面停靠与窄屏抽屉 |
 | `apps/web/features/agent-chat/components/citation-markers.ts` / `message-presentation.ts` | 引用 AST 转换、编号、展示字段与安全链接规则 |
 
 Provider 的 `AssistantMessage` 是模型上下文与工具往返 transcript；`AIMessage` 是面向展示的完整消息。模型只输出 Markdown，引用资料时复制工具结果中已经注册的来源 ID，不生成 references JSON。正式消息/Block/Reference ID、状态、时间戳、版本和来源元数据均由程序管理。
@@ -74,7 +76,9 @@ FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义�
 
 来源处理区分“候选池”和“实际引用列表”：工具返回资料时，程序预注册候选来源；模型在正文里明确选择已有 ID；只有实际引用的条目进入 AIMessage.references。预注册不表示把全部搜索结果展示成参考文献。
 
-`paper_search`、`paper_detail`、`web_search`、`read_paper`、`fetch_url` 通过现有工具协议的可选 reference_adapter 声明纯适配函数。适配器从工具真实返回的结构化字段提取来源元数据，在每条资料上增加 citation_id；不会另行检索、读取论文详情或调用模型。已知知识库论文保留 entity_id，外部资料只使用已获取的标题/URL 等字段，缺失作者或年份时不补造。
+`paper_search`、`paper_detail`、`web_search`、`read_paper`、`fetch_url` 通过现有工具协议的可选 reference_adapter 声明纯适配函数。适配器从工具真实返回的结构化字段提取来源元数据，在每条资料上增加 citation_id；不会另行检索、读取论文详情或调用模型。知识库工具通过同一 ToolOutput.references 通道保留原响应的完整摘要，模型可见的 300 字摘要及检索正文预算保持原样。已知知识库论文保留 entity_id，外部资料只使用已获取的标题/URL 等字段，缺失作者或年份时不补造。
+
+Reference 新增可选 `abstract: string | null`，仅 paper 和 webpage 可携带非 null 摘要；其他类型不接受该字段的字符串值。Backend 复用共享契约并原样透传，Web 同步校验；旧消息缺省或 null 时直接隐藏摘要，不迁移历史、不重新抓取旧来源。
 
 Runtime 注册和去重后，将规范 citation_id 绑定回工具内容，并在内容前放置精简的 references（id、title）清单，便于模型明确识别对应关系；完整元数据保存在 ToolResultMessage.references，不要求模型复制回传。正常输出示例：
 
@@ -101,9 +105,11 @@ Runtime 注册和去重后，将规范 citation_id 绑定回工具内容，并�
 
 `read_paper` 和 `fetch_url` 从实际返回的 HTML 提取声明的书目信息：优先使用 `citation_*`，兼容 Dublin Core、Open Graph 标题和网页 `<title>`。作者保留页面声明的列表，不按逗号拆分人名；年份取声明日期中的年份；venue 仅取明确声明的期刊或会议字段，DOI 只接收合法格式。未知字段省略，不让模型根据正文补造。带 `citation_title` 的网页结果可作为论文来源；外部论文没有知识库 ID 时仍不生成 `entity_id`。
 
+摘要依次取 `citation_abstract`、`DC.Description`、`DCTerms.Description`、`og:description`、`description`，清理 HTML 和多余空白；无有效 Meta 时提取正文中明确标记的 Abstract/摘要区域。普通网页还可使用 article/main 的首段作为摘录，论文不将任意正文当作摘要。PDF 从已经解析的前两页提取明确标记的 Abstract/摘要，遇到 Introduction/Keywords 等标题停止；无法识别时保持缺失。外部摘要最多保留 6000 字符，web_search 仅复用实际返回的摘要/描述/片段，不为每个结果增加抓取。上述提取不调用 LLM。
+
 PDF 保留已有正文分页、截断和 URL 行为。对于可识别的官方 arXiv abs/PDF 地址，`read_paper` 先复用本工具实例已获得的书目信息；标题、作者、年份仍缺失时，最多增加一次摘要页元数据请求，使用版本无关的论文标识匹配来源。不扫描全文猜标题，也不为一般 PDF 猜测出版商详情地址。该补充请求通过现有 `fetch_public` 执行，沿用逐跳 SSRF 检查，配置 8 秒请求超时和 1 MB 响应上限；只有带论文元数据的响应才用于补全，错误或登录页的普通标题不作为论文标题。
 
-书目信息缓存仅在当前 `read_paper` 工具实例内复用，最多保存 64 篇，不缓存正文；缓存是请求优化，不替代持久候选注册器。候选池继续负责跨历史/断点恢复的来源合并、稳定 ID 和首次引用编号。完整知识库元数据优先，已知标题不会被后续 URL 兜底覆盖。补全超时、HTTP 错误、超限或被安全网关拒绝时保留成功读取的 PDF 正文和原来源，缺失标题最后才使用 URL。没有新工具或额外 LLM 调用，不改变 Agent loop 的选择和调度。
+书目信息缓存（含摘要）仅在当前 `read_paper` 工具实例内复用，最多保存 64 篇，不缓存正文；缓存是请求优化，不替代持久候选注册器。候选池继续负责跨历史/断点恢复的来源合并、稳定 ID 和首次引用编号。完整知识库元数据优先，已有摘要不会被空值覆盖，知识库摘要不会被外部来源覆盖，已知标题不会被后续 URL 兜底覆盖。补全超时、HTTP 错误、超限或被安全网关拒绝时保留成功读取的 PDF 正文和原来源，缺失标题最后才使用 URL。不会仅为补摘要增加 arXiv 请求，没有新工具或额外 LLM 调用，不改变 Agent loop 的选择和调度。
 
 ## 历史与扩展
 
@@ -138,15 +144,21 @@ Feature 在每个助手 Turn 的 `structured` 中保存 `AgentMessageState`，�
 
 MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock/KnowledgeEntityBlock.reference_ids 的首次出现顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
 
-图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标链接到本消息的 References；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
+图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标与正文共用悬停预览和来源直达规则；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
 
-`ReferencesRenderer` 展示 title、中文 type、已有作者、年份、venue、DOI 与来源链接。超过两位作者显示第一作者加 et al.，悬停可查看完整列表；缺少作者时可显示来源域名，不补造作者。可选字段缺失时省略对应元素。
+`ReferencesRenderer` 在正文之后、消息操作栏之前显示紧凑汇总按钮：纯论文为「N 篇论文」、纯网页为「N 个网页」、混合为「N 个来源」。只统计实际引用且已解析的不同来源，不再铺开长列表。点击按钮打开当前消息的来源面板，再次点击或关闭按钮/Escape 可关闭；来源更新同步到已打开面板，消息卸载或会话切换时关闭旧面板。
+
+正文、图片及实体角标共用 `ReferenceCitation`：悬停或键盘聚焦显示来源卡片，点击直接访问实际来源。预览通过 Portal 定位到视口内，允许移入卡片访问链接，Escape 可关闭。来源未到达时只显示待补全编号；没有可用链接时角标打开单条来源详情，不制造无效跳转。
+
+`ReferenceCard` 供悬停和侧栏共用字段布局。paper 第一行依次显示 venue · year · authors 和「论文」类型标签，超过两位作者显示第一作者加 et al.；随后为完整标题和最多两行摘要。webpage 仅显示「网页」标签、标题、已有摘要，不强制套用论文元信息。可选字段缺失时省略，原始 URL、DOI 提供独立链接。侧栏长摘要可展开/收起，悬停保持两行快速预览。
+
+`ReferenceWorkspace` 在深知 AI 会话内共享一个面板：桌面（至少 1024px）在右侧停靠并让主内容缩窄，窄屏显示带遮罩的抽屉。论文助手及独立 MessageRenderer 使用抽屉，避免压缩原本较窄的区域。抽屉支持焦点约束、关闭后焦点恢复和滚动锁定；不改全局 AppShell 或底层通用 Markdown 组件。
 
 FileBlock 为紧凑整卡链接：左侧文件类型图标，右侧第一行 filename，第二行由 Web 映射的类型名称；不直接显示 MIME、id 或 type。PDF、Word、Excel、CSV、Markdown、文本、PowerPoint 和 ZIP 使用已知映射，未知合法 MIME 使用通用文件图标和「文件」。点击访问原受保护 URL，在新标签页打开或由服务端 attachment 响应触发下载；不在浏览器绕过鉴权读取本地文件。
 
-PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem，内边距 12px，字段间距 6px；标题 14px、行高 24px，元信息和摘要 12px。详情入口上方有浅灰细分隔线及 8px 留白，不使用独立大栏。不展示顶部「论文」标签，第一行为年份 · venue · 作者，随后为加粗标题及其末尾右上方的引用角标、最多三行摘要、底部「查看论文详情」。角标外层使用参与行高计算的行内上标布局，内部 sup 取消额外定位偏移，避免重复抬升后遮挡换行标题；其他 Block 的角标样式不变。标题和详情入口均调用现有 paperHref(entity_id)，不将 ID 转数字或自行拼接地址；引用角标独立链接到本消息底部来源，不嵌套在标题链接内。缺失/空的可选信息不显示占位；作者超过两人显示首位作者加 et al.，完整作者作为悬停说明。实体内部 ID 和 data 容器不直接展示。
+PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem，内边距 12px，字段间距 6px；标题 14px、行高 24px，元信息和摘要 12px。详情入口上方有浅灰细分隔线及 8px 留白，不使用独立大栏。不展示顶部「论文」标签，第一行为年份 · venue · 作者，随后为加粗标题及其末尾右上方的引用角标、最多三行摘要、底部「查看论文详情」。角标外层使用参与行高计算的行内上标布局，内部 sup 取消额外定位偏移，避免重复抬升后遮挡换行标题；其他 Block 的角标样式不变。标题和详情入口均调用现有 paperHref(entity_id)，不将 ID 转数字或自行拼接地址；引用角标独立访问对应来源并支持悬停预览，不嵌套在标题链接内。缺失/空的可选信息不显示占位；作者超过两人显示首位作者加 et al.，完整作者作为悬停说明。实体内部 ID 和 data 容器不直接展示。
 
-来源标题和主跳转入口按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 字段仍保留独立的原始来源入口。正文角标继续定位到本消息的来源条目。
+来源标题、整卡主入口及角标按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时卡片仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 字段仍保留独立的原始来源入口。
 
 工具来源适配器将知识库返回的真实 paper_id 原样保留到 entity_id；外部来源没有知识库 ID 时省略该字段，不根据标题或 arXiv 编号猜测。站内链接由 Web 构造，不改写协议中的原始 url；链接选择本身不新增检索、外部抓取或工具调用，不改变 Agent loop 的执行策略。
 

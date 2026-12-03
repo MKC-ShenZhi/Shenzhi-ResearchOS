@@ -15,10 +15,13 @@ from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
 SCENARIOS = {
+    'references': {'title': 'References 悬停与来源面板',
+                   'prompt': '请结合论文和网页资料，说明如何理解并优化机器人策略的推理开销，并给出便于进一步阅读的来源。'},
     'file': {'title': 'File Block 正常下载',
              'prompt': '我明天要讲 Transformer 的整体架构。请把各模块的输入和作用整理成一份可以用 Excel 打开的对照表，再给我一份阅读笔记，方便会前复习。'},
     'file_unknown': {'title': 'File Block 通用文件类型',
@@ -89,6 +92,24 @@ FILE_ASSETS = {
 NOW = '2026-12-03T00:00:00+00:00'
 
 
+def references_fixture(origin):
+    internal = {'id': 'internal_ref', 'type': 'paper', 'title': PAPER_CARD['title'], 'entity_id': PAPER_CARD['entity_id'],
+                **{key: PAPER_CARD['data'][key] for key in ('authors', 'venue', 'year', 'abstract')}}
+    external = {'id': 'external_ref', 'type': 'paper', 'title': 'Attention Is All You Need',
+                'authors': ['Ashish Vaswani', 'Noam Shazeer', 'Niki Parmar'], 'venue': 'NeurIPS', 'year': 2017,
+                'url': origin + '/__e2e__/paper-source', 'doi': '10.48550/arXiv.1706.03762',
+                'abstract': 'The Transformer uses attention mechanisms to connect an encoder and a decoder, replacing recurrent and convolutional layers. Multi-head attention and positional information support contextual representations and autoregressive sequence generation.'}
+    page = {'id': 'web_ref', 'type': 'webpage', 'title': '机器人策略推理开销阅读指南', 'url': origin + '/__e2e__/web-source',
+            'abstract': '阅读生成式策略时，需要区分网络单次前向耗时、采样步数与闭环控制频率。把论文的方法与部署瓶颈分开对照，有助于找到真正值得优化的环节。'}
+    return dict(id='message_references', role='assistant', status='done', created_at=1796256000.0, schema_version=1,
+                metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'}, references=[page, external, internal],
+                blocks=[{'id': 'body', 'type': 'markdown', 'content':
+                         '对于少步生成机器人动作，建议先阅读条件最优传输耦合的流策略工作，关注条件信息如何影响生成轨迹与积分步数。[[cite:internal_ref]]\n\n'
+                         '注意力模块则可以从 Transformer 原论文开始理解，重点区分自注意力与交叉注意力。[[cite:external_ref]]\n\n'
+                         '做部署对比时，还应把单步计算、采样步数与控制频率分开记录，避免把不同来源的延迟指标混在一起。[[cite:web_ref]] '
+                         '回到流策略本身，减少采样步数也需要检查动作质量和任务成功率。[[cite:internal_ref]]'}])
+
+
 def file_fixture(case, session_id=None):
     session_id = session_id or 'ses_file_preview'
     files = deepcopy(FILE_BLOCKS)
@@ -116,7 +137,8 @@ def file_fixture(case, session_id=None):
         references = [{'id': 'paper_ref', 'type': 'paper', 'title': 'Attention Is All You Need',
                        'url': 'https://arxiv.org/abs/1706.03762',
                        'authors': ['Ashish Vaswani', 'Noam Shazeer'], 'year': 2017,
-                       'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762'}]
+                       'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762',
+                       'abstract': 'Transformer 以注意力机制组织编码器和解码器，用自注意力建模序列内部关联，并通过交叉注意力连接输入表示与目标生成。'}]
     return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0, schema_version=1,
                 metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'}, references=references,
                 blocks=[{'id': 'intro', 'type': 'markdown', 'content': intro}, *files,
@@ -131,7 +153,7 @@ def paper_fixture(case):
     card = deepcopy(PAPER_CARD)
     references = [dict(id='paper_ref', type='paper', title=card['title'], entity_id=card['entity_id'],
                        url=PAPER_DETAIL.get('pdf_url') or PAPER_DETAIL.get('pdfUrl'),
-                       authors=card['data']['authors'], year=card['data']['year'], venue=card['data']['venue']),
+                       authors=card['data']['authors'], year=card['data']['year'], venue=card['data']['venue'], abstract=card['data']['abstract']),
                   dict(id='intro_ref', type='paper', title='Diffusion Policy: Visuomotor Policy Learning via Action Diffusion',
                        url='https://arxiv.org/abs/2303.04137', authors=['Cheng Chi', 'Zhenjia Xu', 'Siyuan Feng'],
                        year=2023, venue='RSS')]
@@ -164,6 +186,8 @@ def paper_fixture(case):
 
 
 def message_fixture(case='image', origin=None, session_id=None):
+    if case == 'references':
+        return references_fixture(origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101'))
     if case.startswith('file'):
         return file_fixture(case, session_id)
     if case.startswith('paper'):
@@ -345,6 +369,17 @@ def app_factory():
     def image():
         return FileResponse(ASSET, media_type='image/png')
 
+    @app.get('/__e2e__/paper-source')
+    def paper_source():
+        return HTMLResponse('<!doctype html><meta charset="utf-8"><meta name="citation_title" content="Attention Is All You Need">'
+                            '<meta name="citation_abstract" content="A controlled external paper abstract."><h1>Attention Is All You Need</h1>'
+                            '<p>预设外部论文页面，用于验证来源跳转，不调用真实外部服务。</p>')
+
+    @app.get('/__e2e__/web-source')
+    def web_source():
+        return HTMLResponse('<!doctype html><meta charset="utf-8"><meta property="og:description" content="区分采样步数与单步计算的阅读指南。">'
+                            '<h1>机器人策略推理开销阅读指南</h1><p>对比延迟时，请同时记录输入条件、采样步数和任务指标。</p>')
+
     @app.get('/api/kg/paper')
     def paper(paperId: str):
         # Recorded real ID/detail. Exercise production Knowledge routing/adapters
@@ -355,7 +390,7 @@ def app_factory():
 
     @app.get('/internal/v2/config', dependencies=[Depends(authenticate)])
     def config():
-        return {'models': [{'value': 'mock/image-blocks', 'label': 'Block Mock', 'provider': 'mock', 'enabled': True}],
+        return {'models': [{'value': 'mock/image-blocks', 'label': 'DeepSeek V4', 'provider': 'mock', 'enabled': True}],
                 'default_model': 'mock/image-blocks', 'skills': []}
 
     @app.get('/internal/v2/tasks/{task_id}/runs', dependencies=[Depends(authenticate)])

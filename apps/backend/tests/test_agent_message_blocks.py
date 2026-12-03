@@ -36,8 +36,8 @@ def make_message(*, identifier='msg_fixture', status='done'):
         ],
         'references': [
             {'id': 'r2', 'type': 'paper', 'title': '测试论文', 'url': None, 'entity_id': 'paper:1',
-             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture'},
-            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part'},
+             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture', 'abstract': '论文摘要，保持原始字段。'},
+            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part', 'abstract': '网页摘要。'},
         ],
     }
 

@@ -239,9 +239,9 @@ class ImageMessageE2E(unittest.TestCase):
             self.assertTrue(all(card['icon'] and card['href'].startswith('/api/v2/agent/session/') for card in cards))
             self.assertFalse(any('text/csv' in card['text'] or 'file_architecture_table' in card['text'] for card in cards))
             browser.wait("document.querySelectorAll('article sup a').length === 2")
-            citations = browser.evaluate("[...document.querySelectorAll('article sup a')].map(a=>({number:a.innerText,source:document.getElementById(a.hash.slice(1))?.innerText}))")
+            citations = browser.evaluate("[...document.querySelectorAll('article sup a')].map(a=>({number:a.innerText,href:a.href}))")
             self.assertEqual([item['number'] for item in citations], ['1', '1'])
-            self.assertTrue(all('Attention Is All You Need' in item['source'] for item in citations))
+            self.assertTrue(all(item['href'] == 'https://arxiv.org/abs/1706.03762' for item in citations))
             point = browser.evaluate(f"(() => {{ const card=document.querySelector('{selector}'); card.scrollIntoView({{block:'center'}}); const r=card.getBoundingClientRect(); return {{x:r.x+r.width/2,y:r.y+r.height/2}}; }})()")
             # A real input gesture is required for target=_blank/download links;
             # JS element.click() can be blocked by the browser's popup policy.
@@ -269,7 +269,7 @@ class ImageMessageE2E(unittest.TestCase):
                 const figure=document.querySelector('figure'), image=figure.querySelector('img');
                 const caption=figure.querySelector('figcaption'), citation=caption.querySelector('a');
                 return {alt:image.alt, caption:caption.innerText, number:citation.innerText,
-                    target:!!document.getElementById(citation.hash.slice(1)),
+                    target:citation.href==='https://arxiv.org/abs/1706.03762',
                     bounded:image.width<=image.closest('article').clientWidth,
                     heightBounded:image.height<=Math.min(innerHeight*0.6,480)+1,
                     aspectPreserved:Math.abs(image.width/image.height-image.naturalWidth/image.naturalHeight)<0.01,
@@ -284,8 +284,10 @@ class ImageMessageE2E(unittest.TestCase):
             browser.wait("document.querySelector('dialog[open] img')?.naturalWidth > 0")
             browser.evaluate("document.querySelector('button[aria-label=\"关闭图片预览\"]').click()")
             browser.wait("!document.querySelector('dialog[open]')")
-            browser.evaluate("document.querySelector('figure figcaption a').click()")
-            self.assertTrue(browser.evaluate("location.hash.includes('reference-1')"))
+            browser.evaluate("document.querySelector('button[aria-label^=\"查看消息来源\"]').click()")
+            browser.wait("document.querySelector('aside[aria-label=\"消息来源详情\"]')")
+            self.assertTrue(browser.evaluate("document.querySelector('aside[aria-label=\"消息来源详情\"]').innerText.includes('Attention Is All You Need')"))
+            browser.evaluate("document.querySelector('button[aria-label=\"关闭来源面板\"]').click()")
             browser.command('Page.reload')
             browser.wait("document.querySelector('figure img')?.naturalWidth > 0 && document.querySelector('figure figcaption a')")
             for case, condition in (
@@ -320,7 +322,7 @@ class ImageMessageE2E(unittest.TestCase):
                 const card=document.querySelector('section[aria-label="论文卡片"]');
                 const citation=card.querySelector('h3 sup a');
                 return {title:card.querySelector('h3 > a').innerText, number:citation.innerText,
-                    target:document.getElementById(citation.hash.slice(1))?.innerText,
+                    target:citation.getAttribute('href'),
                     hrefs:[...card.querySelectorAll('a:not(sup a)')].map(a=>a.pathname),
                     metadata:card.querySelector('p').innerText,
                     clamp:getComputedStyle(card.querySelector('p.line-clamp-3')).webkitLineClamp,
@@ -328,14 +330,16 @@ class ImageMessageE2E(unittest.TestCase):
             })()''')
             self.assertEqual(result['title'], PAPER_CARD['title'])
             self.assertEqual(result['number'], '2')  # Markdown used intro_ref first.
-            self.assertIn(PAPER_CARD['title'], result['target'])
+            self.assertEqual(result['target'], result['hrefs'][0])
             self.assertEqual(len(set(result['hrefs'])), 1)
             self.assertIn('CoRL', result['metadata'])
             self.assertIn('2025', result['metadata'])
             self.assertEqual(result['clamp'], '3')
             self.assertTrue(result['hidden'])
-            browser.evaluate(f"document.querySelector('{selector} h3 sup a').click()")
-            self.assertTrue(browser.evaluate("location.hash.includes('reference-2')"))
+            browser.evaluate("document.querySelector('button[aria-label^=\"查看消息来源\"]').click()")
+            browser.wait("document.querySelector('aside[aria-label=\"消息来源详情\"]')")
+            self.assertTrue(browser.evaluate("document.querySelector('aside[aria-label=\"消息来源详情\"]').innerText.includes('Fast Flow-based')"))
+            browser.evaluate("document.querySelector('button[aria-label=\"关闭来源面板\"]').click()")
             browser.evaluate('window.__blockBeforeReload = true')
             browser.command('Page.reload')
             browser.wait(f"!window.__blockBeforeReload && document.querySelector('{selector} h3 sup a')?.innerText === '2'")
@@ -351,6 +355,59 @@ class ImageMessageE2E(unittest.TestCase):
             self.assertFalse(browser.evaluate(f"document.querySelector('{selector} p, {selector} sup') !== null"))
             browser.evaluate(f"document.querySelector('{selector} h3 > a').click()")
             browser.wait("location.pathname.startsWith('/papers/') && document.querySelector('h1')?.innerText.includes('Fast Flow-based')")
+
+    def test_real_web_reference_hover_summary_panel_and_direct_navigation(self):
+        with Browser(self.stack.logs) as browser:
+            browser.command('Emulation.setDeviceMetricsOverride', {'width': 1440, 'height': 950, 'deviceScaleFactor': 1, 'mobile': False})
+            session = self.fresh('references')
+            browser.command('Page.navigate', {'url': self.stack.web + session['path']})
+            browser.wait("document.querySelectorAll('article sup a').length === 4")
+            links = browser.evaluate("[...document.querySelectorAll('article sup a')].map(a=>({number:a.innerText,href:a.getAttribute('href'),target:a.target}))")
+            self.assertEqual([item['number'] for item in links], ['1', '2', '3', '1'])
+            self.assertTrue(links[0]['href'].startswith('/papers/'))
+            self.assertEqual(links[1]['href'], self.stack.agent + '/__e2e__/paper-source')
+            self.assertEqual(links[2]['target'], '_blank')
+            self.assertFalse(browser.evaluate("!!document.querySelector('article section[aria-label=\"参考来源\"]')"))
+            point = browser.evaluate("(() => {const a=document.querySelector('article sup a');a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()")
+            browser.command('Input.dispatchMouseEvent', {'type': 'mouseMoved', **point})
+            browser.wait("document.querySelector('[aria-label=\"参考来源预览\"]')?.innerText.includes('Fast Flow-based')")
+            self.assertTrue(browser.evaluate("!!document.querySelector('[aria-label=\"参考来源预览\"] p.line-clamp-2')"))
+            before = browser.evaluate("document.querySelector('article').getBoundingClientRect().width")
+            browser.evaluate("document.querySelector('button[aria-label^=\"查看消息来源\"]').click()")
+            browser.wait("document.querySelector('aside[aria-label=\"消息来源详情\"] li')")
+            self.assertEqual(browser.evaluate("document.querySelectorAll('aside[aria-label=\"消息来源详情\"] li').length"), 3)
+            self.assertLess(browser.evaluate("document.querySelector('article').getBoundingClientRect().width"), before)
+            pane = browser.evaluate("document.querySelector('aside[aria-label=\"消息来源详情\"]').innerText")
+            self.assertIn('CoRL', pane)
+            self.assertIn('机器人策略推理开销阅读指南', pane)
+            self.assertNotIn('internal_ref', pane)
+            browser.evaluate("[...document.querySelectorAll('aside button')].find(b=>b.innerText==='展开摘要').click()")
+            self.assertTrue(browser.evaluate("document.querySelector('aside button[aria-expanded=true]')?.innerText==='收起摘要'"))
+            # Visit the controlled external paper with a genuine user gesture.
+            point = browser.evaluate("(() => {const a=[...document.querySelectorAll('aside a[aria-label^=\"打开来源\"]')].find(a=>a.getAttribute('href').includes('paper-source'));a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()")
+            for event_type in ('mousePressed', 'mouseReleased'):
+                browser.command('Input.dispatchMouseEvent', {'type': event_type, **point, 'button': 'left', 'clickCount': 1})
+            deadline = time.monotonic() + 10
+            opened = False
+            while time.monotonic() < deadline and not opened:
+                targets = browser.command('Target.getTargets')['targetInfos']
+                opened = any(item.get('url') == self.stack.agent + '/__e2e__/paper-source' for item in targets)
+                if not opened:
+                    time.sleep(0.1)
+            self.assertTrue(opened, 'Source card must open the external document')
+            browser.command('Page.bringToFront')
+            browser.evaluate("document.querySelector('button[aria-label=\"关闭来源面板\"]').click()")
+            browser.command('Emulation.setDeviceMetricsOverride', {'width': 420, 'height': 850, 'deviceScaleFactor': 1, 'mobile': False})
+            browser.evaluate("document.querySelector('button[aria-label^=\"查看消息来源\"]').click()")
+            browser.wait("document.querySelector('aside[aria-modal=true]')")
+            browser.command('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Escape'})
+            browser.wait("!document.querySelector('aside[aria-label=\"消息来源详情\"]')")
+            browser.wait("document.querySelector('article sup a')", timeout=15)
+            browser.evaluate("document.querySelector('article sup a').click()")
+            browser.wait("location.pathname.startsWith('/papers/') && document.querySelector('h1')?.innerText.includes('Fast Flow-based')")
+            self.assertEqual(browser.evaluate('decodeURIComponent(location.pathname.slice(8))'), PAPER_CARD['entity_id'])
+            calls = httpx.get(self.stack.agent + '/__e2e__/requests', trust_env=False).json()
+            self.assertGreater(calls.get('/api/kg/paper', 0), 0)
 
 
 if __name__ == '__main__':

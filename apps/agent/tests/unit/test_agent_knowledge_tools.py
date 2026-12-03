@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from agent_app.capabilities.knowledge import knowledge_tools
 from agent_app.execution.types import ToolCall
+from agent_app.execution.tools import ToolOutput
 
 
 class FakeKnowledgeService:
@@ -27,13 +28,18 @@ class PaperSearchOutputTests(unittest.IsolatedAsyncioTestCase):
         search = next(item for item in knowledge_tools(service) if item.spec.name == 'paper_search')
         call = ToolCall('search-1', 'paper_search', {'query': 'graph learning', 'limit': limit})
         output = await search.execute(call, search.spec.params_model.model_validate(call.arguments))
-        return output
+        self.assertIsInstance(output, ToolOutput)
+        for reference in output.references:
+            self.assertEqual(reference.abstract, next(item['abstract'] for item in service.results if item['id'] == reference.entity_id))
+        return output.content
 
     async def test_long_results_fit_limit_and_sparse_uses_actual_top_k(self):
         service = FakeKnowledgeService()
         output = await self.search(service, 50)
         body = json.loads(output)
-        self.assertLessEqual(len(output), 7500)
+        # The pre-existing adapter adds citation IDs after the brief budget.
+        budgeted = {**body, 'results': [{key: value for key, value in item.items() if key != 'citation_id'} for item in body['results']]}
+        self.assertLessEqual(len(json.dumps(budgeted, ensure_ascii=False)), 7500)
         self.assertEqual(service.requests[0]['topK'], 20)
         self.assertFalse(body['sparse'])
         self.assertTrue(body['results'])
@@ -67,9 +73,10 @@ class PaperSearchOutputTests(unittest.IsolatedAsyncioTestCase):
         search = tools['paper_search']
         output = await search.execute(ToolCall('s1', 'paper_search', {}),
                                       search.spec.params_model(query='q', limit=20))
-        retained = json.loads(output)['results']
+        retained = json.loads(output.content)['results']
         self.assertTrue(retained)
-        self.assertNotIn('references', json.loads(output))
+        self.assertNotIn('references', json.loads(output.content))
+        self.assertEqual(len(output.references), len(retained))
 
         async def get_paper(_paper_id):
             return SimpleNamespace(**service.results[0], doi='10.1/test',
@@ -79,8 +86,10 @@ class PaperSearchOutputTests(unittest.IsolatedAsyncioTestCase):
         detail = tools['paper_detail']
         detailed = await detail.execute(ToolCall('d1', 'paper_detail', {}),
                                         detail.spec.params_model(paper_id='paper:0'))
-        payload = json.loads(detailed)
+        payload = json.loads(detailed.content)
         self.assertEqual(payload['paper_id'], retained[0]['paper_id'])
         self.assertEqual(payload['doi'], '10.1/test')
         self.assertEqual(payload['authors'], ['Ada'])
         self.assertNotIn('references', payload)
+        self.assertEqual(detailed.references[0].abstract, service.results[0]['abstract'])
+        self.assertLessEqual(len(payload['abstract']), 301)

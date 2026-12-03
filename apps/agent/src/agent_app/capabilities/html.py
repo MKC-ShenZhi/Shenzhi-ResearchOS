@@ -6,11 +6,58 @@ from typing import Any
 import lxml.html
 
 _STRIP_TAGS = ('script', 'style', 'noscript', 'nav', 'footer', 'header', 'form', 'svg')
-REFERENCE_FIELDS = ('title', 'authors', 'year', 'venue', 'doi')
+REFERENCE_FIELDS = ('title', 'authors', 'year', 'venue', 'doi', 'abstract')
+MAX_ABSTRACT_CHARS = 6000
+
+
+def text_abstract(text: str) -> str:
+    """Extract a labelled abstract, never synthesize one from arbitrary PDF prose."""
+    start = re.search(r'(?im)^\s*(?:abstract\b|摘\s*要)\s*[:：—–.-]?\s*', text)
+    if not start:
+        return ''
+    body = text[start.end():]
+    end = re.search(r'(?im)^\s*(?:(?:\d+(?:\.\d+)*|[IVX]+)[.)]?\s*)?'
+                    r'(?:introduction\b|keywords?\b|index terms\b|CCS concepts\b|引言|绪论|关键词)', body)
+    if end:
+        body = body[:end.start()]
+    return ' '.join(body.split())[:MAX_ABSTRACT_CHARS]
+
+
+def _body_abstract(document, *, paper: bool) -> str:
+    for tag in list(document.iter(*_STRIP_TAGS)):
+        tag.drop_tree()
+    for element in document.iter():
+        marker = ((element.get('id') or '') + ' ' + (element.get('class') or '')
+                  + ' ' + (element.get('role') or '')).casefold()
+        if any(part in {'abstract', 'article-abstract', 'abstractsection', 'doc-abstract'} for part in marker.split()):
+            text = ' '.join(' '.join(element.itertext()).split())
+            text = re.sub(r'^\s*(?:abstract|摘\s*要)\s*[:：—–.-]?\s*', '', text, flags=re.IGNORECASE)
+            if text:
+                return text[:MAX_ABSTRACT_CHARS]
+        if element.tag in {'h1', 'h2', 'h3', 'h4'} and re.fullmatch(
+                r'\s*(?:abstract|摘\s*要)\s*[:：]?\s*', element.text_content(), re.IGNORECASE):
+            parts = []
+            for sibling in element.itersiblings():
+                if sibling.tag in {'h1', 'h2', 'h3', 'h4'}:
+                    break
+                text = ' '.join(' '.join(sibling.itertext()).split())
+                if re.match(r'^(?:keywords?|index terms|关键词)\b', text, re.IGNORECASE):
+                    break
+                if text:
+                    parts.append(text)
+            if parts:
+                return ' '.join(parts)[:MAX_ABSTRACT_CHARS]
+    # A page's leading article paragraph is an excerpt, not an invented summary.
+    if not paper:
+        for paragraph in document.xpath('//article//p | //main//p'):
+            text = ' '.join(' '.join(paragraph.itertext()).split())
+            if len(text) >= 60:
+                return text[:MAX_ABSTRACT_CHARS]
+    return ''
 
 
 def html_metadata(raw: bytes) -> dict[str, Any]:
-    """Read declared bibliography only; never infer authors/venue from body text."""
+    """Read bibliography and declared/labelled abstracts, without inferring authors/venue."""
     try:
         document = lxml.html.fromstring(raw)
     except (ValueError, lxml.etree.LxmlError):
@@ -51,6 +98,16 @@ def html_metadata(raw: bytes) -> dict[str, Any]:
             break
     if first('citation_title'):
         result['document_type'] = 'paper'
+    abstract = first('citation_abstract', 'dc.description', 'dcterms.description', 'og:description', 'description')
+    if abstract:
+        # Meta descriptions sometimes contain encoded paragraph markup.
+        if re.search(r'</?[A-Za-z][^>]*>', abstract):
+            abstract = html_text(abstract.encode('utf-8'))
+        abstract = ' '.join(abstract.split())[:MAX_ABSTRACT_CHARS]
+    if not abstract:
+        abstract = _body_abstract(document, paper=result.get('document_type') == 'paper')
+    if abstract:
+        result['abstract'] = abstract
     return result
 
 
