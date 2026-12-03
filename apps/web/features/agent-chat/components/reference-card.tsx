@@ -2,10 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ExternalLink } from "lucide-react";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import type { Reference } from "../../../clients/backend/agent-message";
-import { doiUrl, referenceCardDetails, referenceLink, REFERENCE_TYPE, safeReferenceUrl } from "./message-presentation";
+import { referenceCardDetails, referenceLink, REFERENCE_TYPE } from "./message-presentation";
 
 /** One field layout for hover previews and the selected message's source list. */
 export function ReferenceCard({ reference, number, preview = false }: {
@@ -15,8 +14,6 @@ export function ReferenceCard({ reference, number, preview = false }: {
   const link = referenceLink(reference);
   const metadata = referenceCardDetails(reference);
   const abstract = reference.abstract?.trim();
-  const original = safeReferenceUrl(reference.url);
-  const doi = doiUrl(reference.doi);
   const title = <LatexRenderer content={reference.title} inline />;
   const titleClass = "after:absolute after:inset-0 after:rounded-xl hover:text-primary focus-visible:outline-2 focus-visible:outline-primary";
   return <div className="relative rounded-xl border border-line/60 bg-card p-4 text-left transition-colors hover:bg-chip/50">
@@ -40,11 +37,5 @@ export function ReferenceCard({ reference, number, preview = false }: {
       className="relative z-10 mt-1 text-xs text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary">
       {expanded ? "收起摘要" : "展开摘要"}
     </button>}
-    {(original || doi) && <div className="relative z-10 mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] leading-5 text-muted">
-      {original && <a href={original} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:text-primary hover:underline">
-        原文链接<ExternalLink aria-hidden className="size-3" />
-      </a>}
-      {doi && <a href={doi} target="_blank" rel="noopener noreferrer" className="break-all hover:text-primary hover:underline">DOI：{reference.doi}</a>}
-    </div>}
   </div>;
 }
