@@ -37,6 +37,8 @@ class PaperTranslationConfig:
     youdao_timeout_seconds: float = 15.0
     youdao_max_request_chars: int = 5000
     youdao_qps: float = 1.0
+    youdao_domain: str = 'general'
+    youdao_vocab_id: str = field(default='', repr=False)
 
     @property
     def configured(self) -> bool:
@@ -125,6 +127,7 @@ def paper_resource_config() -> PaperResourceConfig:
 
 def paper_translation_config() -> PaperTranslationConfig:
     model_type = os.getenv('BAIDU_TRANSLATION_MODEL_TYPE', 'nmt').strip().lower()
+    domain = os.getenv('YOUDAO_TRANSLATION_DOMAIN', 'general').strip().lower()
     return PaperTranslationConfig(
         enabled=os.getenv('PAPER_TRANSLATION_ENABLED', 'false').strip().lower() == 'true',
         provider=os.getenv('PAPER_TRANSLATION_PROVIDER', 'baidu').strip().lower(),
@@ -144,6 +147,10 @@ def paper_translation_config() -> PaperTranslationConfig:
         youdao_timeout_seconds=min(_positive_float('YOUDAO_TRANSLATION_TIMEOUT_SECONDS', 15.0), 30.0),
         youdao_max_request_chars=max(1, min(int(_positive_float('YOUDAO_TRANSLATION_MAX_REQUEST_CHARS', 5000)), 6000)),
         youdao_qps=min(_positive_float('YOUDAO_TRANSLATION_QPS', 1.0), 20.0),
+        youdao_domain=(
+            domain if domain in {'general', 'computers', 'medicine', 'finance', 'game'} else 'general'
+        ),
+        youdao_vocab_id=os.getenv('YOUDAO_TRANSLATION_VOCAB_ID', '').strip(),
     )
 
 

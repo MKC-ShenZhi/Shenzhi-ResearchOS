@@ -13,7 +13,7 @@ export interface PaperTranslationDto {
   translated_text: string;
   source_language: string;
   target_language: string;
-  provider: 'baidu';
+  provider: 'baidu' | 'youdao';
 }
 
 export async function translatePaperText(

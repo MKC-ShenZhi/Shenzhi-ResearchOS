@@ -15,10 +15,14 @@ YOUDAO_TRANSLATION_URL = 'https://openapi.youdao.com/api'
 _LANGUAGE_ALIASES = {
     'zh': 'zh-CHS', 'zh-cn': 'zh-CHS', 'zh-hans': 'zh-CHS',
     '中文': 'zh-CHS', '简体中文': 'zh-CHS', '中文（简体）': 'zh-CHS', '中文(简体)': 'zh-CHS',
-    'zh-tw': 'zh-CHT', 'zh-hant': 'zh-CHT', '繁体中文': 'zh-CHT',
+    'zh-tw': 'zh-CHT', 'zh-hant': 'zh-CHT', '繁体中文': 'zh-CHT', '中文（繁体）': 'zh-CHT',
     '英语': 'en', 'english': 'en', '日语': 'ja', '日本語': 'ja',
     '韩语': 'ko', '韩国语': 'ko', 'korean': 'ko', '法语': 'fr', 'french': 'fr',
     '德语': 'de', 'german': 'de', '西班牙语': 'es', 'spanish': 'es',
+    '意大利语': 'it', 'italian': 'it', '荷兰语': 'nl', 'dutch': 'nl',
+    '葡萄牙语': 'pt', 'portuguese': 'pt', '俄语': 'ru', 'russian': 'ru',
+    '泰语': 'th', 'thai': 'th', '阿拉伯语': 'ar', 'arabic': 'ar',
+    '印度尼西亚语': 'id', 'indonesian': 'id', '越南语': 'vi', 'vietnamese': 'vi',
 }
 _SUPPORTED_LANGUAGES = frozenset({
     'ar', 'de', 'en', 'es', 'fr', 'id', 'it', 'ja', 'ko', 'nl', 'pt', 'ru', 'th', 'vi',
@@ -26,14 +30,17 @@ _SUPPORTED_LANGUAGES = frozenset({
 })
 
 
-def _youdao_language_code(language: str) -> str:
+def _youdao_language_code(language: str, *, allow_auto: bool = False) -> str:
     normalized = language.strip()
     code = _LANGUAGE_ALIASES.get(normalized.casefold(), normalized)
     if code.casefold() == 'auto':
-        return 'auto'
-    if code not in _SUPPORTED_LANGUAGES:
+        if allow_auto:
+            return 'auto'
         raise TranslationProviderError('UNSUPPORTED_LANGUAGE')
-    return code
+    canonical = next((supported for supported in _SUPPORTED_LANGUAGES if supported.casefold() == code.casefold()), None)
+    if canonical is None:
+        raise TranslationProviderError('UNSUPPORTED_LANGUAGE')
+    return canonical
 
 
 def _youdao_input(text: str) -> str:
@@ -59,7 +66,7 @@ class YoudaoTranslationProvider:
         if not text or len(text) > self.config.youdao_max_request_chars:
             raise TranslationProviderError('TEXT_TOO_LONG')
 
-        source_code = _youdao_language_code(source_language)
+        source_code = _youdao_language_code(source_language, allow_auto=True)
         target_code = _youdao_language_code(target_language)
         salt = str(uuid.uuid4())
         curtime = str(int(time.time()))
@@ -75,6 +82,10 @@ class YoudaoTranslationProvider:
                 self.config.youdao_app_key, self.config.youdao_app_secret, text, salt, curtime,
             ),
         }
+        if self.config.youdao_domain != 'general':
+            form['domain'] = self.config.youdao_domain
+        if self.config.youdao_vocab_id:
+            form['vocabId'] = self.config.youdao_vocab_id
         try:
             async with asyncio.timeout(self.config.youdao_timeout_seconds):
                 response = await self.client.post(
@@ -105,9 +116,24 @@ class YoudaoTranslationProvider:
                 '103': 'TEXT_TOO_LONG',
                 '108': 'YOUDAO_AUTH_FAILED',
                 '110': 'YOUDAO_SERVICE_NOT_ENABLED',
+                '111': 'YOUDAO_AUTH_FAILED',
+                '112': 'YOUDAO_REQUEST_CONFIG',
+                '203': 'YOUDAO_IP_NOT_ALLOWED',
+                '205': 'YOUDAO_REQUEST_CONFIG',
                 '202': 'YOUDAO_SIGNATURE_INVALID',
                 '206': 'YOUDAO_TIMESTAMP_INVALID',
                 '207': 'YOUDAO_REPLAYED_REQUEST',
+                '301': 'UPSTREAM_ERROR',
+                '302': 'UPSTREAM_ERROR',
+                '303': 'UPSTREAM_ERROR',
+                '304': 'TIMEOUT',
+                '401': 'YOUDAO_QUOTA_EXCEEDED',
+                '405': 'YOUDAO_AUTH_FAILED',
+                '411': 'UPSTREAM_RATE_LIMIT',
+                '412': 'UPSTREAM_RATE_LIMIT',
+                '500': 'UPSTREAM_ERROR',
+                '1411': 'UPSTREAM_RATE_LIMIT',
+                '2411': 'UPSTREAM_RATE_LIMIT',
             }.get(error_code, f'YOUDAO_{error_code}' if error_code.isdigit() else 'UPSTREAM_ERROR')
             raise TranslationProviderError(mapped)
 

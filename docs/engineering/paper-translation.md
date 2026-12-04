@@ -23,6 +23,8 @@
 | `YOUDAO_TRANSLATION_TIMEOUT_SECONDS` | `15` | 有道单段调用超时；最大 30 秒 |
 | `YOUDAO_TRANSLATION_MAX_REQUEST_CHARS` | `5000` | 项目设置的有道单段请求上限；最大 6000，不代表官方账户上限 |
 | `YOUDAO_TRANSLATION_QPS` | `1` | 有道全局请求速率；最大 20 QPS，应按账户额度配置 |
+| `YOUDAO_TRANSLATION_DOMAIN` | `general` | 有道领域翻译：`general`、`computers`、`medicine`、`finance` 或 `game`；非通用领域目前仅支持中英互译，需先在控制台开通 |
+| `YOUDAO_TRANSLATION_VOCAB_ID` | 空 | 可选的有道术语表 ID；可用语种方向以控制台词表配置为准 |
 | `PAPER_TRANSLATION_TOTAL_TIMEOUT_SECONDS` | `90` | 整次切分翻译期限；最大 90 秒 |
 | `BAIDU_TRANSLATION_QPS` | `1` | 百度全局请求速率；最大 20 QPS，应按账户额度配置 |
 | `PAPER_TRANSLATION_MAX_QUEUE_SECONDS` | `2` | 等待全局速率槽位的最长时间；最大 30 秒 |
@@ -31,7 +33,7 @@
 
 单次用户操作上限为 30,000 个字符；超过供应商单段上限的文本会切分。总期限覆盖排队、配额记录、供应商调用和结果还原。Web 翻译 Client 使用 100 秒请求上限，略长于 Backend 可配置的 90 秒最大期限。
 
-`PAPER_TRANSLATION_PROVIDER` 允许 `baidu`（默认）或 `youdao`。配置为 `youdao` 后，Backend 仅构造有道 Provider；若有道凭据缺失则返回未配置错误，不会回退调用百度。更改 Backend 环境变量后需重启 Backend。百度既有环境变量继续有效。有道采用 v3 SHA-256 签名和固定 HTTPS endpoint `https://openapi.youdao.com/api`；语言代码与响应业务错误在有道适配器内处理。
+`PAPER_TRANSLATION_PROVIDER` 允许 `baidu`（默认）或 `youdao`。配置为 `youdao` 后，Backend 仅构造有道 Provider；若有道凭据缺失则返回未配置错误，不会回退调用百度。更改 Backend 环境变量后需重启 Backend。百度既有环境变量继续有效。有道采用 v3 SHA-256 签名和固定 HTTPS endpoint `https://openapi.youdao.com/api`；语言代码、领域选项、术语表和响应业务错误在有道适配器内处理。页面预设目标语言取百度与有道共同支持的常用语种；是否支持具体语种方向仍以服务返回为准。
 
 当前 PostgreSQL 用量表管理的是用户级小时请求数与每日字符量，按预留、已尝试、已成功状态结算；并未按供应商或月度账期记录第三方账单额度。QPS 槽是百度、有道共享的全局节流槽。项目字符计数是发往 Provider 的 Python Unicode 字符数估算，不保证与供应商账单口径相同。
 

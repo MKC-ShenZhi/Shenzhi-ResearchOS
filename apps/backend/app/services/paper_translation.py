@@ -36,36 +36,39 @@ ERROR_MESSAGES = {
     'TIMEOUT': ('翻译请求超时，请稍后重试', 504),
     'UPSTREAM_HTTP': ('当前翻译服务暂时不可用，请稍后重试', 502),
     'UPSTREAM_RATE_LIMIT': ('当前翻译服务请求过于频繁，请稍后重试', 429),
-    '52001': ('百度翻译请求超时，请稍后重试', 504),
-    '52002': ('百度翻译系统暂时异常，请稍后重试', 502),
-    '52003': ('百度翻译应用未获授权，请检查应用 ID 和服务开通状态', 502),
-    '54000': ('百度翻译请求参数未通过校验', 502),
-    '54001': ('百度翻译鉴权或签名校验失败，请检查服务端配置', 502),
+    '52001': ('翻译请求超时，请稍后重试', 504),
+    '52002': ('翻译服务暂时异常，请稍后重试', 502),
+    '52003': ('翻译应用未获授权，请检查应用配置和服务开通状态', 502),
+    '54000': ('翻译请求参数未通过校验', 502),
+    '54001': ('翻译鉴权或签名校验失败，请检查服务端配置', 502),
     '54003': ('翻译请求过于频繁，请稍后重试', 429),
-    '54004': ('百度翻译账户余额不足，请检查服务账户额度', 502),
-    '54005': ('百度翻译暂时限制长文本请求，请稍后重试', 429),
-    '58000': ('百度翻译未允许当前服务器 IP，请检查百度控制台设置', 502),
-    '58001': ('百度暂不支持该目标语言或语言方向，请更换语种', 422),
-    '58002': ('百度翻译服务当前未开通，请检查百度控制台设置', 502),
-    '58003': ('百度翻译服务暂时限制了当前服务器 IP', 502),
+    '54004': ('翻译账户额度不足，请检查账户用量', 502),
+    '54005': ('翻译服务暂时限制长文本请求，请稍后重试', 429),
+    '58000': ('翻译服务未允许当前服务器 IP，请检查服务配置', 502),
+    '58001': ('翻译暂不支持该目标语言或语言方向，请更换语种', 422),
+    '58002': ('翻译服务尚未开通，请检查服务配置', 502),
+    '58003': ('翻译服务暂时限制了当前服务器 IP', 502),
     '58004': ('翻译模型配置异常', 503),
     '59002': ('翻译指令配置异常', 503),
-    '59003': ('翻译文本超过供应商长度限制', 422),
+    '59003': ('翻译文本超过单次长度限制', 422),
     '59004': ('翻译请求过于频繁，请稍后重试', 429),
     '59005': ('翻译服务标签配置异常', 503),
     '59006': ('科研文本标签解析失败', 502),
     '59007': ('翻译服务标签配置异常', 503),
-    '90107': ('百度翻译账户认证尚未生效，请检查账户认证状态', 502),
-    '20003': ('该文本未通过百度翻译内容安全检查', 422),
-    'EMPTY_RESULT': ('百度翻译未返回译文，请重试', 502),
-    'INVALID_RESPONSE': ('百度翻译响应格式异常', 502),
+    '90107': ('翻译账户认证尚未生效，请检查账户认证状态', 502),
+    '20003': ('该文本未通过翻译内容安全检查', 422),
+    'EMPTY_RESULT': ('翻译未返回译文，请重试', 502),
+    'INVALID_RESPONSE': ('翻译响应格式异常', 502),
     'PROTECTED_CONTENT_LOST': ('译文中的公式或引用标记无法可靠还原，请缩短选段后重试', 502),
     'UNSUPPORTED_LANGUAGE': ('当前翻译服务不支持该目标语言，请选择其支持的语种', 422),
-    'YOUDAO_AUTH_FAILED': ('有道翻译应用未获授权，请检查应用 ID 和服务开通状态', 502),
-    'YOUDAO_SERVICE_NOT_ENABLED': ('有道文本翻译服务尚未为此应用开通', 502),
-    'YOUDAO_SIGNATURE_INVALID': ('有道翻译签名校验失败，请检查服务端凭据', 502),
-    'YOUDAO_TIMESTAMP_INVALID': ('有道翻译时间戳校验失败，请检查服务器时间', 502),
-    'YOUDAO_REPLAYED_REQUEST': ('有道拒绝了重复请求，请稍后重试', 502),
+    'YOUDAO_AUTH_FAILED': ('翻译应用未获授权，请检查应用配置和服务开通状态', 502),
+    'YOUDAO_SERVICE_NOT_ENABLED': ('翻译服务尚未为此应用开通', 502),
+    'YOUDAO_SIGNATURE_INVALID': ('翻译签名校验失败，请检查服务端凭据', 502),
+    'YOUDAO_TIMESTAMP_INVALID': ('翻译时间戳校验失败，请检查服务器时间', 502),
+    'YOUDAO_REPLAYED_REQUEST': ('翻译服务拒绝了重复请求，请稍后重试', 502),
+    'YOUDAO_REQUEST_CONFIG': ('翻译请求配置有误，请检查服务端配置', 503),
+    'YOUDAO_IP_NOT_ALLOWED': ('翻译服务未允许当前服务器 IP，请检查服务配置', 502),
+    'YOUDAO_QUOTA_EXCEEDED': ('翻译账户额度不足，请检查账户用量', 502),
 }
 
 
@@ -102,7 +105,7 @@ class PaperTranslationService:
         except ValueError as error:
             raise BusinessError(
                 20001,
-                '当前供应商的单次请求上限过小，无法完整保留公式或引用，请检查对应的供应商配置。',
+                '翻译单次请求上限过小，无法完整保留公式或引用，请检查翻译配置。',
                 422,
             ) from error
         billable_characters = sum(len(chunk) for chunk, _ in chunks)
@@ -178,7 +181,7 @@ class PaperTranslationService:
             ))
             message = '整次翻译超过服务时限，请稍后重试。'
             if attempted_characters:
-                message = f'整次翻译超过服务时限；已发送部分可能计入{self.config.provider}用量，请核对供应商用量后再重试。'
+                message = '整次翻译超过服务时限；已发送部分可能计入翻译用量，请核对账户用量后再重试。'
             raise BusinessError(20004, message, 504) from None
         except TranslationProviderError as error:
             partial = succeeded_characters > 0
@@ -187,13 +190,13 @@ class PaperTranslationService:
                 attempted_characters=attempted_characters,
                 succeeded_characters=succeeded_characters,
             ))
-            message, status = ERROR_MESSAGES.get(error.code, (f'{self.config.provider}翻译服务暂时不可用，请稍后重试', 502))
+            message, status = ERROR_MESSAGES.get(error.code, ('翻译服务暂时不可用，请稍后重试', 502))
             if error.code == 'PROTECTED_CONTENT_LOST':
-                message = f'{message}本次请求已成功调用{self.config.provider}，可能计入用量。'
+                message = f'{message}本次请求已成功调用翻译服务，可能计入用量。'
             elif attempted_characters > succeeded_characters:
-                message = f'{message}已发送部分可能计入{self.config.provider}用量，请检查账户用量后再重试。'
+                message = f'{message}已发送部分可能计入翻译用量，请检查账户用量后再重试。'
             elif partial:
-                message = f'长文本分段翻译未完成，已完成分段可能计入用量。{message}为避免重复调用，请先核对{self.config.provider}用量再重试。'
+                message = f'长文本分段翻译未完成，已完成分段可能计入用量。{message}为避免重复调用，请先核对翻译用量再重试。'
             code = 20001 if status == 422 else 20004
             raise BusinessError(code, message, status) from None
         except BusinessError as error:
@@ -205,7 +208,7 @@ class PaperTranslationService:
             if succeeded_characters > 0:
                 message = (
                     '长文本分段翻译未完成，已完成分段可能计入用量。'
-                    f'{error.message}为避免重复调用，请先核对{self.config.provider}用量再重试。'
+                    f'{error.message}为避免重复调用，请先核对翻译用量再重试。'
                 )
                 raise BusinessError(error.code, message, error.status) from None
             raise
@@ -218,9 +221,9 @@ class PaperTranslationService:
             logger.exception('paper_translation.request_failed')
             message = '翻译服务暂不可用，请稍后重试'
             if succeeded_characters > 0:
-                message = f'长文本分段翻译未完成，已完成分段可能计入用量。为避免重复调用，请先核对{self.config.provider}用量再重试。'
+                message = '长文本分段翻译未完成，已完成分段可能计入用量。为避免重复调用，请先核对翻译用量再重试。'
             elif attempted_characters > 0:
-                message = f'翻译结果未知，已发送内容可能计入{self.config.provider}账户用量；请核对后再重试。'
+                message = '翻译结果未知，已发送内容可能计入翻译用量；请核对账户用量后再重试。'
             raise BusinessError(20004, message, 503) from error
 
         await asyncio.shield(self._settle_usage(

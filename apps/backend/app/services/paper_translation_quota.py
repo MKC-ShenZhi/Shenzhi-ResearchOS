@@ -118,7 +118,7 @@ async def record_translation_attempt(reservation_id: str, attempted_characters: 
             {'id': reservation_id, 'attempted_characters': attempted_characters},
         )
         if result.rowcount != 1:
-            raise BusinessError(20004, '翻译用量预留已失效，未发送百度请求', 503)
+            raise BusinessError(20004, '翻译用量预留已失效，未发送翻译请求', 503)
 
 
 async def record_translation_success(
