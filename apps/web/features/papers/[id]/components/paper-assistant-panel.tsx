@@ -1,18 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Copy, Flag, FlaskConical, Info, Lightbulb, Sparkles, Square, Target, X } from "lucide-react";
+import { ArrowUp, Flag, FlaskConical, Info, Lightbulb, Sparkles, Square, Target, X } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
-import { useAuth } from "@/components/auth/auth-provider";
 import { ErrorBubble } from "./error-bubble";
 import { MarkdownContent } from "./markdown-content";
 import { usePaperAgent } from "../use-paper-agent";
 import { MessageRenderer } from "../../../agent-chat/components/message-renderer";
-import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import type { PaperSelectionContext } from "../paper-agent";
-import { paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput, type PaperTranslationResult, type TranslationStatus } from "../paper-translation";
-import { usePaperAnnotations } from "../annotations/paper-annotations-context";
-import { TranslationLanguagePicker } from "./translation-language-picker";
+import type { PaperTranslationResult, TranslationStatus } from "../paper-translation";
 
 const PAPER_PROMPTS = [
   { icon: Target, text: "这篇论文主要解决什么问题？" },
@@ -38,23 +34,6 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
 }) {
   const [value, setValue] = useState("");
   const { turns, running, activity, send, stop } = usePaperAgent(paper);
-  const { userId, create } = usePaperAnnotations();
-  const { requireAuth } = useAuth();
-  const [saveStatus, setSaveStatus] = useState<string | null>(null);
-  const selectionTranslationKey = translation.selection
-    ? JSON.stringify([paper.id, paperTranslationCacheKey(translation.selection.selectedText, translation.targetLanguage, translation.selection)])
-    : null;
-  const selectionRequestActive = selectionTranslationKey !== null && translation.activeKey === selectionTranslationKey;
-  const selectionStatus = selectionRequestActive ? translation.status : "idle";
-  const selectionError = selectionRequestActive ? translation.error : null;
-  const cachedSelectionTranslation = translation.selection
-    ? translation.getCached(translation.selection.selectedText, translation.targetLanguage, translation.selection)
-    : null;
-  const activeSelectionTranslation = translation.selection
-    ? (paperTranslationMatchesSelection(translation.result, translation.selection, translation.targetLanguage) ? translation.result : cachedSelectionTranslation)
-    : null;
-  const selectionTranslationCompleted = Boolean(cachedSelectionTranslation)
-    || (selectionRequestActive && selectionStatus === "completed" && Boolean(activeSelectionTranslation));
   const threadRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const disabled = running;
@@ -134,21 +113,6 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
       <form className="shrink-0 px-4 pb-3 pt-2" onSubmit={(event) => { event.preventDefault(); submit(value); }}>
         {selectionForQuestion && <div className="mb-2 rounded-xl border border-primary/20 bg-primary-soft/50 p-3">
           <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[11px] font-medium text-primary">引用论文原文 · 第 {selectionForQuestion.pageNumber} 页</p><p className="mt-1 line-clamp-3 break-words text-xs leading-5 text-ink-2">{selectionForQuestion.selectedText}</p></div><button type="button" aria-label="移除原文引用" onClick={onRemoveQuestionSelection} className="rounded p-1 text-muted hover:bg-chip"><X className="size-4" /></button></div>
-        </div>}
-        {translation.selection && <div className="mb-2 space-y-2 rounded-xl border border-line bg-background p-3">
-          <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[11px] font-medium text-primary">选段翻译 · 第 {translation.selection.pageNumber} 页</p><p className="mt-1 line-clamp-2 break-words text-xs leading-5 text-muted">{translation.selection.selectedText}</p></div><button type="button" aria-label="关闭翻译选段" onClick={translation.onClearSelection} className="rounded p-1 text-muted hover:bg-chip"><X className="size-4" /></button></div>
-          <div className="flex flex-wrap items-center gap-2">
-            <TranslationLanguagePicker value={translation.targetLanguage} onSelect={translation.setTargetLanguage} onCustomApply={(language) => { translation.setTargetLanguage(language); if (translation.selection) void translation.translate({ sourceText: translation.selection.selectedText, targetLanguage: language, source: "selection", selection: translation.selection }); }} />
-            <button type="button" disabled={!translation.targetLanguage.trim() || selectionStatus === "loading" || selectionStatus === "streaming"} onClick={() => { setSaveStatus(null); void translation.translate({ sourceText: translation.selection!.selectedText, targetLanguage: translation.targetLanguage, source: "selection", selection: translation.selection! }); }} className="min-h-9 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-50">{selectionStatus === "loading" || selectionStatus === "streaming" ? "正在翻译…" : selectionStatus === "error" ? "重试翻译" : "开始翻译"}</button>
-            {(selectionStatus === "loading" || selectionStatus === "streaming") && <button type="button" onClick={translation.cancel} className="min-h-9 rounded-md border border-line px-3 text-xs">取消</button>}
-          </div>
-          {selectionError && <p role="alert" className="text-xs text-danger">{selectionError}</p>}
-          {activeSelectionTranslation && <div className="space-y-2 border-t border-line pt-2">
-            <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文</span><button type="button" disabled={!selectionTranslationCompleted} onClick={() => void navigator.clipboard.writeText(activeSelectionTranslation.translatedText).then(() => setSaveStatus("译文已复制")).catch(() => setSaveStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary disabled:opacity-50"><Copy className="size-3.5" />复制</button></div>
-            <LatexRenderer content={activeSelectionTranslation.translatedText} aria-label="选段译文" className="text-sm leading-6 text-ink-2" />
-            <div className="flex flex-wrap gap-2"><button type="button" disabled={!selectionTranslationCompleted} onClick={() => translation.onExpand(activeSelectionTranslation)} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">展开阅读</button><button type="button" disabled={!selectionTranslationCompleted} onClick={() => { if (!userId) { requireAuth({ notice: "登录后可将译文保存为论文笔记" }); return; } void create(translationAnnotationInput(translation.selection!, activeSelectionTranslation.translatedText)).then(() => { setSaveStatus("译文已保存到笔记"); translation.onSaved(); }).catch((reason) => setSaveStatus(reason instanceof Error ? reason.message : "保存笔记失败")); }} className="min-h-9 rounded-md border border-line px-3 text-xs disabled:opacity-50">保存为笔记</button></div>
-            {saveStatus && <p role="status" className="text-xs text-muted">{saveStatus}</p>}
-          </div>}
         </div>}
         <div className="rounded-2xl border border-line bg-card shadow-card transition-colors focus-within:border-primary/60">
           <textarea aria-label="向论文 Assistant 提问" placeholder="询问这篇论文的正文内容…" maxLength={2000} rows={3} value={value} disabled={disabled} onChange={(event) => setValue(event.target.value)} className="block w-full resize-none bg-transparent px-3.5 pt-3 text-base outline-none placeholder:text-faint disabled:opacity-50 sm:text-sm" />

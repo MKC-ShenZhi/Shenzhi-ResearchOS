@@ -2,10 +2,12 @@
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Pin, X } from "lucide-react";
+import { BookmarkPlus, Copy, Pin, X } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import type { PaperSelectionContext } from "../paper-agent";
-import { paperTranslationCacheKey, paperTranslationMatchesSelection, type PaperTranslationResult, type TranslationStatus } from "../paper-translation";
+import { paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput, type PaperTranslationResult, type TranslationStatus } from "../paper-translation";
+import { usePaperAnnotations } from "../annotations/paper-annotations-context";
 import { TranslationLanguagePicker } from "./translation-language-picker";
 
 export type PaperTranslationPopoverControls = {
@@ -29,18 +31,24 @@ export function PaperTranslationPopover({
   controls,
   readerRef,
   onExpand,
+  onSaved,
   onClose,
 }: {
   selection: PaperSelectionContext;
   controls: PaperTranslationPopoverControls;
   readerRef: { current: HTMLElement | null };
   onExpand: (result: PaperTranslationResult) => void;
+  onSaved: () => void;
   onClose: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [pinned, setPinned] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const { userId, create } = usePaperAnnotations();
+  const { requireAuth } = useAuth();
 
   const measure = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -122,6 +130,24 @@ export function PaperTranslationPopover({
     if (tooLong) return;
     void controls.translate({ sourceText: selection.selectedText, targetLanguage: language, source: "selection", selection });
   };
+  const saveAsNote = async () => {
+    if (!current || !completed || savingNote) return;
+    if (!userId) {
+      requireAuth({ notice: "登录后可将译文保存为论文笔记" });
+      return;
+    }
+    setSavingNote(true);
+    setSaveStatus(null);
+    try {
+      await create(translationAnnotationInput(selection, current.translatedText));
+      setSaveStatus("译文已保存到笔记");
+      onSaved();
+    } catch (reason) {
+      setSaveStatus(reason instanceof Error ? reason.message : "保存笔记失败");
+    } finally {
+      setSavingNote(false);
+    }
+  };
 
   return createPortal(
     <div
@@ -162,8 +188,12 @@ export function PaperTranslationPopover({
       {current && (completed || loading) && <div className="space-y-2 border-t border-line pt-2">
         <div className="flex items-center justify-between gap-2"><span className="text-[11px] font-medium text-muted">译文</span>{completed && <button type="button" onClick={() => void navigator.clipboard.writeText(current.translatedText).then(() => setCopyStatus("译文已复制")).catch(() => setCopyStatus("复制失败，请检查浏览器权限"))} className="inline-flex min-h-8 items-center gap-1 rounded px-2 text-xs text-primary"><Copy className="size-3.5" />复制</button>}</div>
         <LatexRenderer content={current.translatedText} aria-label="选段译文" className="text-sm leading-6 text-ink-2" />
-        {completed && <button type="button" onClick={() => onExpand(current)} className="min-h-8 rounded-md border border-line px-2.5 text-xs">展开阅读</button>}
+        {completed && <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => onExpand(current)} className="min-h-8 rounded-md border border-line px-2.5 text-xs">展开阅读</button>
+          <button type="button" disabled={savingNote} onClick={() => void saveAsNote()} className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-line px-2.5 text-xs disabled:opacity-50"><BookmarkPlus className="size-3.5" />{savingNote ? "正在保存…" : "保存为笔记"}</button>
+        </div>}
         {copyStatus && <p role="status" className="text-xs text-muted">{copyStatus}</p>}
+        {saveStatus && <p role="status" className="text-xs text-muted">{saveStatus}</p>}
       </div>}
     </div>,
     document.body,

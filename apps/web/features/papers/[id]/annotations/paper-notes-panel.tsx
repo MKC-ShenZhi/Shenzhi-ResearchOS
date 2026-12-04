@@ -8,6 +8,13 @@ import { fetchPaperAnnotations, fetchPaperAnnotationOverlay, paperAnnotationsQue
 import { useAuth } from "@/components/auth/auth-provider";
 import { usePaperAnnotations } from "./paper-annotations-context";
 import { highlightColor, highlightColors } from "./highlight-colors";
+import { PaperSelect, type PaperSelectOption } from "../components/paper-select";
+
+const NOTE_FILTER_OPTIONS = [
+  { value: "all", label: "全部" },
+  { value: "note", label: "有批注" },
+  { value: "highlight", label: "仅高亮" },
+] as const satisfies readonly PaperSelectOption[];
 
 function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (item: AnnotationItem) => void }) {
   const { fingerprint, update, remove, userId, paperId, hoveredItemId, setHoveredItemId } = usePaperAnnotations();
@@ -164,7 +171,10 @@ export function PaperNotesPanel({ onLocate }: { onLocate: (item: AnnotationItem)
   return <div className="space-y-3 p-4">
     <div className="flex items-center justify-between gap-3"><span className="text-sm font-medium text-ink">笔记与高亮 <span className="text-muted">{result.data?.total ?? 0}</span></span>{canUndo && <button type="button" className="min-h-8 rounded px-2 text-xs text-primary hover:bg-primary-soft" onClick={() => void undo()}>撤销上一步</button>}</div>
     <input aria-label="搜索笔记" placeholder="搜索原文或批注" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} className="min-h-10 w-full rounded-lg border border-line bg-card px-3 py-2 text-sm" />
-    <div className="flex items-center justify-between gap-2"><span className="text-xs text-muted">筛选内容</span><select aria-label="筛选标注" value={kind} onChange={(event) => { setKind(event.target.value); setPage(1); }} className="min-h-9 rounded-lg border border-line bg-card px-2 text-xs"><option value="all">全部</option><option value="note">有批注</option><option value="highlight">仅高亮</option></select></div>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-xs text-muted">筛选内容</span>
+      <PaperSelect label="筛选标注" value={kind} options={NOTE_FILTER_OPTIONS} onChange={(value) => { setKind(value); setPage(1); }} className="w-28" />
+    </div>
     {result.isPending && <p role="status" className="text-sm text-muted">正在加载笔记…</p>}
     {result.isError && <p role="alert" className="text-sm text-danger">笔记加载失败。<button type="button" onClick={() => void result.refetch()}>重试</button></p>}
     {result.data?.items.length === 0 && <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-sm text-muted">当前没有匹配的标注。</p>}

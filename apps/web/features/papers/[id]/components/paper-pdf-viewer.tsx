@@ -72,6 +72,7 @@ export function PaperPdfViewer({
   translationSelection,
   translation,
   onExpandTranslation,
+  onTranslationSaved,
   onCloseTranslation,
 }: {
   paperId: string;
@@ -89,6 +90,7 @@ export function PaperPdfViewer({
   translationSelection: PaperSelectionContext | null;
   translation: PaperTranslationPopoverControls;
   onExpandTranslation: (result: PaperTranslationResult) => void;
+  onTranslationSaved: () => void;
   onCloseTranslation: () => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
@@ -235,6 +237,7 @@ export function PaperPdfViewer({
         controls={translation}
         readerRef={readerRef}
         onExpand={onExpandTranslation}
+        onSaved={onTranslationSaved}
         onClose={onCloseTranslation}
       />}
     </section>

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-const LANGUAGES = ["中文（简体）", "English", "日本語"] as const;
+const LANGUAGES = ["中文（简体）", "English"] as const;
 
 export function TranslationLanguagePicker({
   value,

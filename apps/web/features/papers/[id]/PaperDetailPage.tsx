@@ -430,6 +430,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         translationSelection={translationSelection}
                         translation={translation}
                         onExpandTranslation={expandTranslation}
+                        onTranslationSaved={() => { setRightPanelTab("notes"); setMobilePanel("assistant"); }}
                         onCloseTranslation={() => { translation.cancel(); setTranslationSelection(null); }}
                         targetSelection={selectionToLocate}
                         onSelectionLocated={handleSelectionLocated}

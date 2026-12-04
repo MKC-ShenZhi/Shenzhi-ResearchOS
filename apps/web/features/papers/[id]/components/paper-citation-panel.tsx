@@ -1,9 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, Copy, Download, Quote } from "lucide-react";
+import { Copy, Download, Quote } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { formatBibTeX, formatCitationText, generateCitationFilename } from "../paper-citation";
+import { PaperSelect, type PaperSelectOption } from "./paper-select";
+
+const CITATION_FORMAT_OPTIONS = [
+  { value: "bibtex", label: "BibTeX" },
+  { value: "text", label: "文本引用" },
+] as const satisfies readonly PaperSelectOption<"text" | "bibtex">[];
 
 export function PaperCitationPanel({ paper }: { paper: KnowledgePaperDetail }) {
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
@@ -44,20 +50,7 @@ export function PaperCitationPanel({ paper }: { paper: KnowledgePaperDetail }) {
           <Quote aria-hidden="true" className="size-4 text-primary" />
           引用论文
         </h4>
-        <label className="sr-only" htmlFor="paper-citation-format">引用格式</label>
-        <div className="relative inline-flex">
-          <label className="sr-only" htmlFor="paper-citation-format">引用格式</label>
-          <select
-            id="paper-citation-format"
-            value={format}
-            onChange={(event) => setFormat(event.target.value as "text" | "bibtex")}
-            className="min-h-9 appearance-none rounded-full border border-primary/25 bg-primary-soft py-1.5 pl-3 pr-8 text-xs font-medium text-primary transition-colors hover:border-primary/45 hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-          >
-            <option value="bibtex">BibTeX</option>
-            <option value="text">文本引用</option>
-          </select>
-          <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-primary" />
-        </div>
+        <PaperSelect label="引用格式" value={format} options={CITATION_FORMAT_OPTIONS} onChange={setFormat} className="w-36" />
       </div>
       <p className="text-xs leading-5 text-muted">复制时会按所选格式生成当前论文的完整引用。</p>
       <div className="space-y-1.5">
