@@ -38,7 +38,7 @@ export function PaperTopbar({
   focusReading,
   onToggleFocusReading,
   onShowAudioGuide,
-  actions,
+  engagement,
   children,
 }: {
   paper: KnowledgePaperDetail;
@@ -50,8 +50,8 @@ export function PaperTopbar({
   focusReading: boolean;
   onToggleFocusReading: () => void;
   onShowAudioGuide: () => void;
-  /** 论文互动操作（点赞、收藏），与返回按钮同组显示在左侧。 */
-  actions?: ReactNode;
+  /** 论文公开互动数据（收藏数、点赞数），与返回按钮同组显示在左侧。 */
+  engagement?: ReactNode;
   children: ReactNode;
 }) {
   const pdfPath = apiPath(
@@ -68,10 +68,10 @@ export function PaperTopbar({
     <header className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1 border-b border-line/70 bg-card px-2 py-1 lg:h-14 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:py-0 sm:px-3">
       <div className="flex min-w-0 items-center gap-1">
         <PaperBackButton returnTo={returnTo} />
-        {actions && (
+        {engagement && (
           <>
             <span className="mx-1 h-5 w-px shrink-0 bg-line" />
-            <div className="flex min-w-0 items-center gap-0.5">{actions}</div>
+            <div className="flex min-w-0 items-center">{engagement}</div>
           </>
         )}
       </div>

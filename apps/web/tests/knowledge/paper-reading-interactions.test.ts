@@ -49,7 +49,7 @@ test("相同翻译请求在途去重且只在结束后清理自身记录", () =>
 
 test("选段结果保留原始文本身份，切换账号清理翻译页面状态", () => {
   assert.match(translationHook, /const originalText = input\.sourceText/);
-  assert.match(translationHook, /const requestText = originalText\.trim\(\)/);
+  assert.match(translationHook, /const requestText = \(input\.source === "selection" \? normalizePdfSelectionText\(originalText\) : originalText\)\.trim\(\)/);
   assert.match(translationHook, /sourceText: originalText/);
   assert.match(detailPage, /activeTranslationUserRef/);
   assert.match(detailPage, /setExpandedTranslation\(null\)/);

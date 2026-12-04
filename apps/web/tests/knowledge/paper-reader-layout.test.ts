@@ -43,13 +43,13 @@ test("P1 保留阅读进度和 PDF 延迟加载边界", () => {
   assert.match(detailPage, /mobilePanel/);
 });
 
-test("摘要和全文顶栏保留已有论文操作", () => {
+test("摘要页把论文操作放在阅读全文旁，并在左上角保留热度数据", () => {
   assert.match(topbar, /navigateBackFromPaper/);
   assert.match(topbar, /paperHref\(paper\.id, \{ mode: "preserve", returnTo, graph: true \}\)/);
   assert.match(topbar, /paper-resource\/pdf/);
-  assert.match(detailPage, /PaperLikeButton/);
-  assert.match(detailPage, /PaperCollectorCount/);
-  assert.match(detailPage, /CollectionPicker/);
+  assert.match(detailPage, /engagement=\{<PaperEngagementCounts paperId=\{paper\.id\} \/>\}/);
+  assert.match(abstractView, /<div aria-label="论文操作"/);
+  assert.match(detailPage, /<PaperShareButton paper=\{paper\} \/>[\s\S]*aria-label="引用信息"[\s\S]*<CollectionPicker paperId=\{paper\.id\} iconOnly \/>[\s\S]*<PaperLikeButton paperId=\{paper\.id\} \/>/);
 });
 
 test("信息面板对缺失统计和机构数据不编造值", () => {
@@ -59,13 +59,14 @@ test("信息面板对缺失统计和机构数据不编造值", () => {
   assert.doesNotMatch(infoPanel, /affiliation|institution|avatar/i);
 });
 
-test("论文分享使用规范地址并优先原生分享", () => {
+test("论文分享复制规范地址，不唤起可能卡住的系统分享面板", () => {
   assert.match(detailPage, /PaperShareButton paper=\{paper\}/);
-  assert.match(shareButton, /navigator\.share/);
+  assert.doesNotMatch(shareButton, /navigator\.share/);
   assert.match(shareButton, /navigator\.clipboard\.writeText/);
   assert.match(shareButton, /paperHref\(paper\.id\)/);
   assert.match(shareButton, /role="alert"/);
-  assert.match(shareButton, /AbortError/);
+  assert.match(shareButton, /setCopying\(false\)/);
+  assert.match(shareButton, /论文分享链接已复制/);
 });
 
 test("论文分享成功与失败提示对普通用户可见", () => {

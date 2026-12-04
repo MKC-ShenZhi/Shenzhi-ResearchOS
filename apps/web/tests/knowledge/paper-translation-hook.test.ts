@@ -122,6 +122,26 @@ test("相同在途选段请求只发送一次，发送文本裁剪但结果身�
   }
 });
 
+test("PDF 选区翻译发送清理后的文本，但结果仍关联原始选区", async () => {
+  const requests = deferredTranslator();
+  const harness = createHarness();
+  const original = "Text-based metrics com-\nputes overlap.\nSecond line.";
+  try {
+    await harness.render();
+    let request: Promise<void> | undefined;
+    await act(async () => {
+      request = harness.current.translate({ sourceText: original, targetLanguage: "中文", source: "selection" });
+    });
+
+    assert.equal(requests[0].input.sourceText, "Text-based metrics computes overlap. Second line.");
+    requests[0].resolve({ translated_text: "基于文本的指标计算重叠。" });
+    await act(async () => { await request; });
+    assert.equal(harness.current.result?.sourceText, original);
+  } finally {
+    await harness.unmount();
+  }
+});
+
 test("取消会中止请求并丢弃晚到译文", async () => {
   const requests = deferredTranslator();
   const harness = createHarness();

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput } from "../../features/papers/[id]/paper-translation";
+import { normalizePdfSelectionText, paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput } from "../../features/papers/[id]/paper-translation";
 import type { PaperSelectionContext } from "../../features/papers/[id]/paper-agent";
 
 const selection: PaperSelectionContext = {
@@ -11,6 +11,23 @@ const selection: PaperSelectionContext = {
 test("翻译缓存按原文与目标语言区分", () => {
   assert.notEqual(paperTranslationCacheKey("same", "中文"), paperTranslationCacheKey("same", "English"));
   assert.notEqual(paperTranslationCacheKey("first", "中文"), paperTranslationCacheKey("second", "中文"));
+});
+
+test("PDF 翻译请求合并行末断词和单行换行，同时保留段落与普通连字符", () => {
+  assert.equal(
+    normalizePdfSelectionText("Text-based metrics com-\nputes n-gram overlap.\nWhile long-term systems work.\n\nSecond paragraph."),
+    "Text-based metrics computes n-gram overlap. While long-term systems work.\n\nSecond paragraph.",
+  );
+});
+
+test("PDF 软连字符断词在翻译请求中合并", () => {
+  assert.equal(normalizePdfSelectionText("fac\u00ad\ntual errors"), "factual errors");
+});
+
+test("原文摘录清理示例中的 PDF 断词，且不会改写锚点使用的原始文本", () => {
+  const rawExcerpt = "Multimodal Au-\ntomatic Evaluation aggregates scores.\nThe method re-\ntains known limitations.";
+  assert.equal(normalizePdfSelectionText(rawExcerpt), "Multimodal Automatic Evaluation aggregates scores. The method retains known limitations.");
+  assert.equal(selection.selectedText, "The  x_i = 2 & y.");
 });
 
 test("同一原文在不同 PDF 锚点使用独立缓存，避免保存到错误位置", () => {

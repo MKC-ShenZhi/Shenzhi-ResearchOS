@@ -11,6 +11,17 @@ export interface PaperTranslationResult {
   source: "selection" | "abstract";
 }
 
+export function normalizePdfSelectionText(text: string): string {
+  const paragraphMarker = "\u0000PDF_PARAGRAPH\u0000";
+  return text
+    .replace(/(?<=[\p{L}])[-\u2010\u00ad][\t ]*\r?\n[\t ]*(?=[\p{Ll}])/gu, "")
+    .replace(/[\t ]*\r?\n[\t ]*\r?\n(?:[\t ]*\r?\n)*/g, paragraphMarker)
+    .replace(/[\t ]*\r?\n[\t ]*/g, " ")
+    .replace(/[\t ]{2,}/g, " ")
+    .replaceAll(paragraphMarker, "\n\n")
+    .trim();
+}
+
 export function paperTranslationCacheKey(
   sourceText: string,
   targetLanguage: string,

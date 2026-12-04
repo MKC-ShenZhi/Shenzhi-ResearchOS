@@ -9,6 +9,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { usePaperAnnotations } from "./paper-annotations-context";
 import { highlightColor } from "./highlight-colors";
 import { PaperSelect, type PaperSelectOption } from "../components/paper-select";
+import { normalizePdfSelectionText } from "../paper-translation";
 
 const NOTE_FILTER_OPTIONS = [
   { value: "all", label: "全部" },
@@ -26,6 +27,7 @@ function PaperNoteCard({ item, onLocate, focused = false }: { item: AnnotationIt
   const pending = useRef<Promise<unknown> | null>(null);
   const latest = useRef(draft);
   const currentRef = useRef(current);
+  const excerptText = normalizePdfSelectionText(item.selected_text);
   useEffect(() => { currentRef.current = current; }, [current]);
   const enqueue = <T,>(operation: () => Promise<T>): Promise<T> => {
     const previous = pending.current ?? Promise.resolve();
@@ -111,9 +113,9 @@ function PaperNoteCard({ item, onLocate, focused = false }: { item: AnnotationIt
     <section aria-label="论文原文" className="space-y-2.5">
       <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><FileText aria-hidden="true" className="size-4 text-primary" />原文摘录</h3>
       <blockquote className={`rounded-lg border border-line/70 bg-chip/60 px-3.5 py-3 ${originalExpanded ? "" : "max-h-[7rem] overflow-clip"}`}>
-        <div className={`break-words text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-4"}`}>{item.selected_text}</div>
+        <div className={`break-words text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-4"}`}>{excerptText}</div>
       </blockquote>
-      {item.selected_text.length > 180 && <button type="button" aria-expanded={originalExpanded} onClick={() => setOriginalExpanded((value) => !value)} className="min-h-8 rounded px-1 text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-primary">{originalExpanded ? "收起原文" : "展开原文"}</button>}
+      {excerptText.length > 180 && <button type="button" aria-expanded={originalExpanded} onClick={() => setOriginalExpanded((value) => !value)} className="min-h-8 rounded px-1 text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-primary">{originalExpanded ? "收起原文" : "展开原文"}</button>}
     </section>
 
     {item.kind === "note" && <section aria-label="我的笔记" className="space-y-2.5 rounded-lg border border-primary/20 bg-primary-soft/25 p-3">

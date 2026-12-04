@@ -17,7 +17,7 @@ import { KnowledgeClientError } from "@/clients/knowledge";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CollectionPicker } from "@/features/knowledge/papers/components/collection-picker";
-import { PaperCollectorCount } from "@/features/knowledge/interactions/components/paper-collector-count";
+import { PaperEngagementCounts } from "@/features/knowledge/interactions/components/paper-engagement-counts";
 import { PaperLikeButton } from "@/features/knowledge/interactions/components/paper-like-button";
 import { useKnowledgePaper } from "@/features/knowledge/paper/use-knowledge-paper";
 import { KnowledgePaperSkeleton } from "@/features/knowledge/paper/components/paper-skeleton";
@@ -34,6 +34,7 @@ import type { PaperSelectionContext } from "./paper-agent";
 import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 import { paperTranslationCacheKey, type PaperTranslationResult, type TranslationMode } from "./paper-translation";
 import { usePaperTranslation } from "./use-paper-translation";
+import { formatCitationText } from "./paper-citation";
 
 type PaperViewMode = "abstract" | "paper";
 
@@ -92,7 +93,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const expandedTranslationUiRef = useRef<{ rightPanelTab: string; mobilePanel: "reader" | "assistant"; focusReading: boolean }>({ rightPanelTab: "info", mobilePanel: "reader", focusReading: false });
   const activePaperIdRef = useRef(paperId);
   const activeTranslationUserRef = useRef(userId);
-  const [focusCitationToken, setFocusCitationToken] = useState(0);
+  const [citationFeedback, setCitationFeedback] = useState<{ message: string; error: boolean } | null>(null);
   const [focusAudioToken, setFocusAudioToken] = useState(0);
   const viewportRef = useVisualViewport<HTMLDivElement>();
 
@@ -142,13 +143,21 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     }
   };
 
-  const focusCitations = () => {
-    setFocusReading(false);
-    setAssistantCollapsed(false);
-    setRightPanelTab("info");
-    setFocusCitationToken((current) => current + 1);
-    setMobilePanel("assistant");
+  const copyCitation = async () => {
+    if (!paper) return;
+    try {
+      await navigator.clipboard.writeText(formatCitationText(paper));
+      setCitationFeedback({ message: "已复制本论文信息", error: false });
+    } catch {
+      setCitationFeedback({ message: "复制失败，请检查浏览器权限", error: true });
+    }
   };
+
+  useEffect(() => {
+    if (!citationFeedback) return;
+    const timeout = window.setTimeout(() => setCitationFeedback(null), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [citationFeedback]);
 
   const handleTranslationModeChange = (mode: TranslationMode) => {
     setTranslationMode(mode);
@@ -374,17 +383,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                 focusReading={focusReading}
                 onToggleFocusReading={() => focusReading ? exitFocusReading() : enterFocusReading()}
                 onShowAudioGuide={showAudioGuide}
-                actions={
-                  <>
-                    <PaperShareButton paper={paper} />
-                    <button type="button" aria-label="引用信息" title="引用信息" onClick={focusCitations} className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-primary-soft hover:text-primary">
-                      <Quote aria-hidden="true" className="size-[18px]" />
-                    </button>
-                    <PaperLikeButton paperId={paper.id} />
-                    <PaperCollectorCount paperId={paper.id} withIcon compact className="px-1" />
-                    <CollectionPicker paperId={paper.id} iconOnly />
-                  </>
-                }
+                engagement={<PaperEngagementCounts paperId={paper.id} />}
               >
                 <div className="flex min-w-0 items-center">
                   <TabsList aria-label="论文内容" className="h-10 shrink-0 gap-0.5 rounded-full bg-chip p-1">
@@ -407,7 +406,33 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                 <div className="h-full min-h-0">
                   {viewMode === "abstract" && (
                     <div role="tabpanel" aria-label="Abstract" className="h-full overflow-y-auto">
-                      <PaperAbstractView key={`abstract-${paperId}`} paper={paper} onOpenPaper={() => handleViewModeChange("paper")} translationMode={translationMode} onTranslationModeChange={handleTranslationModeChange} translation={summaryTranslation} translationStatus={translation.activeKey === summaryKey ? translation.status : "idle"} translationError={translation.activeKey === summaryKey ? translation.error : null} onRequestTranslation={() => { if (summaryText.trim()) void translation.translate({ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" }); }} />
+                      <PaperAbstractView
+                        key={`abstract-${paperId}`}
+                        paper={paper}
+                        onOpenPaper={() => handleViewModeChange("paper")}
+                        actions={
+                          <>
+                            <PaperShareButton paper={paper} />
+                            <span className="relative inline-flex shrink-0">
+                            <button type="button" aria-label="复制论文引用信息" title="复制论文引用信息" onClick={() => void copyCitation()} className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-card px-5 text-base font-medium text-ink-2 shadow-sm transition-colors hover:border-primary/30 hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                              <Quote aria-hidden="true" className="size-5" />
+                              <span>引用</span>
+                            </button>
+                            {citationFeedback && <span role={citationFeedback.error ? "alert" : "status"} aria-live={citationFeedback.error ? "assertive" : "polite"} className={`absolute left-1/2 top-full z-30 mt-2 w-max max-w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border bg-card px-3 py-2 text-xs shadow-card ${citationFeedback.error ? "border-danger/30 text-danger" : "border-line text-ink"}`}>{citationFeedback.message}</span>}
+                            </span>
+                            <CollectionPicker paperId={paper.id} buttonClassName="h-12 px-5 text-base" />
+                            <PaperLikeButton paperId={paper.id} className="h-12 rounded-xl border border-line bg-card px-5 text-base font-medium text-ink-2 shadow-sm hover:border-primary/30 hover:bg-primary-soft hover:text-primary aria-pressed:border-primary/30 aria-pressed:bg-primary-soft aria-pressed:text-primary [&_svg]:size-5" />
+                          </>
+                        }
+                        translationMode={translationMode}
+                        onTranslationModeChange={handleTranslationModeChange}
+                        translation={summaryTranslation}
+                        translationStatus={translation.activeKey === summaryKey ? translation.status : "idle"}
+                        translationError={translation.activeKey === summaryKey ? translation.error : null}
+                        onRequestTranslation={() => {
+                          if (summaryText.trim()) void translation.translate({ sourceText: summaryText, targetLanguage: ABSTRACT_TRANSLATION_LANGUAGE, source: "abstract" });
+                        }}
+                      />
                     </div>
                   )}
                   {hasOpenedPaper && (
@@ -481,7 +506,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
               paper={paper}
               tab={rightPanelTab}
               onTabChange={setRightPanelTab}
-              focusCitationToken={focusCitationToken}
+              focusCitationToken={0}
               focusAudioToken={focusAudioToken}
               translationMode={translationMode}
               onTranslationModeChange={handleTranslationModeChange}

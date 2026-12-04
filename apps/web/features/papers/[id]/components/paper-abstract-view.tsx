@@ -1,18 +1,19 @@
 "use client";
 
-import { BookOpen, ExternalLink, Fingerprint, Quote } from "lucide-react";
+import { BookOpen, ExternalLink, Quote } from "lucide-react";
+import type { ReactNode } from "react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import { splitLatexLinks } from "@/components/renderers/latex-links";
 import { ExpandableAbstract } from "@/components/common/expandable-abstract";
 import { Badge } from "@/components/ui/badge";
-import { paperDoiUrl } from "@/lib/navigation/paper";
 import { PaperAuthors } from "./paper-authors";
 import type { PaperTranslationResult, TranslationMode, TranslationStatus } from "../paper-translation";
 
 export function PaperAbstractView({
   paper,
   onOpenPaper,
+  actions,
   translationMode = "original",
   onTranslationModeChange,
   translation,
@@ -22,6 +23,7 @@ export function PaperAbstractView({
 }: {
   paper: KnowledgePaperDetail;
   onOpenPaper?: () => void;
+  actions?: ReactNode;
   translationMode?: TranslationMode;
   onTranslationModeChange?: (mode: TranslationMode) => void;
   translation?: PaperTranslationResult | null;
@@ -29,7 +31,6 @@ export function PaperAbstractView({
   translationError?: string | null;
   onRequestTranslation?: () => void;
 }) {
-  const doiUrl = paperDoiUrl(paper.doi);
   const abstract = paper.abstract ?? "";
   const hasAbstract = abstract.trim().length > 0;
   const projectPage = extractProjectPage(abstract);
@@ -56,33 +57,19 @@ export function PaperAbstractView({
           <LatexRenderer content={paper.title} inline />
         </h1>
         <div className="mt-3"><PaperAuthors authors={paper.authors} /></div>
-        {(stats.length > 0 || doiUrl || (onOpenPaper && paper.pdfUrl)) && (
+        {(stats.length > 0 || (onOpenPaper && paper.pdfUrl)) && (
           <div className="mt-5 flex flex-wrap items-center gap-2">
             {onOpenPaper && paper.pdfUrl && (
               <button
                 type="button"
                 onClick={onOpenPaper}
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm shadow-primary/10 transition-colors hover:bg-primary-deep active:translate-y-px"
+                className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-5 text-base font-medium text-primary-foreground shadow-sm shadow-primary/10 transition-colors hover:bg-primary-deep active:translate-y-px"
               >
-                <BookOpen className="size-4" />
+                <BookOpen className="size-5" />
                 阅读全文
               </button>
             )}
-            {doiUrl && (
-              <a
-                href={doiUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`打开 DOI ${paper.doi}（新标签页）`}
-                title={`DOI：${paper.doi}`}
-                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-chip hover:text-primary"
-              >
-                <Fingerprint aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                <span className="font-medium">DOI</span>
-                <span className="truncate text-muted">{paper.doi}</span>
-                <ExternalLink className="size-3.5 shrink-0" />
-              </a>
-            )}
+            {actions && <div aria-label="论文操作" className="flex flex-wrap items-center gap-2">{actions}</div>}
             {stats.map((item) => (
               <span
                 key={item.label}

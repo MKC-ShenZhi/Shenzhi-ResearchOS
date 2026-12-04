@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { translatePaperText } from "@/clients/backend/paper-translation";
 import { isAbortError } from "@/clients/backend/http";
 import type { PaperSelectionContext } from "./paper-agent";
-import { paperTranslationCacheKey, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
+import { normalizePdfSelectionText, paperTranslationCacheKey, type PaperTranslationResult, type TranslationStatus } from "./paper-translation";
 
 type TranslationInput = { sourceText: string; targetLanguage: string; source: "selection" | "abstract"; selection?: PaperSelectionContext };
 type RequestState = { userId: string | null; paperId: string; key: string };
@@ -71,7 +71,7 @@ export function usePaperTranslation(paperId: string, userId: string | null) {
 
   const translate = useCallback(async (input: TranslationInput) => {
     const originalText = input.sourceText;
-    const requestText = originalText.trim();
+    const requestText = (input.source === "selection" ? normalizePdfSelectionText(originalText) : originalText).trim();
     const language = input.targetLanguage.trim().slice(0, 80);
     if (!requestText || !language) return;
     const key = JSON.stringify([paperId, paperTranslationCacheKey(originalText, language, input.selection)]);
