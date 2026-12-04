@@ -121,7 +121,9 @@ function PaperNoteCard({ item, onLocate }: { item: AnnotationItem; onLocate: (it
 
     <section aria-label="论文原文" className="space-y-2">
       <h3 className="text-xs font-medium text-muted">原文摘录</h3>
-      <blockquote className={`break-words rounded-lg bg-chip/60 px-3 py-2.5 text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-3"}`}>{item.selected_text}</blockquote>
+      <blockquote className={`rounded-lg bg-chip/60 px-3 py-2.5 ${originalExpanded ? "" : "max-h-[5.75rem] overflow-clip"}`}>
+        <div className={`break-words text-sm leading-6 text-ink-2 ${originalExpanded ? "whitespace-pre-wrap" : "line-clamp-3"}`}>{item.selected_text}</div>
+      </blockquote>
       {item.selected_text.length > 180 && <button type="button" aria-expanded={originalExpanded} onClick={() => setOriginalExpanded((value) => !value)} className="min-h-8 rounded px-1 text-xs text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-primary">{originalExpanded ? "收起原文" : "展开原文"}</button>}
     </section>
 

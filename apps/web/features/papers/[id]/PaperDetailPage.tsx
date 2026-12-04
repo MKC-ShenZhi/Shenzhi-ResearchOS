@@ -479,6 +479,8 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
               onTabChange={setRightPanelTab}
               focusCitationToken={focusCitationToken}
               focusAudioToken={focusAudioToken}
+              translationMode={translationMode}
+              onTranslationModeChange={handleTranslationModeChange}
               onLocate={(item) => { setViewMode("paper"); setHasOpenedPaper(true); setMobilePanel("reader"); requestLocation(item); }}
               selectionForQuestion={selectionForQuestion}
               onRemoveQuestionSelection={() => setSelectionForQuestion(null)}

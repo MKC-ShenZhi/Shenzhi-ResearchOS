@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, ExternalLink, Quote } from "lucide-react";
+import { BookOpen, ExternalLink, Fingerprint, Quote } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { LatexRenderer } from "@/components/renderers/latex-renderer";
 import { splitLatexLinks } from "@/components/renderers/latex-links";
@@ -73,9 +73,11 @@ export function PaperAbstractView({
                 href={doiUrl}
                 target="_blank"
                 rel="noreferrer"
+                aria-label={`打开 DOI ${paper.doi}（新标签页）`}
                 title={`DOI：${paper.doi}`}
                 className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg px-2.5 text-sm text-muted transition-colors hover:bg-chip hover:text-primary"
               >
+                <Fingerprint aria-hidden="true" className="size-4 shrink-0 text-primary" />
                 <span className="font-medium">DOI</span>
                 <span className="truncate text-muted">{paper.doi}</span>
                 <ExternalLink className="size-3.5 shrink-0" />
