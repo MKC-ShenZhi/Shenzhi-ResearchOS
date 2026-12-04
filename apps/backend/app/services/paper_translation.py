@@ -15,7 +15,6 @@ from app.integrations.translation.provider import (
     TranslationProvider,
     TranslationProviderError,
 )
-from app.integrations.translation.baidu import _baidu_language_code
 from app.schemas.paper_translation import PaperTranslationRequest, PaperTranslationResponse
 from app.services.paper_translation_quota import (
     reserve_baidu_qps_slot,
@@ -33,9 +32,10 @@ logger = logging.getLogger(__name__)
 
 ERROR_MESSAGES = {
     'NOT_CONFIGURED': ('翻译服务尚未配置', 503),
-    'TEXT_TOO_LONG': ('文本超过百度单次请求上限，请缩短内容后重试', 422),
+    'TEXT_TOO_LONG': ('文本超过当前翻译服务的单次请求上限，请缩短内容后重试', 422),
     'TIMEOUT': ('翻译请求超时，请稍后重试', 504),
-    'UPSTREAM_HTTP': ('百度翻译服务暂时不可用，请稍后重试', 502),
+    'UPSTREAM_HTTP': ('当前翻译服务暂时不可用，请稍后重试', 502),
+    'UPSTREAM_RATE_LIMIT': ('当前翻译服务请求过于频繁，请稍后重试', 429),
     '52001': ('百度翻译请求超时，请稍后重试', 504),
     '52002': ('百度翻译系统暂时异常，请稍后重试', 502),
     '52003': ('百度翻译应用未获授权，请检查应用 ID 和服务开通状态', 502),
@@ -60,7 +60,12 @@ ERROR_MESSAGES = {
     'EMPTY_RESULT': ('百度翻译未返回译文，请重试', 502),
     'INVALID_RESPONSE': ('百度翻译响应格式异常', 502),
     'PROTECTED_CONTENT_LOST': ('译文中的公式或引用标记无法可靠还原，请缩短选段后重试', 502),
-    'UNSUPPORTED_LANGUAGE': ('无法识别目标语言，请输入常见语言名称或百度语种代码', 422),
+    'UNSUPPORTED_LANGUAGE': ('当前翻译服务不支持该目标语言，请选择其支持的语种', 422),
+    'YOUDAO_AUTH_FAILED': ('有道翻译应用未获授权，请检查应用 ID 和服务开通状态', 502),
+    'YOUDAO_SERVICE_NOT_ENABLED': ('有道文本翻译服务尚未为此应用开通', 502),
+    'YOUDAO_SIGNATURE_INVALID': ('有道翻译签名校验失败，请检查服务端凭据', 502),
+    'YOUDAO_TIMESTAMP_INVALID': ('有道翻译时间戳校验失败，请检查服务器时间', 502),
+    'YOUDAO_REPLAYED_REQUEST': ('有道拒绝了重复请求，请稍后重试', 502),
 }
 
 
@@ -80,22 +85,29 @@ class PaperTranslationService:
         if len(request.source_text) > 30_000:
             raise BusinessError(20001, '单次翻译最多支持 30000 个字符', 422)
         try:
-            _baidu_language_code(request.target_language)
+            if self.config.provider == 'baidu':
+                from app.integrations.translation.baidu import _baidu_language_code
+                _baidu_language_code(request.target_language)
+            elif self.config.provider == 'youdao':
+                from app.integrations.translation.youdao import _youdao_language_code
+                _youdao_language_code(request.target_language)
+            else:
+                raise TranslationProviderError('NOT_CONFIGURED')
         except TranslationProviderError as error:
             message, status = ERROR_MESSAGES[error.code]
             raise BusinessError(20001, message, status) from None
         protected = protect_translation_text(request.source_text)
         try:
-            chunks = split_translation_text(protected.text, min(self.config.max_request_chars, 6000))
+            chunks = split_translation_text(protected.text, self.config.active_max_request_chars)
         except ValueError as error:
             raise BusinessError(
                 20001,
-                '百度单次请求上限过小，无法完整保留公式或引用，请检查 BAIDU_TRANSLATION_MAX_REQUEST_CHARS。',
+                '当前供应商的单次请求上限过小，无法完整保留公式或引用，请检查对应的供应商配置。',
                 422,
             ) from error
         billable_characters = sum(len(chunk) for chunk, _ in chunks)
         if billable_characters > 30_000:
-            raise BusinessError(20001, '按百度实际接收字符数计，单次翻译最多支持 30000 个字符', 422)
+            raise BusinessError(20001, '按发送给翻译服务的字符数计，单次翻译最多支持 30000 个字符', 422)
         reservation_id: str | None = None
         reserved_date: date | None = None
         if database_url():
@@ -126,7 +138,7 @@ class PaperTranslationService:
             async with asyncio.timeout(self.config.total_timeout_seconds):
                 for index, (chunk, separator) in enumerate(chunks, start=1):
                     provider_delay = await reserve_baidu_qps_slot(
-                        qps=self.config.qps,
+                        qps=self.config.active_qps,
                         max_queue_seconds=self.config.max_queue_seconds,
                     )
                     if provider_delay:
@@ -166,7 +178,7 @@ class PaperTranslationService:
             ))
             message = '整次翻译超过服务时限，请稍后重试。'
             if attempted_characters:
-                message = '整次翻译超过服务时限；已发送部分可能计入用量，请检查百度用量后再重试。'
+                message = f'整次翻译超过服务时限；已发送部分可能计入{self.config.provider}用量，请核对供应商用量后再重试。'
             raise BusinessError(20004, message, 504) from None
         except TranslationProviderError as error:
             partial = succeeded_characters > 0
@@ -175,13 +187,13 @@ class PaperTranslationService:
                 attempted_characters=attempted_characters,
                 succeeded_characters=succeeded_characters,
             ))
-            message, status = ERROR_MESSAGES.get(error.code, ('百度翻译服务暂不可用，请稍后重试', 502))
+            message, status = ERROR_MESSAGES.get(error.code, (f'{self.config.provider}翻译服务暂时不可用，请稍后重试', 502))
             if error.code == 'PROTECTED_CONTENT_LOST':
-                message = f'{message}本次请求已成功调用百度，可能计入用量。'
+                message = f'{message}本次请求已成功调用{self.config.provider}，可能计入用量。'
             elif attempted_characters > succeeded_characters:
-                message = f'{message}已发送部分可能计入百度用量，请检查账户用量后再重试。'
+                message = f'{message}已发送部分可能计入{self.config.provider}用量，请检查账户用量后再重试。'
             elif partial:
-                message = f'长文本分段翻译未完成，已完成分段可能计入用量。{message}为避免重复调用，请先检查百度用量再重试。'
+                message = f'长文本分段翻译未完成，已完成分段可能计入用量。{message}为避免重复调用，请先核对{self.config.provider}用量再重试。'
             code = 20001 if status == 422 else 20004
             raise BusinessError(code, message, status) from None
         except BusinessError as error:
@@ -193,7 +205,7 @@ class PaperTranslationService:
             if succeeded_characters > 0:
                 message = (
                     '长文本分段翻译未完成，已完成分段可能计入用量。'
-                    f'{error.message}为避免重复调用，请先检查百度用量再重试。'
+                    f'{error.message}为避免重复调用，请先核对{self.config.provider}用量再重试。'
                 )
                 raise BusinessError(error.code, message, error.status) from None
             raise
@@ -206,9 +218,9 @@ class PaperTranslationService:
             logger.exception('paper_translation.request_failed')
             message = '翻译服务暂不可用，请稍后重试'
             if succeeded_characters > 0:
-                message = '长文本分段翻译未完成，已完成分段可能计入用量。为避免重复调用，请先检查百度用量再重试。'
+                message = f'长文本分段翻译未完成，已完成分段可能计入用量。为避免重复调用，请先核对{self.config.provider}用量再重试。'
             elif attempted_characters > 0:
-                message = '翻译结果未知，已发送内容可能计入用量；请检查百度账户用量后再重试。'
+                message = f'翻译结果未知，已发送内容可能计入{self.config.provider}账户用量；请核对后再重试。'
             raise BusinessError(20004, message, 503) from error
 
         await asyncio.shield(self._settle_usage(
@@ -221,7 +233,7 @@ class PaperTranslationService:
             translated_text=translated_text,
             source_language=source_language,
             target_language=request.target_language,
-            provider='baidu',
+            provider=self.config.provider,
         )
 
     async def _settle_usage(

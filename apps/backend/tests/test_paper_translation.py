@@ -9,6 +9,7 @@ from app.core.config import PaperTranslationConfig, paper_translation_config
 from app.core.errors import BusinessError
 from app.integrations.translation.baidu import BaiduTranslationProvider, _baidu_language_code
 from app.integrations.translation.provider import ProviderTranslation, TranslationProviderError
+from app.integrations.translation.youdao import YoudaoTranslationProvider, _youdao_input, _youdao_sign
 from app.schemas.paper_translation import PaperTranslationRequest
 from app.services.paper_translation import PaperTranslationService
 from app.services.translation_chunking import split_translation_text
@@ -34,6 +35,34 @@ class TranslationProtectionTests(unittest.TestCase):
 
 
 class PaperTranslationConfigTests(unittest.TestCase):
+    def test_selects_youdao_from_server_environment_without_changing_baidu_defaults(self):
+        values = {
+            "PAPER_TRANSLATION_ENABLED": "true",
+            "PAPER_TRANSLATION_PROVIDER": "youdao",
+            "YOUDAO_TRANSLATION_APP_KEY": "youdao-app",
+            "YOUDAO_TRANSLATION_APP_SECRET": "youdao-secret",
+        }
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertEqual(config.provider, "youdao")
+        self.assertTrue(config.configured)
+        self.assertEqual(config.youdao_app_key, "youdao-app")
+        self.assertEqual(config.active_max_request_chars, 5000)
+
+    def test_selected_youdao_without_credentials_is_not_configured(self):
+        values = {"PAPER_TRANSLATION_ENABLED": "true", "PAPER_TRANSLATION_PROVIDER": "youdao"}
+        for key in ("YOUDAO_TRANSLATION_APP_KEY", "YOUDAO_TRANSLATION_APP_SECRET"):
+            values[key] = ""
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertFalse(config.configured)
+
+    def test_invalid_provider_is_not_configured(self):
+        values = {"PAPER_TRANSLATION_ENABLED": "true", "PAPER_TRANSLATION_PROVIDER": "unknown"}
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertFalse(config.configured)
+
     def test_deadlines_and_qps_are_environment_configurable_with_safe_caps(self):
         values = {
             "PAPER_TRANSLATION_ENABLED": "true",
@@ -89,6 +118,53 @@ class BaiduProviderTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_language_code_is_rejected(self):
         with self.assertRaises(TranslationProviderError):
             _baidu_language_code("hello")
+
+
+class YoudaoProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_v3_signature_and_input_length_boundaries(self):
+        self.assertEqual(_youdao_input("中" * 20), "中" * 20)
+        self.assertEqual(_youdao_input("中" * 21), "中" * 10 + "21" + "中" * 10)
+        self.assertEqual(
+            _youdao_sign("key", "secret", "hello", "salt", "123"),
+            __import__("hashlib").sha256(b"keyhellosalt123secret").hexdigest(),
+        )
+        self.assertEqual(len(_youdao_input("😀" * 21)), 22)
+
+    async def test_mock_transport_sends_form_and_parses_result(self):
+        observed = {}
+
+        async def handler(request):
+            observed["content_type"] = request.headers["content-type"]
+            observed["form"] = httpx.QueryParams(request.content.decode())
+            return httpx.Response(200, json={"errorCode": "0", "translation": ["你好"]})
+
+        config = PaperTranslationConfig(
+            True, "youdao", "", "", youdao_app_key="app-key", youdao_app_secret="app-secret",
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await YoudaoTranslationProvider(config, client).translate("hello", "auto", "中文（简体）")
+
+        self.assertIn("application/x-www-form-urlencoded", observed["content_type"])
+        self.assertEqual(observed["form"]["q"], "hello")
+        self.assertEqual(observed["form"]["appKey"], "app-key")
+        self.assertEqual(observed["form"]["from"], "auto")
+        self.assertEqual(observed["form"]["to"], "zh-CHS")
+        self.assertEqual(observed["form"]["signType"], "v3")
+        self.assertEqual(result.translated_text, "你好")
+        self.assertEqual(result.source_language, "auto")
+
+    async def test_business_error_is_normalized_without_exposing_upstream_body(self):
+        async def handler(request):
+            return httpx.Response(200, json={"errorCode": "202", "errorMessage": "private detail"})
+
+        config = PaperTranslationConfig(
+            True, "youdao", "", "", youdao_app_key="app-key", youdao_app_secret="app-secret",
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with self.assertRaises(TranslationProviderError) as caught:
+                await YoudaoTranslationProvider(config, client).translate("hello", "auto", "en")
+        self.assertEqual(caught.exception.code, "YOUDAO_SIGNATURE_INVALID")
+        self.assertNotIn("private detail", str(caught.exception))
 
 
 class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
@@ -277,7 +353,7 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
             await service.translate("reader-1", request)
 
         self.assertEqual(caught.exception.status, 422)
-        self.assertIn("BAIDU_TRANSLATION_MAX_REQUEST_CHARS", caught.exception.message)
+        self.assertIn("供应商配置", caught.exception.message)
 
 
 if __name__ == "__main__":

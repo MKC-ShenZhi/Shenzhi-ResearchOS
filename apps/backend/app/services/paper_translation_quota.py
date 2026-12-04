@@ -146,8 +146,8 @@ async def record_translation_success(
             raise BusinessError(20004, '翻译用量记录已失效', 503)
 
 
-async def reserve_baidu_qps_slot(*, qps: float = 1.0, max_queue_seconds: float = 2.0) -> float:
-    """Reserve a globally spaced provider slot; return delay before sending."""
+async def reserve_translation_qps_slot(*, qps: float = 1.0, max_queue_seconds: float = 2.0) -> float:
+    """Reserve a globally spaced translation provider slot; return delay before sending."""
     if qps <= 0:
         raise ValueError('qps must be positive')
     interval_seconds = 1.0 / qps
@@ -176,6 +176,9 @@ async def reserve_baidu_qps_slot(*, qps: float = 1.0, max_queue_seconds: float =
             """), {'interval_seconds': interval_seconds}
         )
     return delay
+
+
+reserve_baidu_qps_slot = reserve_translation_qps_slot
 
 
 async def _reserve_local_qps_slot(interval_seconds: float, max_queue_seconds: float) -> float:

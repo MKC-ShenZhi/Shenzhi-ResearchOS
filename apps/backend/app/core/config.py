@@ -32,16 +32,41 @@ class PaperTranslationConfig:
     max_queue_seconds: float = 2.0
     hourly_request_limit: int = 10
     daily_character_limit: int = 30_000
+    youdao_app_key: str = field(default='', repr=False)
+    youdao_app_secret: str = field(default='', repr=False)
+    youdao_timeout_seconds: float = 15.0
+    youdao_max_request_chars: int = 5000
+    youdao_qps: float = 1.0
 
     @property
     def configured(self) -> bool:
-        return (
-            self.enabled
-            and self.provider == 'baidu'
-            and bool(self.app_id)
-            and bool(self.api_key)
-            and self.model_type in {'llm', 'nmt'}
-        )
+        if not self.enabled:
+            return False
+        if self.provider == 'baidu':
+            return bool(self.app_id and self.api_key) and self.model_type in {'llm', 'nmt'}
+        if self.provider == 'youdao':
+            return bool(self.youdao_app_key and self.youdao_app_secret)
+        return False
+
+    @property
+    def supported_provider(self) -> bool:
+        return self.provider in {'baidu', 'youdao'}
+
+    @property
+    def active_max_request_chars(self) -> int:
+        return self.youdao_max_request_chars if self.provider == 'youdao' else self.max_request_chars
+
+    @property
+    def active_timeout_seconds(self) -> float:
+        return self.youdao_timeout_seconds if self.provider == 'youdao' else self.timeout_seconds
+
+    @property
+    def active_qps(self) -> float:
+        return self.youdao_qps if self.provider == 'youdao' else self.qps
+
+    @property
+    def active_max_queue_seconds(self) -> float:
+        return self.max_queue_seconds
 
 
 def _positive_float(name: str, default: float) -> float:
@@ -114,6 +139,11 @@ def paper_translation_config() -> PaperTranslationConfig:
         max_queue_seconds=min(_positive_float('PAPER_TRANSLATION_MAX_QUEUE_SECONDS', 2.0), 30.0),
         hourly_request_limit=max(1, min(int(_positive_float('PAPER_TRANSLATION_HOURLY_REQUEST_LIMIT', 10)), 1000)),
         daily_character_limit=max(1, min(int(_positive_float('PAPER_TRANSLATION_DAILY_CHARACTER_LIMIT', 30_000)), 30_000)),
+        youdao_app_key=os.getenv('YOUDAO_TRANSLATION_APP_KEY', '').strip(),
+        youdao_app_secret=os.getenv('YOUDAO_TRANSLATION_APP_SECRET', '').strip(),
+        youdao_timeout_seconds=min(_positive_float('YOUDAO_TRANSLATION_TIMEOUT_SECONDS', 15.0), 30.0),
+        youdao_max_request_chars=max(1, min(int(_positive_float('YOUDAO_TRANSLATION_MAX_REQUEST_CHARS', 5000)), 6000)),
+        youdao_qps=min(_positive_float('YOUDAO_TRANSLATION_QPS', 1.0), 20.0),
     )
 
 
