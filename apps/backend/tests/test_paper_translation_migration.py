@@ -28,6 +28,15 @@ class PaperTranslationMigrationTests(unittest.TestCase):
         spec.loader.exec_module(migration)
         self.assertLessEqual(len(migration.revision), 32)
 
+    def test_provider_qps_revision_fits_alembic_version_column(self):
+        migration_path = Path(__file__).resolve().parents[1] / 'migrations/versions/036_provider_translation_qps_limit.py'
+        spec = importlib.util.spec_from_file_location('provider_translation_qps_migration', migration_path)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        self.assertLessEqual(len(migration.revision), 32)
+
     def test_attempted_usage_upgrade_and_downgrade_preserves_existing_rows(self):
         raw_url = os.getenv('SHENZHI_PAPER_TRANSLATION_MIGRATION_TEST_URL', '').strip()
         if not raw_url:

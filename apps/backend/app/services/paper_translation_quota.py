@@ -279,10 +279,10 @@ async def reserve_translation_qps_slot(
             await session.execute(
                 text("""
                     SELECT next_allowed_at, clock_timestamp() AS database_now
-                    FROM paper_translation_rate_limit
-                    WHERE id = 1
+                    FROM paper_translation_provider_qps_limit
+                    WHERE provider = :provider
                     FOR UPDATE
-                """)
+                """), {'provider': provider}
             )
         ).mappings().one()
         dispatch_at = max(slot['next_allowed_at'], slot['database_now'])
@@ -316,10 +316,10 @@ async def reserve_translation_qps_slot(
         next_allowed_at = dispatch_at + timedelta(seconds=interval_seconds)
         await session.execute(
             text("""
-                UPDATE paper_translation_rate_limit
+                UPDATE paper_translation_provider_qps_limit
                 SET next_allowed_at = :next_allowed_at
-                WHERE id = 1
-            """), {'next_allowed_at': next_allowed_at}
+                WHERE provider = :provider
+            """), {'provider': provider, 'next_allowed_at': next_allowed_at}
         )
         if characters_per_minute > 0:
             await session.execute(text("""

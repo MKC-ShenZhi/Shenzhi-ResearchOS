@@ -181,7 +181,7 @@ class PaperTranslationService:
                     # the provider outcome unknown; conservatively count those chars.
                     result: ProviderTranslation = await self.provider.translate(
                         chunk,
-                        request.source_language,
+                        source_language,
                         request.target_language,
                     )
                     succeeded_characters += chunk_characters

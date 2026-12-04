@@ -39,15 +39,15 @@
 | `BAIDU_TRANSLATION_QPS` | `1` | 百度全局请求速率；最大 20 QPS，应按账户额度配置 |
 | `PAPER_TRANSLATION_MAX_QUEUE_SECONDS` | `2` | 等待全局速率槽位的最长时间；最大 30 秒 |
 | `PAPER_TRANSLATION_HOURLY_REQUEST_LIMIT` | `10` | 每用户每小时操作次数；最大 1,000 |
-| `PAPER_TRANSLATION_DAILY_CHARACTER_LIMIT` | `30000` | 每用户每日供应商字符量；最大 30,000 |
+| `PAPER_TRANSLATION_DAILY_CHARACTER_LIMIT` | `30000` | 每用户每日供应商字符量；最大 90,000 |
 
 单次用户操作上限为 30,000 个字符；超过供应商单段上限的文本会切分。总期限覆盖排队、配额记录、供应商调用和结果还原。Web 翻译 Client 使用 100 秒请求上限，略长于 Backend 可配置的 90 秒最大期限。
 
 `PAPER_TRANSLATION_PROVIDER` 允许 `baidu`（默认）、`youdao` 或 `microsoft`。服务启动时只构造所选 Provider；凭据不完整时返回通用翻译配置错误，不会回退调用其他 Provider。更改 Backend 环境变量后需重启 Backend。百度既有环境变量继续有效。有道采用 v3 SHA-256 签名和固定 HTTPS endpoint `https://openapi.youdao.com/api`；语言代码、领域选项、术语表和响应业务错误在有道适配器内处理。
 
-Microsoft 适配器使用 Text Translation API `2026-06-06` 标准 NMT 部署，省略输入源语言以启用自动检测；全球及美洲、欧洲、亚太地理 endpoint 使用 `/translate`，资源 endpoint 使用 `/translator/text/translate`。计费字符按 Microsoft 口径计算：基本多文种平面内字符计 1，补充平面字符（例如大部分 emoji）计 2。单段请求上限和用户单次 30,000 上限都使用适配器计费字符数。生产环境必须运行迁移 `035_translation_provider_usage`；供应商月度预留和分钟速率记录由 PostgreSQL 跨实例协调。默认月度保护设为 1,900,000，低于 Microsoft 免费层公布的 2,000,000 月字符额度并留有余量；正式额度应按 Azure 订阅实际 SKU 和开通区域配置。
+Microsoft 适配器使用 Text Translation API `2026-06-06` 标准 NMT 部署，省略输入源语言以启用自动检测；全球及美洲、欧洲、亚太地理 endpoint 使用 `/translate`，资源 endpoint 使用 `/translator/text/translate`。计费字符按 Microsoft 口径计算：基本多文种平面内字符计 1，补充平面字符（例如大部分 emoji）计 2。单段请求上限和用户单次 30,000 上限都使用适配器计费字符数。生产环境必须运行最新翻译迁移 `036_provider_translation_qps`；供应商月度预留、独立 QPS 槽和分钟速率记录由 PostgreSQL 跨实例协调。默认月度保护设为 1,900,000，低于 Microsoft 免费层公布的 2,000,000 月字符额度并留有余量；正式额度应按 Azure 订阅实际 SKU 和开通区域配置。
 
-PostgreSQL 用量表管理用户级小时请求数与每日字符量，以及 Provider 级 UTC 自然月额度预留；各项按预留、已尝试、已成功状态结算。全局 QPS 槽仍由单例行协调，分钟字符上限另按 Provider 记录滚动时间窗。Microsoft 补充平面字符会按其计费口径折算为两个字符；百度和有道当前仍按 Unicode 码点数估算。
+PostgreSQL 用量表管理用户级小时请求数与每日字符量，以及 Provider 级 UTC 自然月额度预留；各项按预留、已尝试、已成功状态结算。QPS 槽和分钟字符上限均按 Provider 隔离并跨 Backend 实例协调。Microsoft 补充平面字符会按其计费口径折算为两个字符；百度和有道当前仍按 Unicode 码点数估算。
 
 ## 用量与失败语义
 

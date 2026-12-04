@@ -124,6 +124,16 @@ class PaperTranslationConfigTests(unittest.TestCase):
         self.assertEqual(config.hourly_request_limit, 12)
         self.assertEqual(config.daily_character_limit, 24_000)
 
+    def test_zero_microsoft_request_limit_uses_safe_default(self):
+        with patch.dict("os.environ", {"MICROSOFT_TRANSLATION_MAX_REQUEST_CHARS": "0"}, clear=False):
+            config = paper_translation_config()
+        self.assertEqual(config.microsoft_max_request_chars, 6000)
+
+    def test_daily_character_limit_allows_90000_for_local_testing(self):
+        with patch.dict("os.environ", {"PAPER_TRANSLATION_DAILY_CHARACTER_LIMIT": "90000"}, clear=False):
+            config = paper_translation_config()
+        self.assertEqual(config.daily_character_limit, 90_000)
+
 
 class TranslationChunkingTests(unittest.TestCase):
     def test_hard_boundary_never_splits_a_protected_token(self):
@@ -271,6 +281,41 @@ class YoudaoProviderTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_detected_source_language_is_reused_for_later_chunks(self):
+        class DetectingProvider:
+            def __init__(self):
+                self.source_languages = []
+
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
+            async def translate(self, text, source_language, target_language):
+                self.source_languages.append(source_language)
+                return ProviderTranslation(text, "en")
+
+        provider = DetectingProvider()
+        service = PaperTranslationService(
+            PaperTranslationConfig(True, "baidu", "app", "key", max_request_chars=8),
+            provider,
+        )
+        request = PaperTranslationRequest(
+            source_text="first chunk second chunk",
+            target_language="中文（简体）",
+            source="abstract",
+        )
+
+        with (
+            patch("app.services.paper_translation.database_url", return_value=False),
+            patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0),
+        ):
+            await service.translate("reader-language", request)
+
+        self.assertGreater(len(provider.source_languages), 1)
+        self.assertEqual(provider.source_languages, ["auto", *(["en"] * (len(provider.source_languages) - 1))])
+
     async def test_daily_character_usage_counts_only_text_sent_to_provider(self):
         class EchoProvider:
             def __init__(self):

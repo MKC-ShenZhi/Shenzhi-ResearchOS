@@ -73,6 +73,16 @@ class PaperTranslationQuotaPostgresTests(unittest.IsolatedAsyncioTestCase):
                     'INSERT INTO paper_translation_rate_limit (id, next_allowed_at) VALUES (1, clock_timestamp())'
                 ))
                 await connection.execute(text("""
+                    CREATE TABLE paper_translation_provider_qps_limit (
+                        provider varchar(32) PRIMARY KEY,
+                        next_allowed_at timestamptz NOT NULL
+                    )
+                """))
+                await connection.execute(text("""
+                    INSERT INTO paper_translation_provider_qps_limit (provider, next_allowed_at)
+                    VALUES ('baidu', clock_timestamp()), ('youdao', clock_timestamp()), ('microsoft', clock_timestamp())
+                """))
+                await connection.execute(text("""
                     CREATE TABLE paper_translation_provider_usage (
                         id varchar(36) PRIMARY KEY,
                         provider varchar(32) NOT NULL,
@@ -146,6 +156,10 @@ class PaperTranslationQuotaPostgresTests(unittest.IsolatedAsyncioTestCase):
                 provider='microsoft', characters=60, characters_per_minute=100,
                 qps=2.0, max_queue_seconds=2.0,
             )
+            other_provider_delay = await reserve_translation_qps_slot(
+                provider='baidu', qps=2.0, max_queue_seconds=0.1,
+            )
+            self.assertLessEqual(other_provider_delay, 0.02)
             with self.assertRaises(BusinessError):
                 await reserve_translation_qps_slot(
                     provider='microsoft', characters=50, characters_per_minute=100,
@@ -169,6 +183,7 @@ class PaperTranslationQuotaPostgresTests(unittest.IsolatedAsyncioTestCase):
             async with setup_engine.begin() as connection:
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_usage'))
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_rate_limit'))
+                await connection.execute(text('DROP TABLE IF EXISTS paper_translation_provider_qps_limit'))
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_provider_usage'))
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_provider_rate_usage'))
             await setup_engine.dispose()
