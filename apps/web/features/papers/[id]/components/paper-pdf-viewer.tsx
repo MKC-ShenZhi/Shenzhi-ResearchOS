@@ -15,6 +15,7 @@ import type { PaperSelectionContext } from "../paper-agent";
 import { PaperTranslationPopover } from "./paper-translation-popover";
 import type { PaperTranslationPopoverControls } from "./paper-translation-popover";
 import type { PaperTranslationResult } from "../paper-translation";
+import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 
 const PdfDocumentView = dynamic(
   () => import("./pdf-document-view").then((module) => module.PdfDocumentView),
@@ -73,6 +74,7 @@ export function PaperPdfViewer({
   translation,
   onExpandTranslation,
   onTranslationSaved,
+  onOpenNote,
   onCloseTranslation,
 }: {
   paperId: string;
@@ -91,6 +93,7 @@ export function PaperPdfViewer({
   translation: PaperTranslationPopoverControls;
   onExpandTranslation: (result: PaperTranslationResult) => void;
   onTranslationSaved: () => void;
+  onOpenNote: (item: AnnotationItem) => void;
   onCloseTranslation: () => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
@@ -211,6 +214,7 @@ export function PaperPdfViewer({
               targetSelection={targetSelection}
               translationSelection={translationSelection}
               onSelectionLocated={onSelectionLocated}
+              onOpenNote={onOpenNote}
             />
           )}
         </div>

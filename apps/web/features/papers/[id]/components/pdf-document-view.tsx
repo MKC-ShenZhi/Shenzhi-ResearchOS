@@ -9,6 +9,7 @@ import { highlightColor } from "../annotations/highlight-colors";
 import { PdfAnnotationLayer } from "../annotations/pdf-annotation-layer";
 import { PdfSelectionToolbar, type PdfSelection } from "../annotations/pdf-selection-toolbar";
 import { usePaperAnnotations } from "../annotations/paper-annotations-context";
+import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 import type { PaperSelectionContext } from "../paper-agent";
 import {
   INITIAL_PAGE_COUNT,
@@ -55,6 +56,7 @@ const PdfPageFrame = memo(function PdfPageFrame({
   onRenderSuccess,
   onTextLayerReady,
   translationSelection,
+  onOpenNote,
 }: {
   pageNumber: number;
   width: number;
@@ -63,6 +65,7 @@ const PdfPageFrame = memo(function PdfPageFrame({
   onRenderSuccess: (pageNumber: number) => void;
   onTextLayerReady: (pageNumber: number) => void;
   translationSelection: PaperSelectionContext | null;
+  onOpenNote?: (item: AnnotationItem) => void;
 }) {
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -172,7 +175,7 @@ const PdfPageFrame = memo(function PdfPageFrame({
       {translationSelection?.pageNumber === pageNumber && translationSelection.anchor.rects.map((rect, index) => (
         <span key={index} aria-hidden="true" className="pointer-events-none absolute z-[3] border-b-[3px] border-primary" style={{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }} />
       ))}
-      {isNearViewport && dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} />}
+      {isNearViewport && dimensions.width > 0 && <PdfAnnotationLayer pageNumber={pageNumber} frame={frameElement} textLayerReady={textLayerReady} pageWidth={dimensions.width} pageHeight={dimensions.height} rotation={dimensions.rotation} onOpenNote={onOpenNote} />}
     </div>
   );
 });
@@ -194,6 +197,7 @@ export function PdfDocumentView({
   targetSelection,
   translationSelection,
   onSelectionLocated,
+  onOpenNote,
 }: {
   file: string;
   width: number;
@@ -211,6 +215,7 @@ export function PdfDocumentView({
   targetSelection: PaperSelectionContext | null;
   translationSelection: PaperSelectionContext | null;
   onSelectionLocated: () => void;
+  onOpenNote?: (item: AnnotationItem) => void;
 }) {
   const [renderCount, setRenderCount] = useState(() => (
     initialRenderedPageCount(numPages ?? INITIAL_PAGE_COUNT)
@@ -523,6 +528,7 @@ export function PdfDocumentView({
             onRenderSuccess={handlePageRenderSuccess}
             onTextLayerReady={handleTextPageReady}
             translationSelection={translationSelection}
+            onOpenNote={onOpenNote}
           />
         ))}
         {numPages !== null && renderCount < numPages && (

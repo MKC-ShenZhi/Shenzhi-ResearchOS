@@ -46,6 +46,8 @@ export function PaperRightPanel({
   translation,
   expandedTranslation,
   onCloseTranslation,
+  focusedAnnotationId,
+  annotationFocusToken,
 }: {
   paper: KnowledgePaperDetail;
   onCollapse: () => void;
@@ -62,6 +64,8 @@ export function PaperRightPanel({
   translation: PaperTranslationControls;
   expandedTranslation: PaperTranslationResult | null;
   onCloseTranslation: () => void;
+  focusedAnnotationId?: number | null;
+  annotationFocusToken?: number;
 }) {
   const id = useId();
   const tabIds = {
@@ -106,7 +110,7 @@ export function PaperRightPanel({
           {expandedTranslation && <PaperTranslationView translation={expandedTranslation} onClose={onCloseTranslation} />}
         </div>
         <div id={panelIds.notes} role="tabpanel" aria-labelledby={tabIds.notes} hidden={tab !== "notes"} className={tab === "notes" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
-          <PaperNotesPanel onLocate={onLocate} />
+          <PaperNotesPanel onLocate={onLocate} focusedItemId={focusedAnnotationId} focusToken={annotationFocusToken} />
         </div>
         <div id={panelIds.similar} role="tabpanel" aria-labelledby={tabIds.similar} hidden={tab !== "similar"} className={tab === "similar" ? "min-h-0 flex-1 overflow-y-auto" : "hidden"}>
           <PanelEmptyState icon={Layers} title="相关内容即将上线" description="相似论文能力正在接入。" />

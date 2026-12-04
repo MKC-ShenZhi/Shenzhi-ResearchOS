@@ -31,6 +31,7 @@ import { useVisualViewport } from "@/hooks/use-visual-viewport";
 import { ActiveReadTracker } from "../active-read-tracker";
 import { PaperAnnotationsProvider, usePaperAnnotations } from "./annotations/paper-annotations-context";
 import type { PaperSelectionContext } from "./paper-agent";
+import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 import { paperTranslationCacheKey, type PaperTranslationResult, type TranslationMode } from "./paper-translation";
 import { usePaperTranslation } from "./use-paper-translation";
 
@@ -86,6 +87,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   const [selectionForQuestion, setSelectionForQuestion] = useState<PaperSelectionContext | null>(null);
   const [translationSelection, setTranslationSelection] = useState<PaperSelectionContext | null>(null);
   const [selectionToLocate, setSelectionToLocate] = useState<PaperSelectionContext | null>(null);
+  const [annotationFocus, setAnnotationFocus] = useState<{ id: number; token: number } | null>(null);
   const [expandedTranslation, setExpandedTranslation] = useState<PaperTranslationResult | null>(null);
   const expandedTranslationUiRef = useRef<{ rightPanelTab: string; mobilePanel: "reader" | "assistant"; focusReading: boolean }>({ rightPanelTab: "info", mobilePanel: "reader", focusReading: false });
   const activePaperIdRef = useRef(paperId);
@@ -431,6 +433,7 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         translation={translation}
                         onExpandTranslation={expandTranslation}
                         onTranslationSaved={() => { setRightPanelTab("notes"); setMobilePanel("assistant"); }}
+                        onOpenNote={(item: AnnotationItem) => { setAnnotationFocus((current) => ({ id: item.id, token: (current?.token ?? 0) + 1 })); setFocusReading(false); setAssistantCollapsed(false); setRightPanelTab("notes"); setMobilePanel("assistant"); }}
                         onCloseTranslation={() => { translation.cancel(); setTranslationSelection(null); }}
                         targetSelection={selectionToLocate}
                         onSelectionLocated={handleSelectionLocated}
@@ -487,6 +490,8 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
               onRemoveQuestionSelection={() => setSelectionForQuestion(null)}
               translation={{ ...translation, selection: translationSelection, onClearSelection: () => { translation.cancel(); setTranslationSelection(null); }, onExpand: expandTranslation, onSaved: () => { setRightPanelTab("notes"); setMobilePanel("assistant"); }, onLocateSelection: handleLocateSelection }}
               expandedTranslation={expandedTranslation}
+              focusedAnnotationId={annotationFocus?.id ?? null}
+              annotationFocusToken={annotationFocus?.token ?? 0}
               onCloseTranslation={closeExpandedTranslation}
               onCollapse={() => setAssistantCollapsed(true)}
               onMobileClose={() => setMobilePanel("reader")}
