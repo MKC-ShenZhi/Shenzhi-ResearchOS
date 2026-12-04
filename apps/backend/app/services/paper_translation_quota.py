@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from uuid import uuid4
+from datetime import timedelta
 
 from sqlalchemy import text
 
@@ -104,6 +105,114 @@ async def settle_translation_usage(
         )
 
 
+async def reserve_translation_provider_usage(
+    provider: str,
+    characters: int,
+    *,
+    monthly_character_limit: int,
+) -> str:
+    """Reserve provider billing characters in a durable UTC calendar month."""
+    if characters < 1:
+        raise ValueError('provider usage characters must be positive')
+    reservation_id = str(uuid4())
+    async with session_scope() as session:
+        billing_month = (
+            await session.execute(text(
+                "SELECT date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date"
+            ))
+        ).scalar_one()
+        lock_key = f'paper-translation-provider:{provider}:{billing_month.isoformat()}'
+        await session.execute(
+            text('SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))'),
+            {'lock_key': lock_key},
+        )
+        await session.execute(text("""
+            UPDATE paper_translation_provider_usage
+            SET status = CASE WHEN attempted_characters > 0 THEN 'attempted' ELSE 'failed' END
+            WHERE provider = :provider AND billing_month = :billing_month
+              AND status = 'reserved' AND created_at < clock_timestamp() - interval '10 minutes'
+        """), {'provider': provider, 'billing_month': billing_month})
+        used = (await session.execute(text("""
+            SELECT coalesce(sum(CASE
+                WHEN status = 'reserved' OR status = 'succeeded' THEN characters
+                WHEN status = 'attempted' THEN attempted_characters
+                ELSE 0
+            END), 0)
+            FROM paper_translation_provider_usage
+            WHERE provider = :provider AND billing_month = :billing_month
+        """), {'provider': provider, 'billing_month': billing_month})).scalar_one()
+        if monthly_character_limit > 0 and used + characters > monthly_character_limit:
+            raise BusinessError(20004, '翻译服务本月用量已达到配置上限，请稍后重试', 429)
+        await session.execute(text("""
+            INSERT INTO paper_translation_provider_usage
+                (id, provider, billing_month, characters, attempted_characters, succeeded_characters, status)
+            VALUES (:id, :provider, :billing_month, :characters, 0, 0, 'reserved')
+        """), {
+            'id': reservation_id,
+            'provider': provider,
+            'billing_month': billing_month,
+            'characters': characters,
+        })
+    return reservation_id
+
+
+async def record_translation_provider_attempt(reservation_id: str, attempted_characters: int) -> None:
+    async with session_scope() as session:
+        result = await session.execute(text("""
+            UPDATE paper_translation_provider_usage
+            SET attempted_characters = :attempted_characters
+            WHERE id = :id AND status = 'reserved'
+              AND attempted_characters <= :attempted_characters
+              AND :attempted_characters <= characters
+        """), {'id': reservation_id, 'attempted_characters': attempted_characters})
+        if result.rowcount != 1:
+            raise BusinessError(20004, '翻译额度预留已失效，请稍后重试', 503)
+
+
+async def record_translation_provider_success(
+    reservation_id: str,
+    attempted_characters: int,
+    succeeded_characters: int,
+) -> None:
+    async with session_scope() as session:
+        result = await session.execute(text("""
+            UPDATE paper_translation_provider_usage
+            SET succeeded_characters = :succeeded_characters
+            WHERE id = :id AND status = 'reserved'
+              AND attempted_characters = :attempted_characters
+              AND succeeded_characters <= :succeeded_characters
+              AND :succeeded_characters <= :attempted_characters
+        """), {
+            'id': reservation_id,
+            'attempted_characters': attempted_characters,
+            'succeeded_characters': succeeded_characters,
+        })
+        if result.rowcount != 1:
+            raise BusinessError(20004, '翻译额度记录已失效，请稍后重试', 503)
+
+
+async def settle_translation_provider_usage(
+    reservation_id: str,
+    *,
+    attempted_characters: int,
+    succeeded_characters: int,
+    succeeded: bool,
+) -> None:
+    status = 'succeeded' if succeeded else ('attempted' if attempted_characters else 'failed')
+    async with session_scope() as session:
+        await session.execute(text("""
+            UPDATE paper_translation_provider_usage
+            SET status = :status, attempted_characters = :attempted_characters,
+                succeeded_characters = :succeeded_characters
+            WHERE id = :id AND status = 'reserved'
+        """), {
+            'id': reservation_id,
+            'status': status,
+            'attempted_characters': attempted_characters,
+            'succeeded_characters': succeeded_characters,
+        })
+
+
 async def record_translation_attempt(reservation_id: str, attempted_characters: int) -> None:
     """Persist provider-bound usage before dispatch, so crashed workers fail closed."""
     async with session_scope() as session:
@@ -146,12 +255,23 @@ async def record_translation_success(
             raise BusinessError(20004, '翻译用量记录已失效', 503)
 
 
-async def reserve_translation_qps_slot(*, qps: float = 1.0, max_queue_seconds: float = 2.0) -> float:
-    """Reserve a globally spaced translation provider slot; return delay before sending."""
+async def reserve_translation_qps_slot(
+    *,
+    provider: str = 'baidu',
+    characters: int = 0,
+    characters_per_minute: int = 0,
+    qps: float = 1.0,
+    max_queue_seconds: float = 2.0,
+) -> float:
+    """Reserve a globally spaced request slot and provider character capacity."""
     if qps <= 0:
         raise ValueError('qps must be positive')
+    if characters_per_minute > 0 and characters > characters_per_minute:
+        raise BusinessError(20004, '本次翻译文本超过单位时间处理上限，请缩短内容后重试', 429)
     interval_seconds = 1.0 / qps
     if not database_url():
+        if characters_per_minute > 0:
+            raise BusinessError(20004, '翻译额度服务暂不可用，请稍后重试', 503)
         return await _reserve_local_qps_slot(interval_seconds, max_queue_seconds)
 
     async with session_scope() as session:
@@ -165,20 +285,53 @@ async def reserve_translation_qps_slot(*, qps: float = 1.0, max_queue_seconds: f
                 """)
             )
         ).mappings().one()
-        delay = max(0.0, (slot['next_allowed_at'] - slot['database_now']).total_seconds())
+        dispatch_at = max(slot['next_allowed_at'], slot['database_now'])
+        if characters_per_minute > 0:
+            await session.execute(text("""
+                DELETE FROM paper_translation_provider_rate_usage
+                WHERE provider = :provider AND created_at < clock_timestamp() - interval '2 minutes'
+            """), {'provider': provider})
+            while True:
+                window_start = dispatch_at - timedelta(minutes=1)
+                rate = (await session.execute(text("""
+                    SELECT coalesce(sum(characters), 0) AS used, min(created_at) AS oldest
+                    FROM paper_translation_provider_rate_usage
+                    WHERE provider = :provider
+                      AND created_at > :window_start
+                      AND created_at <= :dispatch_at
+                """), {
+                    'provider': provider,
+                    'window_start': window_start,
+                    'dispatch_at': dispatch_at,
+                })).mappings().one()
+                if rate['used'] + characters <= characters_per_minute:
+                    break
+                if rate['oldest'] is None:
+                    raise BusinessError(20004, '翻译服务繁忙，请稍后重试', 429)
+                dispatch_at = max(dispatch_at, rate['oldest'] + timedelta(minutes=1))
+
+        delay = max(0.0, (dispatch_at - slot['database_now']).total_seconds())
         if delay > max_queue_seconds:
             raise BusinessError(20004, '翻译服务繁忙，请稍后重试', 429)
+        next_allowed_at = dispatch_at + timedelta(seconds=interval_seconds)
         await session.execute(
             text("""
                 UPDATE paper_translation_rate_limit
-                SET next_allowed_at = greatest(next_allowed_at, clock_timestamp()) + make_interval(secs => :interval_seconds)
+                SET next_allowed_at = :next_allowed_at
                 WHERE id = 1
-            """), {'interval_seconds': interval_seconds}
+            """), {'next_allowed_at': next_allowed_at}
         )
+        if characters_per_minute > 0:
+            await session.execute(text("""
+                INSERT INTO paper_translation_provider_rate_usage (id, provider, characters, created_at)
+                VALUES (:id, :provider, :characters, :dispatch_at)
+            """), {
+                'id': str(uuid4()),
+                'provider': provider,
+                'characters': characters,
+                'dispatch_at': dispatch_at,
+            })
     return delay
-
-
-reserve_baidu_qps_slot = reserve_translation_qps_slot
 
 
 async def _reserve_local_qps_slot(interval_seconds: float, max_queue_seconds: float) -> float:

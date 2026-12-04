@@ -26,4 +26,4 @@ class PaperTranslationResponse(BaseModel):
     translated_text: str
     source_language: str
     target_language: str
-    provider: Literal['baidu', 'youdao']
+    provider: Literal['baidu', 'youdao', 'microsoft']

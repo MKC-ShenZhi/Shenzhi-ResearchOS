@@ -13,7 +13,9 @@ from app.services.library.paper_annotation_migration_test import (
     validate_migration_test_url,
 )
 from app.services.paper_translation_quota import (
-    reserve_baidu_qps_slot,
+    reserve_translation_qps_slot,
+    reserve_translation_provider_usage,
+    settle_translation_provider_usage,
     reserve_translation_usage,
     settle_translation_usage,
 )
@@ -70,6 +72,26 @@ class PaperTranslationQuotaPostgresTests(unittest.IsolatedAsyncioTestCase):
                 await connection.execute(text(
                     'INSERT INTO paper_translation_rate_limit (id, next_allowed_at) VALUES (1, clock_timestamp())'
                 ))
+                await connection.execute(text("""
+                    CREATE TABLE paper_translation_provider_usage (
+                        id varchar(36) PRIMARY KEY,
+                        provider varchar(32) NOT NULL,
+                        billing_month date NOT NULL,
+                        characters integer NOT NULL,
+                        attempted_characters integer NOT NULL DEFAULT 0,
+                        succeeded_characters integer NOT NULL DEFAULT 0,
+                        status varchar(16) NOT NULL,
+                        created_at timestamptz NOT NULL DEFAULT now()
+                    )
+                """))
+                await connection.execute(text("""
+                    CREATE TABLE paper_translation_provider_rate_usage (
+                        id varchar(36) PRIMARY KEY,
+                        provider varchar(32) NOT NULL,
+                        characters integer NOT NULL,
+                        created_at timestamptz NOT NULL
+                    )
+                """))
 
             outcomes = await asyncio.gather(*(
                 reserve_translation_usage('quota-concurrency-user', 10, hourly_request_limit=3, daily_character_limit=100)
@@ -106,16 +128,49 @@ class PaperTranslationQuotaPostgresTests(unittest.IsolatedAsyncioTestCase):
             async with session_scope() as session:
                 await session.execute(text('DELETE FROM paper_translation_usage'))
 
-            first_delay = await reserve_baidu_qps_slot(qps=2.0, max_queue_seconds=2.0)
-            second_delay = await reserve_baidu_qps_slot(qps=2.0, max_queue_seconds=2.0)
+            provider_reservations = await asyncio.gather(*(
+                reserve_translation_provider_usage('microsoft', 40, monthly_character_limit=100)
+                for _ in range(5)
+            ), return_exceptions=True)
+            self.assertEqual(sum(isinstance(value, str) for value in provider_reservations), 2)
+            self.assertEqual(sum(isinstance(value, BusinessError) for value in provider_reservations), 3)
+            successful_provider_reservation = next(value for value in provider_reservations if isinstance(value, str))
+            await settle_translation_provider_usage(
+                successful_provider_reservation, attempted_characters=40,
+                succeeded_characters=20, succeeded=False,
+            )
+            with self.assertRaises(BusinessError):
+                await reserve_translation_provider_usage('microsoft', 21, monthly_character_limit=100)
+
+            first_delay = await reserve_translation_qps_slot(
+                provider='microsoft', characters=60, characters_per_minute=100,
+                qps=2.0, max_queue_seconds=2.0,
+            )
+            with self.assertRaises(BusinessError):
+                await reserve_translation_qps_slot(
+                    provider='microsoft', characters=50, characters_per_minute=100,
+                    qps=2.0, max_queue_seconds=0.1,
+                )
+            async with session_scope() as session:
+                await session.execute(text("""
+                    UPDATE paper_translation_provider_rate_usage
+                    SET created_at = clock_timestamp() - interval '59 seconds'
+                    WHERE provider = 'microsoft'
+                """))
+            second_delay = await reserve_translation_qps_slot(
+                provider='microsoft', characters=50, characters_per_minute=100,
+                qps=2.0, max_queue_seconds=2.0,
+            )
             self.assertLessEqual(first_delay, 0.02)
-            self.assertGreaterEqual(second_delay, 0.45)
-            self.assertLessEqual(second_delay, 0.6)
+            self.assertGreaterEqual(second_delay, 1.0)
+            self.assertLessEqual(second_delay, 1.2)
         finally:
             await dispose_engine()
             async with setup_engine.begin() as connection:
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_usage'))
                 await connection.execute(text('DROP TABLE IF EXISTS paper_translation_rate_limit'))
+                await connection.execute(text('DROP TABLE IF EXISTS paper_translation_provider_usage'))
+                await connection.execute(text('DROP TABLE IF EXISTS paper_translation_provider_rate_usage'))
             await setup_engine.dispose()
             if previous_database_url is None:
                 os.environ.pop('CHAT_DATABASE_URL', None)

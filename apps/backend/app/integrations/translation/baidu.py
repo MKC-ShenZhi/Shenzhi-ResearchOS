@@ -100,6 +100,12 @@ class BaiduTranslationProvider:
         self.config = config
         self.client = client
 
+    def validate_target_language(self, language: str) -> None:
+        _baidu_language_code(language)
+
+    def billable_characters(self, text: str) -> int:
+        return len(text)
+
     async def translate(
         self, text: str, source_language: str, target_language: str,
     ) -> ProviderTranslation:

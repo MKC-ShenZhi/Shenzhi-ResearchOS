@@ -17,6 +17,10 @@ class ProviderTranslation:
 
 
 class TranslationProvider(Protocol):
+    def validate_target_language(self, language: str) -> None: ...
+
+    def billable_characters(self, text: str) -> int: ...
+
     async def translate(
         self, text: str, source_language: str, target_language: str,
     ) -> ProviderTranslation: ...

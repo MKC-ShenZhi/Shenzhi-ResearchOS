@@ -103,7 +103,7 @@ export function PaperAbstractView({
           摘要
         </h2>{onTranslationModeChange && <div role="group" aria-label="摘要阅读模式" className="flex gap-1 rounded-lg bg-chip p-1">{([ ["original", "原文"], ["translated", "中文"], ["bilingual", "双语"] ] as const).map(([mode, label]) => <button key={mode} type="button" disabled={abstractTooLong && mode !== "original"} aria-pressed={translationMode === mode} onClick={() => onTranslationModeChange(mode)} className="min-h-9 rounded-md px-2.5 text-xs text-muted aria-pressed:bg-card aria-pressed:text-primary aria-pressed:shadow-sm disabled:opacity-50">{label}</button>)}</div>}</div>
         {abstractTooLong && <p role="alert" className="mt-2 text-xs text-danger">摘要超过 30,000 字符，暂不支持翻译。</p>}
-        {hasAbstract && projectPage.body.length > 6000 && <p className="mt-2 text-xs leading-5 text-muted">长摘要会拆成多次请求翻译（最多 30,000 字符），按百度实际接收字符数计费；若中途失败，已完成部分仍可能计费。</p>}
+        {hasAbstract && projectPage.body.length > 6000 && <p className="mt-2 text-xs leading-5 text-muted">长摘要会拆成多次请求翻译（最多 30,000 字符），按翻译实际接收字符数计费；若中途失败，已完成部分仍可能计费。</p>}
         {hasAbstract && translationMode !== "original" && translation && (
           <div className="mt-4 max-w-[78ch] rounded-lg border border-primary/15 bg-primary-soft/30 p-4">
             <p className="mb-2 text-xs font-medium text-primary">译文</p>

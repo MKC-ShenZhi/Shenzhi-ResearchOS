@@ -31,6 +31,16 @@ async def purge_expired(now: datetime | None = None) -> tuple[int, int]:
             DELETE FROM paper_translation_usage
             WHERE created_at < :translation_cutoff
         """), {'translation_cutoff': current - timedelta(days=1)})
+        # Provider-level records contain no user identifier and keep a calendar
+        # year of billing evidence; short-window rate reservations expire fast.
+        await session.execute(text("""
+            DELETE FROM paper_translation_provider_usage
+            WHERE billing_month < date_trunc('month', :provider_cutoff AT TIME ZONE 'UTC')::date
+        """), {'provider_cutoff': current - timedelta(days=396)})
+        await session.execute(text("""
+            DELETE FROM paper_translation_provider_rate_usage
+            WHERE created_at < :rate_cutoff
+        """), {'rate_cutoff': current - timedelta(minutes=2)})
         return int(events.rowcount or 0), int(snapshots.rowcount or 0)
 
 

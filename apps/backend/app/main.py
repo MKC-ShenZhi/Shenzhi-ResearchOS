@@ -21,6 +21,7 @@ from app.api.payment_webhooks import router as payment_webhooks_router
 from app.services.agent_entitlements.service import EntitlementError
 from app.services.agent_sessions.repository import agent_session_repository
 from app.integrations.translation.baidu import BaiduTranslationProvider
+from app.integrations.translation.microsoft import MicrosoftTranslationProvider
 from app.integrations.translation.youdao import YoudaoTranslationProvider
 from app.services.paper_translation import PaperTranslationService
 
@@ -32,15 +33,18 @@ async def lifespan(_app: FastAPI):
     home_feed_scheduler = start_home_feed_scheduler()
     translation_config = paper_translation_config()
     if not translation_config.supported_provider:
-        raise RuntimeError('PAPER_TRANSLATION_PROVIDER must be baidu or youdao')
+        raise RuntimeError('PAPER_TRANSLATION_PROVIDER must be baidu, youdao, or microsoft')
     translation_client = httpx.AsyncClient(
         timeout=translation_config.active_timeout_seconds,
         trust_env=False,
     )
-    translation_provider = (
-        YoudaoTranslationProvider(translation_config, translation_client)
-        if translation_config.provider == 'youdao'
-        else BaiduTranslationProvider(translation_config, translation_client)
+    translation_providers = {
+        'baidu': BaiduTranslationProvider,
+        'youdao': YoudaoTranslationProvider,
+        'microsoft': MicrosoftTranslationProvider,
+    }
+    translation_provider = translation_providers[translation_config.provider](
+        translation_config, translation_client,
     )
     _app.state.paper_translation_service = PaperTranslationService(
         translation_config,

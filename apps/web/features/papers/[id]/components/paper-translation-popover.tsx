@@ -176,12 +176,12 @@ export function PaperTranslationPopover({
         </div>
       </header>
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <TranslationLanguagePicker value={controls.targetLanguage} onSelect={selectLanguage} onCustomApply={selectLanguage} />
+        <TranslationLanguagePicker value={controls.targetLanguage} onSelect={selectLanguage} />
         {failure && <button type="button" onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground">重试</button>}
         {loading && <button type="button" onClick={controls.cancel} className="min-h-8 rounded-md border border-line px-2.5 text-xs">取消</button>}
         {!loading && !completed && !failure && <button type="button" disabled={tooLong} onClick={start} className="min-h-8 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50">开始翻译</button>}
       </div>
-      {selection.selectedText.length > 6000 && <p className="mb-2 text-[11px] leading-4 text-muted">长选段会拆成多次请求翻译，最多 30,000 字符，按百度实际接收字符数计费；若中途失败，已完成部分仍可能计费。</p>}
+      {selection.selectedText.length > 6000 && <p className="mb-2 text-[11px] leading-4 text-muted">长选段会拆成多次请求翻译，最多 30,000 字符，按翻译实际接收字符数计费；若中途失败，已完成部分仍可能计费。</p>}
       {tooLong && <p role="alert" className="mb-2 text-xs text-danger">选段超过 30,000 字符，请缩小选区后再翻译。</p>}
       {loading && <p role="status" className="text-xs text-muted">正在翻译…</p>}
       {failure && <p role="alert" className="text-xs text-danger">{controls.error || "翻译失败，请重试"}</p>}

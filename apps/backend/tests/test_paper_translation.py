@@ -8,6 +8,7 @@ import httpx
 from app.core.config import PaperTranslationConfig, paper_translation_config
 from app.core.errors import BusinessError
 from app.integrations.translation.baidu import BaiduTranslationProvider, _baidu_language_code
+from app.integrations.translation.microsoft import MicrosoftTranslationProvider
 from app.integrations.translation.provider import ProviderTranslation, TranslationProviderError
 from app.integrations.translation.youdao import YoudaoTranslationProvider, _youdao_input, _youdao_sign
 from app.schemas.paper_translation import PaperTranslationRequest
@@ -35,6 +36,47 @@ class TranslationProtectionTests(unittest.TestCase):
 
 
 class PaperTranslationConfigTests(unittest.TestCase):
+    def test_selects_microsoft_from_paper_translation_provider(self):
+        values = {
+            "PAPER_TRANSLATION_ENABLED": "true",
+            "PAPER_TRANSLATION_PROVIDER": "microsoft",
+            "MICROSOFT_TRANSLATION_API_KEY": "microsoft-key",
+            "MICROSOFT_TRANSLATION_REGION": "eastus",
+            "MICROSOFT_TRANSLATION_MONTHLY_CHAR_LIMIT": "1800000",
+            "MICROSOFT_TRANSLATION_CHARS_PER_MINUTE": "30000",
+        }
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertEqual(config.provider, 'microsoft')
+        self.assertTrue(config.configured)
+        self.assertEqual(config.active_monthly_character_limit, 1_800_000)
+        self.assertEqual(config.active_characters_per_minute, 30_000)
+
+    def test_rejects_untrusted_microsoft_endpoint(self):
+        values = {
+            "PAPER_TRANSLATION_ENABLED": "true",
+            "PAPER_TRANSLATION_PROVIDER": "microsoft",
+            "MICROSOFT_TRANSLATION_API_KEY": "microsoft-key",
+            "MICROSOFT_TRANSLATION_REGION": "eastus",
+            "MICROSOFT_TRANSLATION_ENDPOINT": "https://attacker.example/redirect",
+        }
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertFalse(config.configured)
+
+    def test_accepts_official_microsoft_geographic_endpoint(self):
+        values = {
+            "PAPER_TRANSLATION_ENABLED": "true",
+            "PAPER_TRANSLATION_PROVIDER": "microsoft",
+            "MICROSOFT_TRANSLATION_API_KEY": "microsoft-key",
+            "MICROSOFT_TRANSLATION_REGION": "eastasia",
+            "MICROSOFT_TRANSLATION_ENDPOINT": "https://api-apc.cognitive.microsofttranslator.com",
+        }
+        with patch.dict("os.environ", values, clear=False):
+            config = paper_translation_config()
+        self.assertTrue(config.configured)
+        self.assertEqual(config.microsoft_endpoint_kind, 'global')
+
     def test_selects_youdao_from_server_environment_without_changing_baidu_defaults(self):
         values = {
             "PAPER_TRANSLATION_ENABLED": "true",
@@ -93,6 +135,67 @@ class TranslationChunkingTests(unittest.TestCase):
         self.assertTrue(any(token in chunk for chunk, _ in chunks))
         self.assertTrue(all(len(chunk) <= 24 for chunk, _ in chunks))
         self.assertEqual("".join(chunk + separator for chunk, separator in chunks), source)
+
+    def test_billable_character_counter_controls_chunk_boundaries(self):
+        count = lambda value: len(value) + sum(ord(character) > 0xFFFF for character in value)
+        chunks = split_translation_text("A😀BC", 3, character_count=count)
+        self.assertEqual([chunk for chunk, _ in chunks], ["A😀", "BC"])
+
+
+class MicrosoftProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_2026_api_request_uses_selected_config_and_parses_detection(self):
+        observed = {}
+
+        async def handler(request):
+            observed['url'] = str(request.url)
+            observed['key'] = request.headers['Ocp-Apim-Subscription-Key']
+            observed['region'] = request.headers['Ocp-Apim-Subscription-Region']
+            observed['payload'] = json.loads(request.content)
+            return httpx.Response(200, json={'value': [{
+                'detectedLanguage': {'language': 'en', 'score': 0.99},
+                'translations': [{'text': '你好', 'language': 'zh-Hans'}],
+            }]})
+
+        config = PaperTranslationConfig(
+            True, 'microsoft', '', '', microsoft_api_key='secret-key',
+            microsoft_region='eastus',
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await MicrosoftTranslationProvider(config, client).translate(
+                'hello', 'auto', '中文（简体）',
+            )
+
+        self.assertIn('/translate?api-version=2026-06-06', observed['url'])
+        self.assertEqual(observed['key'], 'secret-key')
+        self.assertEqual(observed['region'], 'eastus')
+        self.assertEqual(observed['payload']['inputs'][0]['targets'], [
+            {'language': 'zh-Hans', 'deploymentName': 'general'},
+        ])
+        self.assertNotIn('language', observed['payload']['inputs'][0])
+        self.assertEqual(result.translated_text, '你好')
+        self.assertEqual(result.source_language, 'en')
+
+    async def test_billable_characters_count_supplementary_code_points_twice(self):
+        provider = MicrosoftTranslationProvider(PaperTranslationConfig(
+            True, 'microsoft', '', '', microsoft_api_key='key', microsoft_region='region',
+        ), httpx.AsyncClient())
+        try:
+            self.assertEqual(provider.billable_characters('A😀'), 3)
+        finally:
+            await provider.client.aclose()
+
+    async def test_auth_failure_does_not_expose_response_body(self):
+        async def handler(request):
+            return httpx.Response(401, text='secret diagnostic detail')
+
+        config = PaperTranslationConfig(
+            True, 'microsoft', '', '', microsoft_api_key='key', microsoft_region='region',
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with self.assertRaises(TranslationProviderError) as caught:
+                await MicrosoftTranslationProvider(config, client).translate('hi', 'auto', 'en')
+        self.assertEqual(caught.exception.code, 'MICROSOFT_AUTH_FAILED')
+        self.assertNotIn('secret diagnostic detail', str(caught.exception))
 
 
 class BaiduProviderTests(unittest.IsolatedAsyncioTestCase):
@@ -173,6 +276,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self):
                 self.chunks = []
 
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 self.chunks.append(text)
                 return ProviderTranslation(text, "en")
@@ -196,7 +305,7 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch("app.services.paper_translation.database_url", return_value=False),
-            patch("app.services.paper_translation.reserve_baidu_qps_slot", new_callable=AsyncMock, return_value=0.0),
+            patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0),
         ):
             result = await service.translate("reader-1", request)
 
@@ -206,6 +315,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_in_flight_provider_timeout_is_conservatively_charged(self):
         class WaitingProvider:
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 await asyncio.Event().wait()
 
@@ -218,7 +333,7 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
         )
         request = PaperTranslationRequest(source_text="uncertain", target_language="zh", source="selection")
         with patch("app.services.paper_translation.database_url", return_value=False), \
-             patch("app.services.paper_translation.reserve_baidu_qps_slot", new_callable=AsyncMock, return_value=0.0):
+             patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0):
             with self.assertRaises(BusinessError) as caught:
                 await service.translate("reader-timeout", request)
 
@@ -229,6 +344,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
 
         class WaitingProvider:
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 started.set()
                 await asyncio.Event().wait()
@@ -239,7 +360,7 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
         )
         request = PaperTranslationRequest(source_text="cancel me", target_language="zh", source="selection")
         with patch("app.services.paper_translation.database_url", return_value=False), \
-             patch("app.services.paper_translation.reserve_baidu_qps_slot", new_callable=AsyncMock, return_value=0.0):
+             patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0):
             task = asyncio.create_task(service.translate("reader-cancel", request))
             await started.wait()
             task.cancel()
@@ -250,6 +371,13 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_language_is_rejected_before_quota_reservation(self):
         class NeverCalledProvider:
+            def validate_target_language(self, language):
+                if language == 'hello':
+                    raise TranslationProviderError('UNSUPPORTED_LANGUAGE')
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 raise AssertionError("invalid language must not reach provider")
 
@@ -267,6 +395,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_provider_timeout_persists_attempt_before_dispatch_and_settles_uncertain_usage(self):
         class FailingProvider:
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 raise TranslationProviderError("TIMEOUT")
 
@@ -277,16 +411,23 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
         request = PaperTranslationRequest(source_text="provider timeout", target_language="zh", source="selection")
         with (
             patch("app.services.paper_translation.database_url", return_value=True),
+            patch("app.services.paper_translation.reserve_translation_provider_usage", new_callable=AsyncMock, return_value="provider-reservation"),
+            patch("app.services.paper_translation.record_translation_provider_attempt", new_callable=AsyncMock),
+            patch("app.services.paper_translation.record_translation_provider_success", new_callable=AsyncMock),
+            patch("app.services.paper_translation.settle_translation_provider_usage", new_callable=AsyncMock),
             patch("app.services.paper_translation.reserve_translation_usage", new_callable=AsyncMock, return_value="reservation") as reserve_usage,
             patch("app.services.paper_translation.record_translation_attempt", new_callable=AsyncMock) as record_attempt,
             patch("app.services.paper_translation.record_translation_success", new_callable=AsyncMock) as record_success,
             patch("app.services.paper_translation.settle_translation_usage", new_callable=AsyncMock) as settle,
-            patch("app.services.paper_translation.reserve_baidu_qps_slot", new_callable=AsyncMock, return_value=0.0) as reserve_slot,
+            patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0) as reserve_slot,
         ):
             with self.assertRaises(BusinessError):
                 await service.translate("reader-timeout", request)
 
-        reserve_slot.assert_awaited_once_with(qps=0.5, max_queue_seconds=2.0)
+        reserve_slot.assert_awaited_once_with(
+            provider='baidu', characters=len(request.source_text), characters_per_minute=0,
+            qps=0.5, max_queue_seconds=2.0,
+        )
         reserve_usage.assert_awaited_once_with(
             "reader-timeout", len(request.source_text),
             hourly_request_limit=10, daily_character_limit=30_000,
@@ -300,6 +441,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_successful_provider_chunk_records_attempted_and_succeeded_usage(self):
         class EchoProvider:
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 return ProviderTranslation(text, "en")
 
@@ -310,11 +457,15 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
         request = PaperTranslationRequest(source_text="hello", target_language="zh", source="selection")
         with (
             patch("app.services.paper_translation.database_url", return_value=True),
+            patch("app.services.paper_translation.reserve_translation_provider_usage", new_callable=AsyncMock, return_value="provider-reservation"),
+            patch("app.services.paper_translation.record_translation_provider_attempt", new_callable=AsyncMock),
+            patch("app.services.paper_translation.record_translation_provider_success", new_callable=AsyncMock),
+            patch("app.services.paper_translation.settle_translation_provider_usage", new_callable=AsyncMock),
             patch("app.services.paper_translation.reserve_translation_usage", new_callable=AsyncMock, return_value="reservation"),
             patch("app.services.paper_translation.record_translation_attempt", new_callable=AsyncMock) as record_attempt,
             patch("app.services.paper_translation.record_translation_success", new_callable=AsyncMock) as record_success,
             patch("app.services.paper_translation.settle_translation_usage", new_callable=AsyncMock) as settle,
-            patch("app.services.paper_translation.reserve_baidu_qps_slot", new_callable=AsyncMock, return_value=0.0),
+            patch("app.services.paper_translation.reserve_translation_qps_slot", new_callable=AsyncMock, return_value=0.0),
         ):
             result = await service.translate("reader-success", request)
 
@@ -330,6 +481,12 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_too_small_chunk_limit_returns_actionable_client_error(self):
         class NeverCalledProvider:
+            def validate_target_language(self, language):
+                return None
+
+            def billable_characters(self, text):
+                return len(text)
+
             async def translate(self, text, source_language, target_language):
                 raise AssertionError("provider must not receive a split protection token")
 
@@ -353,7 +510,7 @@ class PaperTranslationQuotaTests(unittest.IsolatedAsyncioTestCase):
             await service.translate("reader-1", request)
 
         self.assertEqual(caught.exception.status, 422)
-        self.assertIn("供应商配置", caught.exception.message)
+        self.assertIn("翻译配置", caught.exception.message)
 
 
 if __name__ == "__main__":
