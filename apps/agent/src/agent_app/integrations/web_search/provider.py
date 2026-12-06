@@ -1,4 +1,5 @@
-"""Tavily -> SearXNG fallback; errors are warnings, never fabricated sources."""
+"""Tavily -> SearXNG -> Exa fallback; errors are warnings, never fabricated sources."""
+import asyncio
 import logging
 import os
 import re
@@ -54,10 +55,23 @@ def normalize_results(body: dict, engine: str, limit: int) -> list[dict]:
     return items
 
 
+_TRANSIENT_ERRORS = (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError)
+
+
+async def _with_retry(coro_factory, *, attempts: int = 2):
+    for attempt in range(attempts):
+        try:
+            return await coro_factory()
+        except _TRANSIENT_ERRORS:
+            if attempt + 1 >= attempts:
+                raise
+            await asyncio.sleep(0.3)
+
+
 async def web_search(query: str, max_results: int = 6, *, transport=None) -> tuple[list[dict], list[str]]:
     limit = min(max(max_results, 1), 8)
     warnings = []
-    async with httpx.AsyncClient(timeout=10, transport=transport) as client:
+    async with httpx.AsyncClient(timeout=20, transport=transport) as client:
         key = os.getenv('TAVILY_API_KEY', '')
         if key:
             started_at = perf_counter()
@@ -117,14 +131,17 @@ async def web_search(query: str, max_results: int = 6, *, transport=None) -> tup
         if exa_key:
             started_at = perf_counter()
             try:
-                response = await client.post(
-                    'https://api.exa.ai/search',
-                    headers={'x-api-key': exa_key},
-                    json={
-                        'query': query,
-                        'numResults': limit,
-                        'contents': {'highlights': {'maxCharacters': 600}},
-                    },
+                response = await _with_retry(
+                    lambda: client.post(
+                        'https://api.exa.ai/search',
+                        headers={'x-api-key': exa_key},
+                        json={
+                            'query': query,
+                            'numResults': limit,
+                            'contents': {'highlights': {'maxCharacters': 600}},
+                        },
+                    ),
+                    attempts=3,
                 )
                 response.raise_for_status()
                 items = normalize_results(response.json(), 'exa', limit)

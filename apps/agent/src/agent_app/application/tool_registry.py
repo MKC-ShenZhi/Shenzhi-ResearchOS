@@ -80,13 +80,13 @@ BUILTIN_TOOL_REGISTRATIONS: tuple[ToolRegistration, ...] = (
     ToolRegistration(
         source='workspace',
         layer='shared',
-        conditions=('non_fast', 'workspace_or_session'),
+        conditions=('workspace_or_session',),
         build_for_runtime=lambda ctx: (
             (
                 chart_tool(workspace_root=ctx.workspace_root, session_id=ctx.session_id),
                 image_search_tool(workspace_root=ctx.workspace_root, session_id=ctx.session_id),
             )
-            if ctx.workspace_root is not None and not ctx.fast
+            if ctx.workspace_root is not None
             else ()
         ),
         build_for_catalog=lambda: (
@@ -99,7 +99,8 @@ BUILTIN_TOOL_REGISTRATIONS: tuple[ToolRegistration, ...] = (
         layer='platform',
         conditions=('workspace_or_session',),
         build_for_runtime=lambda ctx: (
-            build_workspace_tools(Workspace(ctx.workspace_root), allow_shell=ctx.allow_shell)
+            build_workspace_tools(Workspace(ctx.workspace_root), allow_shell=ctx.allow_shell,
+                                  session_id=ctx.session_id)
             if ctx.workspace_root is not None
             else ()
         ),

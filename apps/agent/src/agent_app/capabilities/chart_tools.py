@@ -23,6 +23,8 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, Field
 
+from agent_contracts.messages import ImageBlock, Reference
+
 from agent_app.errors import BusinessError
 from agent_app.integrations.public_web.security import BlockedUrlError
 from agent_app.integrations.web_search.exa_images import ExaImageSearchError, fetch_image, search_images
@@ -137,14 +139,23 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
         (target_dir / name).write_bytes(png)
         url = _asset_url(session_id, name)
         caption = args.title or args.series_name or '图表'
-        return json.dumps({
-            'path': f'{IMAGE_DIR}/{name}',
-            'url': url,
-            'markdown': f'![{caption}]({url})',
-            'caption': caption,
-            'data_points': len(args.values),
-            'note': '图上的数字逐字来自给定 values；请在被引来源旁标注 [n]。',
-        }, ensure_ascii=False)
+        block = ImageBlock(
+            id=f'block_{uuid.uuid4().hex}',
+            url=url,
+            alt=caption,
+            caption=caption,
+        )
+        return ToolOutput(
+            content=json.dumps({
+                'path': f'{IMAGE_DIR}/{name}',
+                'url': url,
+                'markdown': f'![{caption}]({url})',
+                'caption': caption,
+                'data_points': len(args.values),
+                'note': '图上的数字逐字来自给定 values；请在被引来源旁标注 [n]。',
+            }, ensure_ascii=False),
+            blocks=(block,),
+        )
 
     return draw_chart
 
@@ -193,13 +204,40 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
                     'unavailable': 'image_search',
                     'note': note,
                 }, ensure_ascii=False))
-        return json.dumps({
-            'provider': 'Exa',
-            'query': args.query,
-            'images': cached,
-            'markdown': '\n\n'.join(item['markdown'] for item in cached),
-            'note': '图片已缓存到工作区；报告里请在图注中标明来源页。',
-        }, ensure_ascii=False)
+        image_blocks: list[ImageBlock] = []
+        refs: list[Reference] = []
+        for item in cached:
+            source_url = (item.get('source_url') or '').strip()
+            ref_ids: list[str] | None = None
+            parsed_source = urlparse(source_url)
+            if parsed_source.scheme in {'http', 'https'} and parsed_source.netloc:
+                ref_id = f'ref_{uuid.uuid4().hex}'
+                refs.append(Reference(
+                    id=ref_id,
+                    type='webpage',
+                    title=(item.get('caption') or parsed_source.netloc).strip() or '网络图片',
+                    url=source_url,
+                ))
+                ref_ids = [ref_id]
+            caption = item.get('caption') or None
+            image_blocks.append(ImageBlock(
+                id=f'block_{uuid.uuid4().hex}',
+                url=item['image_url'],
+                alt=caption,
+                caption=caption,
+                reference_ids=ref_ids,
+            ))
+        return ToolOutput(
+            content=json.dumps({
+                'provider': 'Exa',
+                'query': args.query,
+                'images': cached,
+                'markdown': '\n\n'.join(item['markdown'] for item in cached),
+                'note': '图片已缓存到工作区；报告里请在图注中标明来源页。',
+            }, ensure_ascii=False),
+            blocks=tuple(image_blocks),
+            references=tuple(refs),
+        )
 
     return image_search
 

@@ -62,8 +62,9 @@ class FastSearchRuntimeTests(unittest.TestCase):
                     runtime = service.build_run_runtime(
                         owner='u1', mode=mode, forced_skills=skills, session_id='fast_tools')
                     names = set(runtime.registry.tools)
-                    self.assertTrue({'read_file', 'write_file', 'edit_file', 'run_command'} <= names)
-                    for name in ('draw_chart', 'image_search'):
+                    self.assertTrue({'read_file', 'write_file', 'edit_file', 'run_command',
+                                     'draw_chart', 'image_search'} <= names)
+                    for name in ('ask_user', 'citation_graph'):
                         self.assertEqual(name in names, heavy)
                     self.assertIsNotNone(runtime.after_tool_call)
 

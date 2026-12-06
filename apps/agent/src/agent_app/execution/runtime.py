@@ -803,6 +803,9 @@ class AgentRuntime:
         state.messages.append(ToolResultMessage(result.call_id, result.name,
                                                 result.content, result.is_error, result.pinned,
                                                 result.references))
+        if not result.is_error and result.blocks and state.presentation is not None:
+            for block in result.blocks:
+                state.presentation.emit_block(block, references=result.references)
         emit(state.turn, TOOL_END, {'tool_call_id': result.call_id, 'name': result.name,
                                     'is_error': result.is_error, 'duration_ms': duration_ms,
                                     'summary': result.content[:200]})

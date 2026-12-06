@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from agent_contracts.messages import (
-    AIMessage, CITATION, MarkdownBlock, MESSAGE_EVENT_MODELS, MessageStatus, Reference,
+    AIMessage, CITATION, ContentBlock, ImageBlock, MarkdownBlock,
+    MESSAGE_EVENT_MODELS, MessageStatus, Reference,
 )
 
 from agent_app.execution.references import ReferenceRegistry
@@ -70,12 +71,39 @@ class MessageStream:
             details['invalid_citations'] = sorted(self._invalid_citations)
         if self._reference_errors:
             details['reference_errors'] = sorted(self._reference_errors)
-        ordered = dict.fromkeys(key for block in self.blocks for key in CITATION.findall(block.content))
+        ordered = dict.fromkeys(self._block_reference_ids())
         return AIMessage(**{
             **self.message.model_dump(), 'status': status, 'blocks': self.blocks,
             'references': [self.sources.references[key] for key in ordered if key in self.sources.references],
             'metadata': details,
         })
+
+    def _block_reference_ids(self) -> list[str]:
+        ids: list[str] = []
+        for block in self.blocks:
+            if isinstance(block, MarkdownBlock):
+                ids.extend(CITATION.findall(block.content))
+            elif isinstance(block, ImageBlock) and block.reference_ids:
+                ids.extend(block.reference_ids)
+        return ids
+
+    def emit_block(self, block: ContentBlock, *, references: Iterable[Reference] = ()) -> ContentBlock:
+        if self._output.received or self._block is not None:
+            self.end_block()
+        existing_ids = {item.id for item in self.blocks}
+        if block.id in existing_ids:
+            block = block.model_copy(update={'id': f'block_{uuid.uuid4().hex}'})
+        for source in references:
+            reference, changed = self.sources.upsert(source)
+            if changed:
+                self._emit('reference_upsert', message_id=self.message.id, reference=reference)
+        if isinstance(block, ImageBlock) and block.reference_ids:
+            valid_ids = [ref_id for ref_id in block.reference_ids if ref_id in self.sources.references]
+            block = block.model_copy(update={'reference_ids': valid_ids or None})
+        self._emit('block_start', message_id=self.message.id, block=block)
+        self.blocks.append(block)
+        self._emit('block_end', message_id=self.message.id, block_id=block.id)
+        return block
 
     def start(self) -> None:
         self._emit('message_start', message=self.snapshot())

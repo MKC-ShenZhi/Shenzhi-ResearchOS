@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
-from agent_contracts.messages import Reference
+from agent_contracts.messages import ContentBlock, Reference
 
 from agent_app.execution.metering import actual_call, tool_identity, current_meter
 from agent_contracts.canonical import request_digest_v1
@@ -34,6 +34,7 @@ class ToolOutput:
     terminal: Any = None
     added_tool_names: tuple[str, ...] = ()
     references: tuple[Reference, ...] = ()
+    blocks: tuple[ContentBlock, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -221,7 +222,7 @@ class ToolRegistry:
                 return ToolResult(call.call_id, call.name, f'工具来源校验失败: {exc}', is_error=True)
             result = ToolResult(call.call_id, call.name, output.content,
                                 terminal=output.terminal, added_tool_names=output.added_tool_names,
-                                references=references)
+                                references=references, blocks=output.blocks)
         else:
             result = ToolResult(call.call_id, call.name, str(output))
         if after is not None:
