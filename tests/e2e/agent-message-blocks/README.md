@@ -26,6 +26,10 @@ uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fix
 
 FileBlock 新增五个场景：正常下载、通用文件类型、文件不存在、地址不安全、文件类型不合法。选择「File Block 正常下载」，可下载 UTF-8 BOM 的 Transformer 架构 CSV 对照表和 Markdown 阅读笔记；CSV 可用 Excel 等表格工具打开。整张卡片为访问入口，下载文件名与卡片文件名一致。
 
+AuthorCard 提供八个场景：完整信息、英文与零值、头像加载失败、仅标题兼容、未定义字段、非法统计值、头像地址不安全、来源缺失。完整信息可查看中英文姓名、首项机构、三个主题、两行简介和四项统计；英文与零值场景隐藏机构和主题，显示英文简介，保留两个真实的 0，隐藏 null 和缺失指标。头像失败场景应回退姓名首字母；四个非法场景继续由真实 Backend 拒绝结构化消息。
+
+`assets/KnowledgeEntity/author-card.json` 是明确虚构的 Mock 学者，不是线上知识底座记录。其 entity_id 原样对应同一个 Mock 服务 `/api/v1/scholars/{scholar_id}` 返回的 scholar_id，不按姓名构造。Mock 同时提供学者详情、空论文分页和头像 SVG 资源，姓名与底部入口仍经现有 scholarHref、真实学者页面、Knowledge BFF/Backend/Adapter 导航，不调用线上知识库。首次 SSE 与刷新历史应一致；手动启动和重启继续使用上述同一套命令，本轮不运行端到端验收，也未接入 Agent 自动生成。
+
 `assets/FileBlock/blocks.json` 含全部五个必填字段（本协议没有可选字段），url 中的 session_id 在预置会话创建后替换为真实 Backend 会话 ID。任务/Run 的测试标识携带该 ID，避免同一场景多次创建会话后下载 URL 串到其他会话。文件不经公开静态目录提供，而由同一个 Mock 的 `/internal/v2/sessions/{id}/files` 返回白名单文件的 base64 字节，真实 Backend 会话归属校验、Gateway、BFF 和下载响应头全部沿用生产实现。Mock 内部接口也要求服务令牌、正确 owner 和已发布会话；任意路径不落到本地文件读取。
 
 原先所有报告都返回相同的 final_text，结构化数据被拒绝后因而只显示“Mock 回复已完成”。现每个非法场景在原 final_text 通道提供不同的预设说明，真实 Backend 仍负责拒绝非法 message 并透传旧正文；没有修改生产错误分类或用文案替代字段校验。有效消息的旧正文由预设 Markdown/论文标题组成，不含内部引用键。

@@ -62,16 +62,43 @@ export const paperCardSchema = z.object({
   abstract: z.string().nullable().optional(),
 }).strict();
 
-export const knowledgeEntityBlockSchema = z.object({
+export const authorAffiliationSchema = z.object({
+  institution: z.string().nullable().optional(),
+  position: z.string().nullable().optional(),
+}).strict();
+
+const authorCount = z.number().int().nonnegative().nullable().optional();
+export const authorMetricsSchema = z.object({
+  source_work_count: authorCount,
+  citation_count: authorCount,
+  h_index: authorCount,
+  i10_index: authorCount,
+}).strict();
+
+export const authorDataSchema = z.object({
+  name_zh: z.string().nullable().optional(),
+  name_en: z.string().nullable().optional(),
+  avatar_path: z.string().refine(imageResourceUrl, "Invalid avatar resource URL").nullable().optional(),
+  affiliations: z.array(authorAffiliationSchema).nullable().optional(),
+  topics: z.array(z.string()).max(3).nullable().optional(),
+  bio_zh: z.string().nullable().optional(),
+  bio_en: z.string().nullable().optional(),
+  metrics: authorMetricsSchema.nullable().optional(),
+}).strict();
+
+const knowledgeEntityFields = {
   id: nonBlank,
   type: z.literal("knowledge_entity"),
-  entity_type: z.enum(["paper", "author", "funding", "topic"]),
   entity_id: nonBlank,
   title: nonBlank,
-  data: paperCardSchema.nullable().optional(),
   reference_ids: z.array(identifier.regex(/^[A-Za-z0-9_.:-]+$/)).nullable().optional(),
-}).strict().refine((block) => block.entity_type === "paper" || block.data == null,
-  "Structured data is currently defined only for paper entities");
+};
+export const knowledgeEntityBlockSchema = z.discriminatedUnion("entity_type", [
+  z.object({ ...knowledgeEntityFields, entity_type: z.literal("paper"), data: paperCardSchema.nullable().optional() }).strict(),
+  z.object({ ...knowledgeEntityFields, entity_type: z.literal("author"), data: authorDataSchema.nullable().optional() }).strict(),
+  z.object({ ...knowledgeEntityFields, entity_type: z.literal("funding"), data: z.null().optional() }).strict(),
+  z.object({ ...knowledgeEntityFields, entity_type: z.literal("topic"), data: z.null().optional() }).strict(),
+]);
 
 export const referenceSchema = z.object({
   id: identifier.regex(/^[A-Za-z0-9_.:-]+$/),
@@ -129,6 +156,9 @@ export type ImageBlock = z.infer<typeof imageBlockSchema>;
 export type FileBlock = z.infer<typeof fileBlockSchema>;
 export type KnowledgeEntityBlock = z.infer<typeof knowledgeEntityBlockSchema>;
 export type PaperCard = z.infer<typeof paperCardSchema>;
+export type AuthorData = z.infer<typeof authorDataSchema>;
+export type AuthorAffiliation = z.infer<typeof authorAffiliationSchema>;
+export type AuthorMetrics = z.infer<typeof authorMetricsSchema>;
 export type ContentBlock = AgentMessage["blocks"][number];
 export type Reference = z.infer<typeof referenceSchema>;
 

@@ -51,9 +51,10 @@ def message_events(message):
         }})
     for block in message['blocks']:
         events.append({'name': 'block_start', 'data': {
-            'message_id': message['id'], 'block': {**block, 'content': ''},
+            'message_id': message['id'], 'block': {**block, 'content': ''} if block['type'] == 'markdown' else deepcopy(block),
         }})
-        for chunk in (block['content'][:17], block['content'][17:31], block['content'][31:]):
+        content = block.get('content', '')
+        for chunk in (content[:17], content[17:31], content[31:]) if block['type'] == 'markdown' else ():
             events.append({'name': 'block_delta', 'data': {
                 'message_id': message['id'], 'block_id': block['id'], 'delta': chunk,
             }})
@@ -155,6 +156,24 @@ class StructuredMessageTransportTests(unittest.IsolatedAsyncioTestCase):
         response = await self.request('POST', f'/api/v2/agent/sessions/{session.id}/run', json={'prompt': 'q'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(parse_sse(response.text)[-1][1]['message'], original)
+
+    async def test_author_card_sse_and_history_preserve_exact_payload(self):
+        original = make_message()
+        card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',
+                'entity_id': 'scholar:opaque/%2F?x=1', 'title': '林知远', 'reference_ids': ['r2'],
+                'data': {'name_zh': '林知远', 'name_en': None, 'avatar_path': '/portraits/a.png',
+                         'affiliations': [{'institution': '第一机构', 'position': None}, {'institution': '第二机构'}],
+                         'topics': ['机器学习'], 'bio_en': None,
+                         'metrics': {'source_work_count': 0, 'citation_count': None, 'h_index': 12}}}
+        original['blocks'].insert(1, card)
+        gateway = self.gateway(original)
+        session_id, live = await self.start(gateway)
+        events = await self.drain(api.session_run_stream(live))
+        self.assertEqual(events[-1][2]['message'], original)
+        starts = [data['block'] for _, name, data in events if name == 'block_start']
+        self.assertIn(card, starts)
+        detail = await self.request('GET', f'/api/v2/agent/sessions/{session_id}')
+        self.assertEqual(detail.json()['data']['turns'][0]['message'], original)
 
     async def test_stateless_stream_and_terminal_statuses_preserve_the_snapshot(self):
         for status in ('done', 'failed', 'stopped', 'timeout', 'awaiting_input'):
@@ -395,6 +414,22 @@ class ImageMessageValidationTests(unittest.TestCase):
 
 
 class KnowledgeEntityValidationTests(unittest.TestCase):
+    def test_backend_rejects_invalid_author_payload_at_events_and_snapshots(self):
+        from app.services.agent_sessions.messages import MessageCapture
+        card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',
+                'entity_id': 'scholar:opaque', 'title': 'Scholar', 'data': {'name_en': 'Scholar'}}
+        for changes in ({'data': {'metrics': {'h_index': True}}},
+                        {'data': {'metrics': {'citation_count': -1}}},
+                        {'data': {'affiliations': [{'unknown': 1}]}},
+                        {'data': {'avatar_path': 'file:///srv/a.png'}},
+                        {'data': {'unknown': 1}}, {'reference_ids': ['missing']}):
+            invalid = {**make_message(), 'blocks': [{**card, **changes}]}
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                copy_message(invalid)
+            capture = MessageCapture()
+            capture.event('message_end', {'message': invalid})
+            self.assertIsNone(capture.result({'message': invalid}, status='done'))
+
     def test_backend_shared_contract_preserves_paper_card(self):
         card = {'id': 'paper', 'type': 'knowledge_entity', 'entity_type': 'paper',
                 'entity_id': 'paper:opaque/%2F?x=1', 'title': 'Paper',

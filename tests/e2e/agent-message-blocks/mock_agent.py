@@ -20,6 +20,22 @@ from fastapi.responses import HTMLResponse
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
 SCENARIOS = {
+    'author': {'title': 'Author Card 完整信息',
+               'prompt': '请介绍一位研究机器学习和计算机视觉的学者，给出机构、研究主题和学术统计。'},
+    'author_sparse': {'title': 'Author Card 英文与零值',
+                      'prompt': '只知道学者的英文姓名和英文简介时，卡片如何展示？'},
+    'author_broken_avatar': {'title': 'Author Card 头像加载失败',
+                             'prompt': '介绍学者的研究方向，并提供学者详情入口。'},
+    'author_no_data': {'title': 'Author Card 仅标题兼容',
+                       'prompt': '请给我一个学者详情入口。'},
+    'author_invalid_data': {'title': 'Author Card 未定义字段', 'prompt': '请介绍这位学者。',
+                           'fallback': '**学者卡片暂不可用：附加信息包含未定义字段。**'},
+    'author_invalid_metrics': {'title': 'Author Card 非法统计值', 'prompt': '请介绍这位学者的引用情况。',
+                              'fallback': '**学者卡片暂不可用：统计值必须是非负整数或 null。**'},
+    'author_unsafe_avatar': {'title': 'Author Card 头像地址不安全', 'prompt': '请展示学者资料及头像。',
+                            'fallback': '**学者卡片暂不可用：头像必须使用可访问的资源地址。**'},
+    'author_missing_reference': {'title': 'Author Card 来源缺失', 'prompt': '请介绍学者并附上来源。',
+                                'fallback': '**学者卡片暂未展示：引用缺少对应的来源记录。**'},
     'references': {'title': 'References 悬停与来源面板',
                    'prompt': '请结合论文和网页资料，说明如何理解并优化机器人策略的推理开销，并给出便于进一步阅读的来源。'},
     'file': {'title': 'File Block 正常下载',
@@ -82,6 +98,7 @@ ASSET = Path(__file__).parent / 'assets' / 'transformer-architecture.png'
 ENTITY_ASSETS = ASSET.parent / 'KnowledgeEntity'
 PAPER_CARD = json.loads((ENTITY_ASSETS / 'paper-card.json').read_text(encoding='utf-8'))
 PAPER_DETAIL = json.loads((ENTITY_ASSETS / 'paper-detail.json').read_text(encoding='utf-8'))
+AUTHOR_CARD = json.loads((ENTITY_ASSETS / 'author-card.json').read_text(encoding='utf-8'))
 FILE_DIR = ASSET.parent / 'FileBlock'
 FILE_BLOCKS = json.loads((FILE_DIR / 'blocks.json').read_text(encoding='utf-8'))
 FILE_ASSETS = {
@@ -185,7 +202,40 @@ def paper_fixture(case):
                 blocks=blocks, references=references)
 
 
+def author_fixture(case, origin):
+    # Fictional profile, explicitly identified as Mock. The ID is supplied by
+    # the same mock knowledge endpoint below, never derived from a name.
+    card = deepcopy(AUTHOR_CARD)
+    card['data']['avatar_path'] = origin + card['data']['avatar_path']
+    references = [dict(id='author_ref', type='author', title=card['title'],
+                       entity_id=card['entity_id'])]
+    if case == 'author_sparse':
+        card['title'] = card['data']['name_en']
+        card['data'] = {'name_zh': None, 'name_en': card['title'], 'avatar_path': None,
+                        'affiliations': None, 'topics': [], 'bio_zh': None,
+                        'bio_en': 'Studies machine learning and computer vision.',
+                        'metrics': {'source_work_count': 0, 'citation_count': None, 'i10_index': 0}}
+    elif case == 'author_broken_avatar':
+        card['data']['avatar_path'] = origin + '/__e2e__/assets/missing-avatar.png'
+    elif case == 'author_no_data':
+        card.pop('data')
+    elif case == 'author_invalid_data':
+        card['data']['metrics']['paper_count'] = 128
+    elif case == 'author_invalid_metrics':
+        card['data']['metrics']['citation_count'] = -1
+    elif case == 'author_unsafe_avatar':
+        card['data']['avatar_path'] = 'file:///srv/portraits/scholar.png'
+    elif case == 'author_missing_reference':
+        card['reference_ids'] = ['missing']
+    return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0,
+                schema_version=1, metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'},
+                blocks=[{'id': 'intro', 'type': 'markdown', 'content': '以下为虚构学者资料的 Mock 演示。'}, card],
+                references=references)
+
+
 def message_fixture(case='image', origin=None, session_id=None):
+    if case.startswith('author'):
+        return author_fixture(case, origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101'))
     if case == 'references':
         return references_fixture(origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101'))
     if case.startswith('file'):
@@ -276,7 +326,7 @@ def message_fixture(case='image', origin=None, session_id=None):
             '这张图描述的是原论文的编码器—解码器 Transformer；理解后再看仅编码器或仅解码器模型，会更容易分清它们保留了哪些部分。')
     if case == 'duplicate_block':
         blocks.append(deepcopy(image))
-    return {'id': 'message_' + case, 'role': 'assistant', 'status': 'done',
+    message = {'id': 'message_' + case, 'role': 'assistant', 'status': 'done',
             'created_at': 1796256000.0, 'schema_version': 1,
             'metadata': {'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'},
             'blocks': blocks,
@@ -284,6 +334,15 @@ def message_fixture(case='image', origin=None, session_id=None):
                             'url': 'https://arxiv.org/abs/1706.03762', 'entity_id': None,
                             'authors': ['Ashish Vaswani', 'Noam Shazeer'], 'year': 2017,
                             'venue': 'NeurIPS', 'doi': '10.48550/arXiv.1706.03762'}]}
+    if case == 'image':
+        message['references'][0]['abstract'] = (
+            'The Transformer models sequences with attention-based encoder and decoder stacks. '
+            'Multi-head self-attention builds contextual representations, while cross-attention '
+            'allows the decoder to retrieve information from the encoded input. Positional encodings '
+            'represent token order, and causal masking prevents access to future target tokens. '
+            'This architecture supports parallel computation during training and generates output '
+            'one token at a time during inference, without recurrent or convolutional sequence layers.')
+    return message
 
 
 def final_text_fixture(case, session_id=None):
@@ -368,6 +427,22 @@ def app_factory():
     @app.get('/__e2e__/assets/transformer-architecture.png')
     def image():
         return FileResponse(ASSET, media_type='image/png')
+
+    @app.get('/__e2e__/assets/author-avatar.svg')
+    def author_avatar():
+        return FileResponse(ENTITY_ASSETS / 'author-avatar.svg', media_type='image/svg+xml')
+
+    @app.get('/api/v1/scholars/{scholar_id}')
+    def scholar_profile(scholar_id: str):
+        if scholar_id != AUTHOR_CARD['entity_id']:
+            raise HTTPException(404)
+        return dict(scholar_id=scholar_id, **{**deepcopy(AUTHOR_CARD['data']), 'avatar_path': None})
+
+    @app.get('/api/v1/scholars/{scholar_id}/papers')
+    def scholar_papers(scholar_id: str, limit: int = 20, offset: int = 0):
+        if scholar_id != AUTHOR_CARD['entity_id']:
+            raise HTTPException(404)
+        return dict(items=[], total=0, limit=limit, offset=offset)
 
     @app.get('/__e2e__/paper-source')
     def paper_source():

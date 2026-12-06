@@ -10,7 +10,7 @@ import re
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator, model_validator
 
 from agent_contracts.citations import CITATION, citation_ids
 MessageStatus = Literal['running', 'done', 'failed', 'stopped', 'timeout', 'awaiting_input']
@@ -71,21 +71,54 @@ class PaperCard(MessageModel):
         return value
 
 
+class AuthorAffiliation(MessageModel):
+    institution: str | None = None
+    position: str | None = None
+
+
+class AuthorMetrics(MessageModel):
+    source_work_count: int | None = Field(default=None, ge=0)
+    citation_count: int | None = Field(default=None, ge=0)
+    h_index: int | None = Field(default=None, ge=0)
+    i10_index: int | None = Field(default=None, ge=0)
+
+
+class AuthorData(MessageModel):
+    name_zh: str | None = None
+    name_en: str | None = None
+    avatar_path: str | None = None
+    affiliations: list[AuthorAffiliation] | None = None
+    topics: list[str] | None = Field(default=None, max_length=3)
+    bio_zh: str | None = None
+    bio_en: str | None = None
+    metrics: AuthorMetrics | None = None
+
+    @field_validator('avatar_path')
+    @classmethod
+    def accessible_avatar(cls, value: str | None) -> str | None:
+        return ImageBlock.valid_resource_url(value) if value is not None else None
+
+
 class KnowledgeEntityBlock(MessageModel):
     id: str = Field(min_length=1, pattern=r'\S')
     type: Literal['knowledge_entity'] = 'knowledge_entity'
     entity_type: Literal['paper', 'author', 'funding', 'topic']
     entity_id: str = Field(min_length=1, pattern=r'\S')
     title: str = Field(min_length=1, pattern=r'\S')
-    data: PaperCard | None = None
+    data: PaperCard | AuthorData | None = None
     reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
 
-    @model_validator(mode='after')
-    def supported_data(self) -> KnowledgeEntityBlock:
-        # Reserve the entity discriminator, without inventing future data models.
-        if self.entity_type != 'paper' and self.data is not None:
-            raise ValueError('structured data is currently defined only for paper entities')
-        return self
+    @field_validator('data', mode='before')
+    @classmethod
+    def supported_data(cls, value: Any, info: ValidationInfo) -> PaperCard | AuthorData | None:
+        if value is None:
+            return None
+        # Select by entity_type before parsing: even empty objects must use the
+        # correct strict model, never whichever union branch happens to accept.
+        model = {'paper': PaperCard, 'author': AuthorData}.get(info.data.get('entity_type'))
+        if model is None:
+            raise ValueError('structured data is defined only for paper and author entities')
+        return model.model_validate(value)
 
 
 MIME_TYPE_PATTERN = r'^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$'

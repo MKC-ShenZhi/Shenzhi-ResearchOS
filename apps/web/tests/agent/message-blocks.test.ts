@@ -7,6 +7,8 @@ import {
 import { initialPaperAgentState, paperAgentReducer } from "../../features/papers/[id]/paper-agent";
 import { messageEvents, messageFixture, type MockMessageEvent } from "./message-fixtures";
 import { filePresentation } from "../../features/agent-chat/components/blocks/file-presentation";
+import { authorPresentation } from "../../features/agent-chat/components/blocks/entities/author-presentation";
+import { scholarHref } from "../../lib/navigation/scholar";
 
 function apply(state: AgentMessageState, event: MockMessageEvent): AgentMessageState {
   const parsed = parseAgentMessageEvent({ ...event, data: JSON.stringify(event.data) });
@@ -119,7 +121,7 @@ test("paper cards validate strict nested fields, optional data and references", 
     { data: { authors: [""] } }, { data: { year: "2025" } }, { data: { year: true } },
     { data: { year: 9999 } }, { data: { year: 999 } }, { data: { venue: " " } },
     { data: { url: "https://example.org" } }, { data: { abstract: 42 } },
-    { reference_ids: ["missing"] }, { entity_type: "author", data: {} },
+    { reference_ids: ["missing"] }, { entity_type: "author", data: { authors: ["Paper author"] } },
   ]) assert.throws(() => parseAgentMessage({ ...message, blocks: [{ ...card, ...updates }] }), AgentMessageProtocolError);
 });
 
@@ -132,6 +134,72 @@ test("paper cards assemble through ordinary whole-block events", () => {
   state = apply(state, { id: "3", event: "message_end", data: { message: { ...message, blocks: [card] } } });
   assert.deepEqual(state.message?.blocks, [card]);
   assert.equal(state.protocolError, null);
+});
+
+test("author strict data keeps nulls, zeros and opaque IDs through whole events and snapshots", () => {
+  const message = messageFixture();
+  const card = { id: "author", type: "knowledge_entity" as const, entity_type: "author" as const,
+    entity_id: "scholar:opaque/%2F?x=1", title: "林知远", reference_ids: ["r2"],
+    data: { name_zh: "林知远", name_en: "Zhi-Yuan Lin", avatar_path: "/portraits/a.png",
+      affiliations: [{ institution: "第一机构", position: null }, { institution: "第二机构" }],
+      topics: ["机器学习"], bio_zh: null, bio_en: "Biography",
+      metrics: { source_work_count: 0, citation_count: null, h_index: 31 } } };
+  const snapshot = { ...message, blocks: [card] };
+  assert.deepEqual(parseAgentMessage(snapshot), snapshot);
+  for (const data of [undefined, null, {}]) {
+    assert.deepEqual(parseAgentMessage({ ...message, blocks: [{ ...card, data }] }).blocks, [{ ...card, data }]);
+  }
+  let state = apply(initialMessageState(), messageEvents()[0]);
+  state = apply(state, { id: "1", event: "reference_upsert", data: { message_id: message.id, reference: message.references[0] } });
+  state = apply(state, { id: "2", event: "block_start", data: { message_id: message.id, block: card } });
+  const invalid = apply(state, { id: "3", event: "block_delta", data: { message_id: message.id, block_id: card.id, delta: "bad" } });
+  assert.equal(invalid.protocolError, "Text delta requires a Markdown block");
+  state = apply(state, { id: "4", event: "block_end", data: { message_id: message.id, block_id: card.id } });
+  state = apply(state, { id: "5", event: "message_end", data: { message: snapshot } });
+  assert.deepEqual(state.message, snapshot);
+  assert.deepEqual(reconcileMessage(initialMessageState(), snapshot).message, snapshot);
+  assert.equal(scholarHref(card.entity_id), "/knowledge/scholars/scholar%3Aopaque%2F%252F%3Fx%3D1");
+});
+
+test("invalid known author fields cannot bypass validation through another entity or unknown block", () => {
+  const card = { id: "a", type: "knowledge_entity", entity_type: "author", entity_id: "scholar:opaque", title: "Scholar" };
+  const invalidData = [
+    { authors: ["Paper"] }, { name_en: 42 }, { affiliations: ["University"] },
+    { affiliations: [{ institution: "University", unknown: 1 }] }, { metrics: { paper_count: 1 } },
+    { topics: ["A", "B", "C", "D"] }, { topics: [42] },
+    ...["source_work_count", "citation_count", "h_index", "i10_index"].flatMap((key) =>
+      [-1, 1.5, true, "12"].map((value) => ({ metrics: { [key]: value } }))),
+    ...["", "file:///srv/a.png", "C:\\a.png", "javascript:alert(1)", "//example.org/a.png",
+      "https://user:pass@example.org/a.png"].map((avatar_path) => ({ avatar_path })),
+  ];
+  for (const data of invalidData) {
+    const invalid = { ...card, data };
+    assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [invalid] }), AgentMessageProtocolError);
+    assert.throws(() => parseAgentMessageEvent({ event: "block_start", data: JSON.stringify({ message_id: "m", block: invalid }) }), AgentMessageProtocolError);
+  }
+  for (const entity_type of ["paper", "funding", "topic"]) {
+    assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [{ ...card, entity_type, data: { name_en: "Scholar" } }] }), AgentMessageProtocolError);
+  }
+});
+
+test("author presentation selects bilingual fields, first affiliation and valid metrics without placeholders", () => {
+  const view = authorPresentation("林知远", { name_zh: "林知远", name_en: "Zhi-Yuan Lin",
+    affiliations: [{ institution: "第一机构", position: "教授" }, { institution: "第二机构" }],
+    topics: ["A", "B", "C"], bio_zh: "中文简介", bio_en: "English biography",
+    metrics: { source_work_count: 0, citation_count: null, h_index: 31, i10_index: 8420 } });
+  assert.equal(view.secondaryName, "Zhi-Yuan Lin");
+  assert.equal(view.affiliation, "第一机构 · 教授");
+  assert.equal(view.bio, "中文简介");
+  assert.deepEqual(view.topics, ["A", "B", "C"]);
+  assert.deepEqual(view.metrics.map(({ label, value }) => [label, value]), [["收录作品", "0"], ["H 指数", "31"], ["i10 指数", "8,420"]]);
+  const sparse = authorPresentation("Scholar", { name_en: "Scholar", bio_zh: " ", bio_en: "English", metrics: { citation_count: null } });
+  assert.equal(sparse.secondaryName, null);
+  assert.equal(sparse.affiliation, "");
+  assert.equal(sparse.bio, "English");
+  assert.deepEqual(sparse.metrics, []);
+  assert.deepEqual(sparse.topics, []);
+  assert.equal(authorPresentation("Scholar").bio, null);
+  assert.equal(authorPresentation("Scholar", { affiliations: [{}, { institution: "Second" }] }).affiliation, "");
 });
 
 test("malformed snapshots and duplicate IDs are rejected; unknown blocks stay opaque", () => {

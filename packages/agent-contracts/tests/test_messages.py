@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_contracts import AIMessage, ExecutionReportWire, PlatformEventWire, validate_history
-from agent_contracts.messages import FileBlock, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
+from agent_contracts.messages import AuthorData, FileBlock, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
 
 
 def message(**overrides):
@@ -95,6 +95,41 @@ def test_paper_card_optional_data_and_roundtrip():
         with pytest.raises(ValidationError):
             message(blocks=[block])
     assert KnowledgeEntityBlock(**base).data is None
+
+
+def test_author_data_selection_nulls_zero_and_roundtrip():
+    base = dict(id='author', entity_type='author', entity_id='scholar:opaque/%2F?x=1', title='林知远')
+    for data in (None, {}, {'name_zh': '林知远', 'name_en': 'Zhi-Yuan Lin',
+                           'avatar_path': '/api/v1/knowledge/scholar-avatar?path=portrait.png',
+                           'affiliations': [{'institution': '第一机构', 'position': None}, {'position': '教授'}],
+                           'topics': ['A', 'B', 'C'], 'bio_zh': None, 'bio_en': 'Biography',
+                           'metrics': {'source_work_count': 0, 'citation_count': None, 'h_index': 31}}):
+        block = KnowledgeEntityBlock(**base, data=data, reference_ids=['r1'])
+        assert data is None or isinstance(block.data, AuthorData)
+        original = message(blocks=[block], references=[Reference(id='r1', type='author', title='学者')])
+        assert AIMessage.model_validate_json(original.model_dump_json()) == original
+    assert KnowledgeEntityBlock(**base).data is None
+
+
+@pytest.mark.parametrize('data', [
+    {'authors': ['Paper author']}, {'name_zh': 12}, {'affiliations': ['University']},
+    {'affiliations': [{'institution': 'University', 'department': 'Unknown'}]},
+    {'metrics': {'paper_count': 10}}, {'topics': ['A', 'B', 'C', 'D']}, {'topics': [12]},
+    *({'metrics': {key: value}} for key in ('source_work_count', 'citation_count', 'h_index', 'i10_index')
+      for value in (-1, 1.5, True, '12')),
+    *({'avatar_path': url} for url in ('', 'file:///srv/a.png', 'C:\\a.png', 'javascript:alert(1)',
+                                     '//example.org/a.png', 'https://user:pass@example.org/a.png')),
+])
+def test_invalid_author_data_rejected(data):
+    with pytest.raises(ValidationError):
+        KnowledgeEntityBlock(id='a', entity_type='author', entity_id='scholar:opaque', title='Scholar', data=data)
+
+
+def test_entity_data_cannot_cross_entity_types():
+    for kind, data in [('paper', {'name_en': 'Scholar'}), ('funding', {}), ('topic', {}),
+                       ('author', PaperCard()), ('paper', AuthorData())]:
+        with pytest.raises(ValidationError):
+            KnowledgeEntityBlock(id='entity', entity_type=kind, entity_id='opaque', title='Entity', data=data)
 
 
 @pytest.mark.parametrize('updates', [
