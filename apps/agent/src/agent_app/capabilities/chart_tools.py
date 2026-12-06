@@ -173,22 +173,25 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
         target_dir = Path(workspace_root) / IMAGE_DIR
         target_dir.mkdir(parents=True, exist_ok=True)
         cached: list[dict[str, str]] = []
-        for item in images[:limit]:
+        for item in images:
+            if len(cached) >= limit:
+                break
             saved = await asyncio.to_thread(
                 _cache_image, target_dir, item, session_id, transport)
             if saved:
                 cached.append(saved)
         if not cached:
-            # 渠道有响应但拿不到图（当前 Exa /search 不返回图片字段，只抽文本）：
-            # 这是**能力不可用**而不是查询错误——如实声明，让技能退回 draw_chart。
+            note = (
+                '当前图片检索渠道没有返回任何候选图片链接。可换关键词重试，或改用 draw_chart 自行渲图。'
+                if not images else
+                f'检索到 {len(images)} 张候选图片，但源站下载均被拒绝或格式不受支持（如 403/非图片响应）。可换关键词重试，或改用 draw_chart 自行渲图。'
+            )
             return ToolOutput(
                 content=json.dumps({
                     'provider': 'Exa',
                     'images': [],
                     'unavailable': 'image_search',
-                    'note': '当前图片检索渠道没有返回任何可用图片（Exa /search 只抽文本内容，'
-                            '不提供图片链接）。改用 draw_chart 用来源里的数字自行渲图，'
-                            '或不要配图。',
+                    'note': note,
                 }, ensure_ascii=False))
         return json.dumps({
             'provider': 'Exa',
@@ -209,7 +212,10 @@ def _cache_image(target_dir: Path, item: dict[str, str], session_id: str | None,
         if fetched is None:
             return None
         data, extension = fetched
-        name = f'image-{uuid.uuid4().hex[:12]}.{extension}'
+        ext = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}.get(
+            extension, extension.split('/')[-1]
+        )
+        name = f'image-{uuid.uuid4().hex[:12]}.{ext}'
         (target_dir / name).write_bytes(data)
         url = _asset_url(session_id, name)
         caption = item.get('title') or urlparse(item['imageUrl']).netloc

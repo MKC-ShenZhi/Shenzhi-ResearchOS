@@ -24,8 +24,11 @@ from tests.unit.test_agent import FakeProvider
 
 SKILL_DIR = Path(__file__).resolve().parents[2] / 'skills' / 'deep-research'
 REQUIRED_TOOLS = {
-    'paper_search', 'paper_detail', 'citation_graph', 'read_paper',
-    'web_search', 'fetch_url', 'ask_user',
+    'paper_search', 'paper_detail', 'citation_graph',
+    'scholar_search', 'scholar_detail', 'scholar_papers',
+    'topic_search', 'topic_detail', 'topic_papers',
+    'funding_search', 'funding_papers',
+    'read_paper', 'web_search', 'fetch_url', 'ask_user',
 }
 WORKSPACE_TOOLS = {'read_file', 'write_file', 'edit_file', 'run_command'}
 OWNER_ID = '00000000-0000-4000-8000-000000000031'

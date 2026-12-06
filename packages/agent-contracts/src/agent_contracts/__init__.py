@@ -4,9 +4,14 @@ from .budgets import BudgetLimits, UsageReport
 from .events import PlatformEvent
 from .messages import AIMessage, MarkdownBlock, MessageMetadata, Reference
 from .knowledge import (
+    KnowledgeFundingSearchResponseWire, KnowledgeFundingWire,
     KnowledgeGraphEdgeWire, KnowledgeGraphNodeWire, KnowledgeGraphQueryWire,
     KnowledgePaperDetailWire, KnowledgePaperGraphWire, KnowledgePaperResultWire,
-    KnowledgeProvenanceWire, KnowledgeSearchRequestWire, KnowledgeSearchResponseWire,
+    KnowledgeProvenanceWire, KnowledgeScholarAffiliationWire, KnowledgeScholarMetricsWire,
+    KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
+    KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
+    KnowledgeSearchResponseWire, KnowledgeTopicPapersResponseWire,
+    KnowledgeTopicSearchResponseWire, KnowledgeTopicWire,
 )
 from .runs import ExecutionReport, RunRecord, RunRequest, RunStatus
 from .tasks import TaskRecord, TaskStatus, TaskSubmission
@@ -29,10 +34,15 @@ __all__ = [
     'BudgetLimitsWire', 'ExecutionReportWire', 'PlatformEventWire', 'RunRecordWire',
     'TaskRecordWire', 'TaskRunsResponseWire', 'TaskSubmissionWire', 'UsageReportWire', 'EventIngestWire',
     'ReportIngestWire', 'WorkerHeartbeatRequestWire', 'WorkerHeartbeatResponseWire',
+    'KnowledgeFundingSearchResponseWire', 'KnowledgeFundingWire',
     'KnowledgeGraphEdgeWire', 'KnowledgeGraphNodeWire', 'KnowledgeGraphQueryWire',
     'KnowledgePaperDetailWire',
     'KnowledgePaperGraphWire', 'KnowledgePaperResultWire', 'KnowledgeProvenanceWire',
+    'KnowledgeScholarAffiliationWire', 'KnowledgeScholarMetricsWire',
+    'KnowledgeScholarPapersResponseWire', 'KnowledgeScholarProfileWire',
+    'KnowledgeScholarSearchResponseWire',
     'KnowledgeSearchRequestWire', 'KnowledgeSearchResponseWire',
+    'KnowledgeTopicPapersResponseWire', 'KnowledgeTopicSearchResponseWire', 'KnowledgeTopicWire',
     'AgentConfigWire', 'AgentSkillConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
     'OwnerQueryWire', 'RunEventsQueryWire', 'SessionFileReadRequestWire',
     'SessionFileReadResponseWire', 'WorkspaceClaimCommitResponseWire',

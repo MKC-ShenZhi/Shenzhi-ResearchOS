@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -82,3 +82,89 @@ class KnowledgePaperGraphWire(WireModel):
     nodes: list[KnowledgeGraphNodeWire] = Field(default_factory=list)
     edges: list[KnowledgeGraphEdgeWire] = Field(default_factory=list)
     provenance: KnowledgeProvenanceWire
+
+
+class KnowledgeScholarAffiliationWire(WireModel):
+    institution: str | None = None
+    position: str | None = None
+
+
+class KnowledgeScholarMetricsWire(WireModel):
+    source_work_count: int | None = Field(default=None, ge=0)
+    citation_count: int | None = Field(default=None, ge=0)
+    h_index: int | None = Field(default=None, ge=0)
+    i10_index: int | None = Field(default=None, ge=0)
+
+
+class KnowledgeScholarProfileWire(WireModel):
+    scholar_id: str = Field(min_length=1)
+    name_zh: str | None = None
+    name_en: str | None = None
+    avatar_path: str | None = None
+    affiliations: list[KnowledgeScholarAffiliationWire] | None = None
+    topics: list[str] = Field(default_factory=list)
+    bio_zh: str | None = None
+    bio_en: str | None = None
+    metrics: KnowledgeScholarMetricsWire | None = None
+
+
+class KnowledgeScholarSearchResponseWire(WireModel):
+    items: list[KnowledgeScholarProfileWire] = Field(default_factory=list)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    has_more: bool = False
+
+
+class KnowledgeScholarPapersResponseWire(WireModel):
+    items: list[KnowledgePaperDetailWire] = Field(default_factory=list)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    has_more: bool = False
+
+
+class KnowledgeTopicWire(WireModel):
+    id: str = Field(min_length=1)
+    name_zh: str | None = None
+    name_en: str | None = None
+    taxonomy: Literal['openalex', 'curated']
+    level: Literal['domain', 'field', 'subfield', 'topic'] | None = None
+    description_zh: str | None = None
+    description_en: str | None = None
+    image_path: str | None = None
+    matching_enabled: bool | None = None
+    paper_count: int = Field(ge=0)
+
+
+class KnowledgeTopicSearchResponseWire(WireModel):
+    items: list[KnowledgeTopicWire] = Field(default_factory=list)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    has_more: bool = False
+
+
+class KnowledgeTopicPapersResponseWire(WireModel):
+    items: list[KnowledgePaperResultWire] = Field(default_factory=list)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    has_more: bool = False
+
+
+class KnowledgeFundingWire(WireModel):
+    funding_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    funding_type: str | None = None
+    program_category: str | None = None
+    navigation_categories: list[str] | None = None
+    paper_count: int | None = Field(default=None, ge=0)
+
+
+class KnowledgeFundingSearchResponseWire(WireModel):
+    items: list[KnowledgeFundingWire] = Field(default_factory=list)
+    limit: int = Field(ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    total: int | None = Field(default=None, ge=0)
+    has_more: bool = False

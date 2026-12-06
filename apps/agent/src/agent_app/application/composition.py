@@ -183,9 +183,10 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
         *sections,
     )
     if fast:
-        extra_sections += ('''当前是「智能搜索」快速模式：目标是在 1–2 分钟内给出准确、有引用的直接回答。
-- 学术问题用 paper_search 从 1–3 个不同角度检索（中文问题同时用英文标准术语查）；非学术时效信息用 web_search。
+        extra_sections += ('''当前是「智能搜索」快速模式：目标是在 1 分钟内、控制在 2–6 次工具调用内给出准确、有引用的直接回答。
+- 查论文用 paper_search（1–2 次不同角度检索）；查学者用 scholar_search（优先传纯英文名如 "Fei-Fei Li"，避免中英混拼），命中后调 scholar_detail / scholar_papers 即停；查主题用 topic_search（传简洁核心词），命中后调 topic_detail / topic_papers 即停；查基金/国自然项目用 funding_search / funding_papers，1–2 次内无结果即如实说明。
 - 只有回答依赖具体数字、实验结果或方法细节时，才用 read_paper 读 1–2 篇核心论文的相关页（用 page_from/page_to 定位章节）。
+- 非学术时效信息用 web_search；若返回未配置或连续失败，立即停止重试，切勿反复调用 web_search。
 - 不写 report.md 等工作区文件，答案直接写在回复里。
 - 回答结构：第一段直接回答问题 → 3–6 条要点（每条承重主张带 [[cite:r1]] 等引用标记）→ 代表论文（标题、年份、venue，一句话贡献）。末尾按消息输出格式单独提交 references JSON，只列正文实际引用的来源，不自行生成编号或参考文献列表。
 - 来源依据当前工具结果或会话历史中已获取的真实资料，不凭记忆补充论文或数字；证据不足就直说。paper_id 等内部标识只放在来源 JSON 的 entity_id 中，不写进正文。

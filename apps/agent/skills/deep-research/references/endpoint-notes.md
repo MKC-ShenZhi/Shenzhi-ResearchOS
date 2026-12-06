@@ -21,6 +21,23 @@
 - 图谱可能以主题关系为主，CITES 边稀少。`citations_available: false` 表示这次结果没有 CITES 边；不要对同一论文反复重试。改用 `paper_search` 找后续、批评与相关主题，必要时换其他代表性种子。`topics` 可帮助改写查询。
 - 邻域条目只有简要标识与标题时，不足以支撑论文细节；先用 `paper_detail` 或 `read_paper` 核对。
 
+## `scholar_search` / `scholar_detail` / `scholar_papers`
+
+- `scholar_search` 输入 `query`（姓名、机构或研究方向），可选 `limit`（1–20）和 `offset`；返回 `results`、`sparse`、`has_more`、`total`。列表条目中 `bio_zh`/`bio_en` 截断、`topics` 最多保留 3 个；`scholar_id` 来自知识底座稳定标识，不可按姓名臆测构造。
+- `scholar_detail` 输入 `scholar_id`，返回完整档案（`name_zh`、`name_en`、`avatar_path`、`affiliations`、`topics`、`bio_zh`、`bio_en`、`metrics`）。`metrics` 中 `source_work_count`、`citation_count`、`h_index`、`i10_index` 为非负整数或 `null`，真实 `0` 与 `null` 不可混淆。
+- `scholar_papers` 输入 `scholar_id` 与可选 `limit`、`offset`，返回学者关联论文列表（含 `paper_id`、标题、截断摘要、年份、venue、DOI 及 `citation_count`）；需要论文全文或完整摘要时再用 `paper_detail` 或 `read_paper`。
+
+## `topic_search` / `topic_detail` / `topic_papers`
+
+- `topic_search` 输入 `query`（中英文名称、描述或分类关键词），返回具体 `topic` 节点列表（`id`、`name_zh`、`name_en`、`taxonomy`、`level`、截断描述、`image_path`、`matching_enabled`、`paper_count`）；不包含 Domain/Field/Subfield 上级节点。
+- `topic_detail` 输入 `topic_id`，返回完整主题详情。当 `matching_enabled: false` 时表示该主题尚未启用论文匹配，不得将 `paper_count: 0` 解释为实际没有相关论文。
+- `topic_papers` 输入 `topic_id` 与可选 `limit`、`offset`，返回该主题的关联论文列表。
+
+## `funding_search` / `funding_papers`
+
+- `funding_search` 输入 `query`（基金名称、批准号或资助机构关键词），返回 `funding_id`、`name`、`funding_type`、`program_category`、`navigation_categories`、`paper_count`（可能为 `null`；真实 `0` 保留，缺失不转为 `0`）。不得编造资助金额、项目周期或负责人等未返回字段。
+- `funding_papers` 输入 `funding`（基金名称或编号）与可选 `limit`（1–20），返回关联论文列表。
+
 ## 全文与公开网络
 
 - `read_paper` 接受 `paper_id` 或 `url`；PDF 返回 `pdf: true`、带 `--- p.N ---` 的文本和页数/截断信息。可用 `page_from`、`page_to` 续读；`pdf: false` 是网页正文，按页面级证据处理。

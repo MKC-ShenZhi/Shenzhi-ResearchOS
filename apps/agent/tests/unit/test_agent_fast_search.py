@@ -26,9 +26,9 @@ class FastSearchRuntimeTests(unittest.TestCase):
                           'draw_chart', 'image_search'} & names)
         self.assertNotIn('available_skills', runtime.system)
         self.assertIn('智能搜索」快速模式', runtime.system)
-        self.assertIn('本轮工具调用预算：20 次', runtime.system)
+        self.assertIn('本轮工具调用预算：8 次', runtime.system)
         self.assertEqual(runtime.deadline_s, 300)
-        self.assertEqual(runtime.max_tool_calls, 20)
+        self.assertEqual(runtime.max_tool_calls, 8)
         default = service.build_run_runtime(owner='u1')
         self.assertEqual(set(default.registry.tools), names)
 
@@ -69,7 +69,7 @@ class FastSearchRuntimeTests(unittest.TestCase):
 
     def test_mode_budgets(self):
         self.assertEqual(run_deadline_s('fast'), 300)
-        self.assertEqual(tool_call_budget('fast'), 20)
+        self.assertEqual(tool_call_budget('fast'), 8)
         for mode in ('deep', 'idea', 'doubt'):
             with self.subTest(mode=mode):
                 self.assertEqual(run_deadline_s(mode), 1800)

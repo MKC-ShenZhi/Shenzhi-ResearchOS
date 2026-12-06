@@ -8,8 +8,12 @@ from urllib.parse import quote
 
 import httpx
 from agent_contracts import (
-    KnowledgeGraphQueryWire, KnowledgePaperDetailWire, KnowledgePaperGraphWire,
-    KnowledgeSearchRequestWire, KnowledgeSearchResponseWire,
+    KnowledgeFundingSearchResponseWire, KnowledgeGraphQueryWire,
+    KnowledgePaperDetailWire, KnowledgePaperGraphWire,
+    KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
+    KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
+    KnowledgeSearchResponseWire, KnowledgeTopicPapersResponseWire,
+    KnowledgeTopicSearchResponseWire, KnowledgeTopicWire,
 )
 
 from agent_app.errors import BusinessError
@@ -67,6 +71,77 @@ class BackendKnowledgeClient:
             params=query.model_dump(mode='json'),
         )
         return KnowledgePaperGraphWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def search_scholars(self, query: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        result = await self._request(
+            'GET', '/internal/knowledge/scholars/search',
+            params={'q': query, 'limit': limit, 'offset': offset},
+        )
+        return KnowledgeScholarSearchResponseWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def get_scholar(self, scholar_id: str) -> dict[str, Any]:
+        result = await self._request(
+            'GET', f'/internal/knowledge/scholars/{quote(scholar_id, safe="")}',
+        )
+        return KnowledgeScholarProfileWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def get_scholar_papers(self, scholar_id: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        result = await self._request(
+            'GET', '/internal/knowledge/scholar-papers',
+            params={'scholarId': scholar_id, 'limit': limit, 'offset': offset},
+        )
+        return KnowledgeScholarPapersResponseWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def search_topics(self, query: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        result = await self._request(
+            'GET', '/internal/knowledge/topics/search',
+            params={'q': query, 'limit': limit, 'offset': offset},
+        )
+        return KnowledgeTopicSearchResponseWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def get_topic(self, topic_id: str) -> dict[str, Any]:
+        result = await self._request(
+            'GET', f'/internal/knowledge/topics/{quote(topic_id, safe="")}',
+        )
+        return KnowledgeTopicWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def get_topic_papers(self, topic_id: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        safe_id = quote(topic_id, safe='')
+        result = await self._request(
+            'GET', f'/internal/knowledge/topics/{safe_id}/papers',
+            params={'limit': limit, 'offset': offset},
+        )
+        return KnowledgeTopicPapersResponseWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def search_fundings(self, query: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
+        result = await self._request(
+            'GET', '/internal/knowledge/fundings/search',
+            params={'q': query, 'limit': limit, 'offset': offset},
+        )
+        return KnowledgeFundingSearchResponseWire.model_validate(result).model_dump(
+            mode='json', by_alias=True,
+        )
+
+    async def search_by_funding(self, funding: str, *, top_k: int = 10) -> dict[str, Any]:
+        result = await self._request(
+            'GET', '/internal/knowledge/funding-papers',
+            params={'funding': funding, 'topK': top_k},
+        )
+        return KnowledgeSearchResponseWire.model_validate(result).model_dump(
             mode='json', by_alias=True,
         )
 
