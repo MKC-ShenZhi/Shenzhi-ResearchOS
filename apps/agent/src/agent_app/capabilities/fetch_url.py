@@ -15,8 +15,9 @@ from pydantic import BaseModel
 from agent_app.errors import BusinessError
 from agent_app.integrations.public_web.fetch import fetch_public
 from agent_app.integrations.public_web.security import BlockedUrlError
-from agent_app.capabilities.html import html_text
+from agent_app.capabilities.html import html_metadata, html_text
 from agent_app.execution.tools import Tool, ToolOutput, tool
+from agent_app.capabilities.reference_adapters import document_references
 
 MAX_BYTES = 6_000_000
 MAX_TEXT_CHARS = 7000
@@ -33,7 +34,7 @@ def fetch_url_tool(*, transport: httpx.BaseTransport | None = None) -> Tool:
 
     @tool(name='fetch_url',
           description='抓取一个公开网页并返回其正文文本（已去掉脚本/样式/导航）。',
-          params=FetchUrlArgs, timeout_s=90.0,
+          params=FetchUrlArgs, timeout_s=90.0, reference_adapter=document_references,
           snippet='抓取单个网页并返回正文文本')
     async def fetch_url(args: FetchUrlArgs) -> str | ToolOutput:
         max_chars = max(500, min(args.max_chars or MAX_TEXT_CHARS, MAX_TEXT_CHARS))
@@ -80,4 +81,6 @@ def _fetch_url_sync(args: FetchUrlArgs, max_chars: int,
         'truncated': bool(len(text) > max_chars),
         'text': clipped,
     }
+    if 'html' in content_type or not content_type:
+        payload.update(html_metadata(raw))
     return json.dumps(payload, ensure_ascii=False)

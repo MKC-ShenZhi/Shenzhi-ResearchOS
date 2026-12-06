@@ -1,18 +1,21 @@
-"""Message schema v1: only Markdown and independently registered references.
+"""Message schema v1: typed content blocks and independently registered references.
 
 Presentation messages are separate from the provider's tool-call transcript.
 Add future block models to ContentBlock; transport envelopes stay unchanged.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import re
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qsl, urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
-CITATION = re.compile(r'\[\[cite:([^\[\]\r\n]*)\]\]')
+from agent_contracts.citations import CITATION, citation_ids
 MessageStatus = Literal['running', 'done', 'failed', 'stopped', 'timeout', 'awaiting_input']
 ReferenceType = Literal['paper', 'author', 'institution', 'webpage', 'dataset', 'funding']
+_http_url = TypeAdapter(AnyHttpUrl)
 
 
 class MessageModel(BaseModel):
@@ -25,7 +28,108 @@ class MarkdownBlock(MessageModel):
     content: str = ''
 
 
-ContentBlock = Annotated[MarkdownBlock, Field(discriminator='type')]
+class ImageBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['image'] = 'image'
+    url: str = Field(min_length=1)
+    alt: str | None = None
+    caption: str | None = None
+    reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
+
+    @field_validator('url')
+    @classmethod
+    def valid_resource_url(cls, value: str) -> str:
+        # Root-relative assets are used by Agent workspace downloads. Never fetch
+        # the URL during validation; type/availability is checked by the browser.
+        if '\\' in value or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError('invalid image resource URL')
+        try:
+            parts = urlsplit(value)
+            if value.startswith('/') and not value.startswith('//') and not parts.netloc:
+                return value
+            if (parts.scheme in {'http', 'https'} and parts.hostname and not parts.username
+                    and not parts.password and (parts.port is None or parts.port > 0)):
+                _http_url.validate_python(value)
+                return value
+        except ValueError:
+            pass
+        raise ValueError('image URL must be HTTP(S) or a root-relative resource path')
+
+
+class PaperCard(MessageModel):
+    """Paper-only optional presentation data; IDs and links stay on the block/Web."""
+    authors: list[Annotated[str, Field(min_length=1, pattern=r'\S')]] | None = None
+    year: int | None = Field(default=None, ge=1000)
+    venue: str | None = Field(default=None, min_length=1, pattern=r'\S')
+    abstract: str | None = None
+
+    @field_validator('year')
+    @classmethod
+    def publication_year(cls, value: int | None) -> int | None:
+        if value is not None and value > datetime.now(timezone.utc).year + 1:
+            raise ValueError('publication year cannot exceed next year')
+        return value
+
+
+class KnowledgeEntityBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['knowledge_entity'] = 'knowledge_entity'
+    entity_type: Literal['paper', 'author', 'funding', 'topic']
+    entity_id: str = Field(min_length=1, pattern=r'\S')
+    title: str = Field(min_length=1, pattern=r'\S')
+    data: PaperCard | None = None
+    reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
+
+    @model_validator(mode='after')
+    def supported_data(self) -> KnowledgeEntityBlock:
+        # Reserve the entity discriminator, without inventing future data models.
+        if self.entity_type != 'paper' and self.data is not None:
+            raise ValueError('structured data is currently defined only for paper entities')
+        return self
+
+
+MIME_TYPE_PATTERN = r'^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$'
+
+
+class FileBlock(MessageModel):
+    id: str = Field(min_length=1, pattern=r'\S')
+    type: Literal['file'] = 'file'
+    filename: str = Field(min_length=1, pattern=r'\S')
+    url: str = Field(min_length=1)
+    mime_type: str = Field(pattern=MIME_TYPE_PATTERN)
+
+    @field_validator('filename')
+    @classmethod
+    def filename_only(cls, value: str) -> str:
+        if value in {'.', '..'} or any(c in '/\\' or ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError('filename must be a name, not a local path')
+        return value
+
+    @field_validator('url')
+    @classmethod
+    def authenticated_file_url(cls, value: str) -> str:
+        # This is the existing owner-checked Backend download route. Do not
+        # accept arbitrary external URLs and imply they have passed permission checks.
+        if value.count('?') != 1 or '\\' in value or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError('invalid file access URL')
+        parts = urlsplit(value)
+        if (parts.scheme or parts.netloc or parts.fragment
+                or not re.fullmatch(r'/api/v2/agent/session/[A-Za-z0-9_-]+/file', parts.path)):
+            raise ValueError('file URL must use the authenticated session file endpoint')
+        pairs = parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)
+        query = dict(pairs)
+        if (len(query) != len(pairs) or not {'path'} <= query.keys() <= {'path', 'download'}
+                or query.get('download', 'false') not in {'true', 'false'}):
+            raise ValueError('invalid file access query')
+        path = query['path']
+        if (not path or '\\' in path or ':' in path
+                or any(ord(c) < 32 or ord(c) == 127 for c in path)
+                or any(segment in {'', '.', '..'} for segment in path.split('/'))):
+            raise ValueError('file path must stay relative to the session workspace')
+        return value
+
+
+ContentBlock = Annotated[MarkdownBlock | ImageBlock | KnowledgeEntityBlock | FileBlock, Field(discriminator='type')]
 
 
 class Reference(MessageModel):
@@ -38,6 +142,13 @@ class Reference(MessageModel):
     year: int | None = None
     venue: str | None = None
     doi: str | None = None
+    abstract: str | None = None
+
+    @model_validator(mode='after')
+    def abstract_source_type(self) -> Reference:
+        if self.abstract is not None and self.type not in {'paper', 'webpage'}:
+            raise ValueError('abstract is supported only for paper and webpage references')
+        return self
 
 
 class MessageMetadata(MessageModel):
@@ -62,9 +173,13 @@ class AIMessage(MessageMetadata):
         references = {ref.id for ref in self.references}
         for block in self.blocks:
             if isinstance(block, MarkdownBlock):
-                missing = set(CITATION.findall(block.content)) - references
+                missing = set(citation_ids(block.content)) - references
                 if missing:
                     raise ValueError(f'unresolved citations: {sorted(missing)}')
+            elif isinstance(block, (ImageBlock, KnowledgeEntityBlock)):
+                missing = set(block.reference_ids or []) - references
+                if missing:
+                    raise ValueError(f'unresolved {block.type} references: {sorted(missing)}')
         return self
 
 

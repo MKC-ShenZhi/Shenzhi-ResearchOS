@@ -188,8 +188,8 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
 - 只有回答依赖具体数字、实验结果或方法细节时，才用 read_paper 读 1–2 篇核心论文的相关页（用 page_from/page_to 定位章节）。
 - 非学术时效信息用 web_search；若返回未配置或连续失败，立即停止重试，切勿反复调用 web_search。
 - 不写 report.md 等工作区文件，答案直接写在回复里。
-- 回答结构：第一段直接回答问题 → 3–6 条要点（每条承重主张带 [[cite:r1]] 等引用标记）→ 代表论文（标题、年份、venue，一句话贡献）。末尾按消息输出格式单独提交 references JSON，只列正文实际引用的来源，不自行生成编号或参考文献列表。
-- 来源依据当前工具结果或会话历史中已获取的真实资料，不凭记忆补充论文或数字；证据不足就直说。paper_id 等内部标识只放在来源 JSON 的 entity_id 中，不写进正文。
+- 回答结构：第一段直接回答问题 → 3–6 条要点（每条承重主张引用资料已有的 citation_id）→ 代表论文（标题、年份、venue，一句话贡献）。只输出 Markdown 正文，不生成 references JSON、编号或参考文献列表。
+- 来源依据当前或历史工具结果中已注册的真实资料，不凭记忆补充论文或数字；证据不足就直说。程序保存论文元数据，正文只通过 [[cite:已有ID]] 关联实际采用的来源，不直接展示内部标识。
 - 如果问题明显需要系统性综述，先给出简要回答，并在结尾建议用户切换到深度模式。''',)
     system = lambda specs: compose_agent_system(specs, extra_sections=extra_sections)
     ask_user = overrides.pop('ask_user', not fast)

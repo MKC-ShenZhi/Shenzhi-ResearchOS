@@ -4,6 +4,7 @@ import unittest
 
 from agent_app.execution.message_stream import MessageStream
 from agent_app.execution.model_output import ModelOutput, MAX_REFERENCE_CHARS
+from agent_app.execution.references import source_reference
 
 
 def output(body, records):
@@ -58,11 +59,9 @@ class ModelOutputTests(unittest.TestCase):
 
     def test_first_citation_order_unused_sources_and_system_ids(self):
         stream = MessageStream(lambda *_: None, model='fake')
-        stream.append(output('先 B [[cite:b]]，再 A [[cite:a]]，再 B [[cite:b]]', [
-            {'id': 'a', 'type': 'paper', 'title': 'A'},
-            {'id': 'unused', 'type': 'paper', 'title': 'Not cited'},
-            {'id': 'b', 'type': 'paper', 'title': 'B'},
-        ]))
+        a, unused, b = [source_reference(type='paper', title=title) for title in ('A', 'Not cited', 'B')]
+        stream.register_candidates([a, unused, b])
+        stream.append(f'先 B [[cite:{b.id}]]，再 A [[cite:{a.id}]]，再 B [[cite:{b.id}]]')
         message = stream.finish('done', duration_ms=1)
         self.assertEqual([ref.title for ref in message.references], ['B', 'A'])
         self.assertTrue(all(ref.id.startswith('ref_') for ref in message.references))
@@ -81,9 +80,9 @@ class ModelOutputTests(unittest.TestCase):
         stream = MessageStream(lambda *_: None, model='fake')
         for key in ('first', 'second'):
             stream.begin_response()
-            stream.append(output(f'正文 [[cite:{key}]]', [
-                {'id': key, 'type': 'paper', 'title': 'Same', 'doi': '10.1/same'},
-            ]))
+            source = source_reference(type='paper', title='Same', doi='10.1/same')
+            stream.register_candidates([source])
+            stream.append(f'正文 [[cite:{source.id}]]')
             stream.end_block()
         message = stream.finish('done', duration_ms=1)
         self.assertEqual(len(message.references), 1)

@@ -36,8 +36,8 @@ def make_message(*, identifier='msg_fixture', status='done'):
         ],
         'references': [
             {'id': 'r2', 'type': 'paper', 'title': '测试论文', 'url': None, 'entity_id': 'paper:1',
-             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture'},
-            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part'},
+             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture', 'abstract': '论文摘要，保持原始字段。'},
+            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part', 'abstract': '网页摘要。'},
         ],
     }
 
@@ -373,3 +373,50 @@ class MessageExportTests(unittest.TestCase):
         self.assertNotIn('duplicate legacy', rendered)
         self.assertIn('old format', rendered)
         self.assertIn('&lt;user&gt;', rendered)
+
+
+class ImageMessageValidationTests(unittest.TestCase):
+    def test_backend_copy_preserves_full_image_payload(self):
+        message = make_message()
+        image = {'id': 'figure', 'type': 'image', 'url': '/api/v2/agent/assets/session/images/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        message['blocks'].append(image)
+        self.assertEqual(copy_message(message), message)
+
+    def test_backend_rejects_invalid_image_fields_duplicates_and_unresolved_references(self):
+        image = {'id': 'figure', 'type': 'image', 'url': 'https://example.test/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        for updates in ({'url': 'javascript:alert(1)'}, {'url': '//example.test/a.png'},
+                        {'alt': 12}, {'reference_ids': ['missing']}, {'id': '   '}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**make_message(), 'blocks': [{**image, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**make_message(), 'blocks': [image, image]})
+
+
+class KnowledgeEntityValidationTests(unittest.TestCase):
+    def test_backend_shared_contract_preserves_paper_card(self):
+        card = {'id': 'paper', 'type': 'knowledge_entity', 'entity_type': 'paper',
+                'entity_id': 'paper:opaque/%2F?x=1', 'title': 'Paper',
+                'data': {'authors': ['Author'], 'year': 2025, 'venue': 'CoRL', 'abstract': 'Summary'},
+                'reference_ids': ['r2']}
+        message = {**make_message(), 'blocks': [card]}
+        self.assertEqual(copy_message(message), message)
+        for updates in ({'entity_id': 3}, {'title': ' '}, {'data': {'unknown': 1}},
+                        {'data': {'year': 9999}}, {'reference_ids': ['missing']}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**card, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**message, 'blocks': [card, card]})
+
+
+class FileBlockValidationTests(unittest.TestCase):
+    def test_shared_file_contract_preserves_fields_and_rejects_unsafe_payloads(self):
+        block = {'id': 'file', 'type': 'file', 'filename': '研究笔记.csv', 'mime_type': 'text/csv',
+                 'url': '/api/v2/agent/session/ses_example/file?path=notes.csv&download=true'}
+        message = {**make_message(), 'blocks': [block]}
+        self.assertEqual(copy_message(message), message)
+        for changes in ({'url': 'file:///srv/secret'}, {'url': 'https://example.org/file.csv'},
+                        {'mime_type': 'csv'}, {'filename': '../notes.csv'}, {'size': 123}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**block, **changes}]})

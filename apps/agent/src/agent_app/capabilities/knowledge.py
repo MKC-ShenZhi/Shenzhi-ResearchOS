@@ -7,8 +7,9 @@ from typing import Any
 from pydantic import BaseModel
 
 from agent_app.errors import BusinessError
-from agent_app.execution.tools import Tool, tool
+from agent_app.execution.tools import Tool, ToolOutput, tool
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
+from agent_app.capabilities.reference_adapters import paper_search_references, paper_detail_references
 
 ABSTRACT_CHARS = 300
 MAX_SEARCH_LIMIT = 20
@@ -155,8 +156,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='paper_search',
           description='检索 CS/AI 论文知识库，可按年份、venue 和关键词过滤；换角度检索扩大覆盖。',
-          params=SearchArgs, timeout_s=90.0)
-    async def paper_search(args: SearchArgs) -> str:
+          params=SearchArgs, timeout_s=90.0, reference_adapter=paper_search_references)
+    async def paper_search(args: SearchArgs) -> ToolOutput:
         payload: dict[str, Any] = {
             'query': args.query, 'topK': max(1, min(args.limit, MAX_SEARCH_LIMIT)),
         }
@@ -179,12 +180,15 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             results.pop()
             output['omitted'] = output.get('omitted', 0) + 1
             serialized = json.dumps(output, ensure_ascii=False)
-        return serialized
+        # Keep model-visible briefs/budget unchanged; complete source abstracts
+        # travel through the existing ToolOutput metadata, not an extra lookup.
+        return paper_search_references(serialized, abstracts={item.get('id'): item.get('abstract')
+                                                              for item in response.get('results', [])})
 
     @tool(name='paper_detail',
           description='按 paper_id 获取论文完整摘要、作者、DOI 和 PDF 地址。',
-          params=PaperArgs, timeout_s=90.0)
-    async def paper_detail(args: PaperArgs) -> str:
+          params=PaperArgs, timeout_s=90.0, reference_adapter=paper_detail_references)
+    async def paper_detail(args: PaperArgs) -> ToolOutput:
         try:
             detail = await knowledge.get_paper(args.paper_id)
         except Exception as exc:
@@ -192,7 +196,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
         payload = brief(vars(detail))
         payload.update({key: getattr(detail, key, None) for key in
                         ('doi', 'pdf_url', 'citation_count', 'reference_count')})
-        return json.dumps(payload, ensure_ascii=False)
+        return paper_detail_references(json.dumps(payload, ensure_ascii=False),
+                                       abstracts={args.paper_id: getattr(detail, 'abstract', None)})
 
     @tool(name='citation_graph',
           description='返回论文引用邻域与主题标签；若没有 CITES 边，改用 paper_search 追后续工作。',

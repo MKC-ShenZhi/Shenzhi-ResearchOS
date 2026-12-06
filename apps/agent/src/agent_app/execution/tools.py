@@ -53,14 +53,17 @@ class ToolSpec:
     # 交付类工具：预算/时间撞墙后的交付窗口内仍然可用（把已有证据写成交付物）。
     # 取证类工具在窗口内被收起，否则模型会一遍遍重复被拒的调用，已收集的证据永远交不出去。
     delivery: bool = False
+    # Pure output adaptation, also used to recover references from old tool history.
+    reference_adapter: Callable[[str], ToolOutput] | None = field(default=None, compare=False, repr=False)
 
 
 def _spec(name: str, description: str, params: type[BaseModel] | None, timeout_s: float,
           snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-          execution_mode: str | None = None, delivery: bool = False) -> ToolSpec:
+          execution_mode: str | None = None, delivery: bool = False,
+          reference_adapter: Callable[[str], ToolOutput] | None = None) -> ToolSpec:
     schema = params.model_json_schema() if params is not None else {'type': 'object', 'properties': {}}
     return ToolSpec(name, description, schema, timeout_s, params, snippet, prompt_guidelines,
-                    execution_mode, delivery)
+                    execution_mode, delivery, reference_adapter)
 
 
 class Tool(Protocol):
@@ -76,9 +79,10 @@ class FunctionTool:
     def __init__(self, name: str, description: str, func: Callable,
                  params: type[BaseModel] | None = None, *, timeout_s: float = 180.0,
                  snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-                 execution_mode: str | None = None, delivery: bool = False):
+                 execution_mode: str | None = None, delivery: bool = False,
+                 reference_adapter: Callable[[str], ToolOutput] | None = None):
         self.spec = _spec(name, description, params, timeout_s, snippet, prompt_guidelines,
-                          execution_mode, delivery)
+                          execution_mode, delivery, reference_adapter)
         self._func = func
 
     async def execute(self, call: ToolCall, args: Any) -> str | ToolOutput:
@@ -92,13 +96,14 @@ class FunctionTool:
 
 def tool(*, name: str, description: str, params: type[BaseModel] | None = None,
          timeout_s: float = 180.0, snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-         execution_mode: str | None = None, delivery: bool = False) -> Callable[[Callable], FunctionTool]:
+         execution_mode: str | None = None, delivery: bool = False,
+         reference_adapter: Callable[[str], ToolOutput] | None = None) -> Callable[[Callable], FunctionTool]:
     """装饰器：把 async 函数定义为基座 Tool；snippet/prompt_guidelines 进系统提示。"""
 
     def register(func: Callable) -> FunctionTool:
         return FunctionTool(name, description, func, params, timeout_s=timeout_s,
                             snippet=snippet, prompt_guidelines=prompt_guidelines,
-                            execution_mode=execution_mode, delivery=delivery)
+                            execution_mode=execution_mode, delivery=delivery, reference_adapter=reference_adapter)
 
     return register
 
@@ -135,6 +140,11 @@ class PreparedCall:
 
 
 class ToolRegistry:
+    def adapt_references(self, name: str, content: str) -> ToolOutput:
+        target = self.tools.get(name)
+        adapter = getattr(target.spec, 'reference_adapter', None) if target else None
+        return adapter(content) if adapter else ToolOutput(content=content)
+
     def __init__(self, tools: Iterable[Tool], *, latent: Iterable[str] = ()):
         """latent：注册但未启用的工具名（不出现在 wire 与系统提示），由工具结果的
         added_tool_names 按需启用（pi addedToolNames 语义）。"""
@@ -215,6 +225,11 @@ class ToolRegistry:
             return ToolResult(call.call_id, call.name, exc.message, is_error=True)
         except Exception as exc:
             return ToolResult(call.call_id, call.name, f'工具执行失败: {exc}', is_error=True)
+        if isinstance(output, str):
+            try:
+                output = self.adapt_references(call.name, output)
+            except (ValueError, TypeError, AttributeError) as exc:
+                return ToolResult(call.call_id, call.name, f'工具来源适配失败: {exc}', is_error=True)
         if isinstance(output, ToolOutput):
             try:
                 references = tuple(Reference.model_validate(ref) for ref in output.references)

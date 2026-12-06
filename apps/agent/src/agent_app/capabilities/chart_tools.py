@@ -192,17 +192,19 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
             if saved:
                 cached.append(saved)
         if not cached:
-            note = (
-                '当前图片检索渠道没有返回任何候选图片链接。可换关键词重试，或改用 draw_chart 自行渲图。'
-                if not images else
-                f'检索到 {len(images)} 张候选图片，但源站下载均被拒绝或格式不受支持（如 403/非图片响应）。可换关键词重试，或改用 draw_chart 自行渲图。'
-            )
+            # Keep missing search links distinct from download/cache failures.
             return ToolOutput(
                 content=json.dumps({
                     'provider': 'Exa',
+                    'query': args.query,
                     'images': [],
+                    'markdown': '',
                     'unavailable': 'image_search',
-                    'note': note,
+                    'reason': 'image_download_or_cache_failed' if images else 'no_image_links',
+                    'candidate_count': len(images),
+                    'note': ('Exa 返回了图片链接，但尝试的图片均未能下载并缓存。'
+                             if images else '本次 Exa 搜索结果没有可用图片链接。')
+                            + '可根据已有证据使用 draw_chart 绘图，或不配图。',
                 }, ensure_ascii=False))
         image_blocks: list[ImageBlock] = []
         refs: list[Reference] = []

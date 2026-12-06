@@ -5,11 +5,20 @@ import type { AgentMessage } from "../../../clients/backend/agent-message";
 import { BlockRenderer } from "./block-renderer";
 import { ReferencesRenderer } from "./references-renderer";
 import { citationTargets, citedReferenceIds, messageTime, MESSAGE_STATUS } from "./message-presentation";
+import { ReferenceWorkspace, useReferenceWorkspace } from "./reference-workspace";
 
-export function MessageRenderer({ message, activeBlockId = null, isStreaming = false, appearance = "card" }: {
+type MessageRendererProps = {
   message: AgentMessage; activeBlockId?: string | null; isStreaming?: boolean;
   appearance?: "card" | "document";
-}) {
+};
+
+export function MessageRenderer(props: MessageRendererProps) {
+  const workspace = useReferenceWorkspace();
+  return workspace ? <MessageContent {...props} />
+    : <ReferenceWorkspace mode="overlay" className="block min-w-0"><MessageContent {...props} /></ReferenceWorkspace>;
+}
+
+function MessageContent({ message, activeBlockId = null, isStreaming = false, appearance = "card" }: MessageRendererProps) {
   const anchorPrefix = `agent-message-${useId().replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const time = messageTime(message.created_at);
   const { citations, references } = useMemo(() => {
@@ -31,7 +40,7 @@ export function MessageRenderer({ message, activeBlockId = null, isStreaming = f
           citations={citations}
           isStreaming={isStreaming && message.status === "running" && activeBlockId === block.id} />)}
       </div>
-      <ReferencesRenderer references={references} anchorPrefix={anchorPrefix} citations={citations} />
+      <ReferencesRenderer references={references} messageId={message.id} citations={citations} />
     </article>
   );
 }

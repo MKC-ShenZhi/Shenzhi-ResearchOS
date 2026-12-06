@@ -1,10 +1,13 @@
 /** Markdown AST extension: citations are links, never rewritten inside code/math. */
+import type { Reference } from "../../../clients/backend/agent-message";
+
 export interface CitationTarget {
   id: string;
   number: number;
   href: string;
   title: string;
   pending?: boolean;
+  reference?: Reference;
 }
 
 interface MarkdownNode {

@@ -29,6 +29,7 @@ import { UserPrompt } from "./components/user-prompt";
 import { quotedPromptParts, withQuote } from "./quoted-prompt";
 import { StreamdownRenderer } from "./components/streamdown-renderer";
 import { MessageRenderer } from "./components/message-renderer";
+import { ReferenceWorkspace } from "./components/reference-workspace";
 import { MessageActions } from "./components/message-actions";
 import { MessageCopyButton } from "./components/message-copy-button";
 import { SelectionQuoteAction, type QuoteDraft } from "./components/selection-quote-action";
@@ -669,7 +670,7 @@ export function ShenzhiAiPage() {
 
 
   return <AppShell>
-    <div className="app-workspace-height flex min-h-0">
+    <ReferenceWorkspace key={sessionId} className="app-workspace-height">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-6">
           <h1 className="max-w-[45%] truncate text-base font-semibold">{sessionTitle}</h1>
@@ -856,7 +857,7 @@ export function ShenzhiAiPage() {
           </div>
         </div>
       </div>
-    </div>
+    </ReferenceWorkspace>
     <ReportDialog
       open={openReport !== null}
       onClose={() => setOpenReport(null)}

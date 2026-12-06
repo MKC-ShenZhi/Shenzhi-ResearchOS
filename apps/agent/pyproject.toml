@@ -30,6 +30,8 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-m 'not integration'"
+markers = ["integration: opt-in tests that call real external APIs (select with -m integration)"]
 
 [tool.uv.sources]
 agent-contracts = { path = "../../packages/agent-contracts", editable = true }

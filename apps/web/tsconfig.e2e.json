@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": [
+    "next-env.d.ts", "**/*.ts", "**/*.tsx",
+    ".next-e2e-agent-message-blocks/types/**/*.ts",
+    ".next-e2e-agent-message-blocks/dev/types/**/*.ts"
+  ],
+  "exclude": ["node_modules", ".next"]
+}

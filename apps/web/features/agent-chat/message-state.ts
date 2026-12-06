@@ -58,6 +58,9 @@ export function applyMessageEvent(state: AgentMessageState, event: AgentMessageE
     }
     case "block_delta": {
       if (state.activeBlockId !== event.data.block_id) return invalid("Delta does not target the open block");
+      if (!message.blocks.some((block) => block.id === event.data.block_id && isMarkdownBlock(block))) {
+        return invalid("Text delta requires a Markdown block");
+      }
       return { ...next, message: { ...message, blocks: message.blocks.map((block) =>
         block.id === event.data.block_id && isMarkdownBlock(block)
           ? { ...block, content: block.content + event.data.delta } : block) } };

@@ -20,7 +20,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
-from agent_contracts.messages import AIMessage
+from agent_contracts.messages import AIMessage, Reference
 from agent_app.execution.message_stream import MessageStream, OUTPUT_INSTRUCTIONS
 from agent_app.errors import BusinessError
 from agent_app.application.policies import MAX_EXECUTION_TURNS
@@ -100,6 +100,7 @@ class _RunState:
         self.modified_files: list[str] = []
         self.presentation: MessageStream | None = None
         self.presentation_snapshot: AIMessage | None = None
+        self.reference_candidates: list[Reference] = []
 
     def event(self, turn: int, name: str, data: dict) -> AgentEvent:
         self.seq += 1
@@ -276,6 +277,7 @@ class AgentRuntime:
         state.seq = checkpoint.event_seq
         if checkpoint.presentation is not None:
             state.presentation_snapshot = AIMessage.model_validate(checkpoint.presentation)
+        state.reference_candidates = [Reference.model_validate(item) for item in checkpoint.reference_candidates]
         state.turn = checkpoint.turn
         state.messages = checkpoint.decoded_messages()
         # pi agent-loop:71-77/128-134：续跑前校验 transcript 形状，违规直接报错——
@@ -335,8 +337,10 @@ class AgentRuntime:
         state.presentation = MessageStream(
             lambda name, data: emit(state.turn, name, data), model=self.model,
             snapshot=state.presentation_snapshot,
+            candidates=state.reference_candidates,
         )
         state.presentation.start()
+        self._restore_reference_sources(state)
         logger.info('agent.run.start run_id=%s model=%s resumed=%s tools=%s',
                     state.run_id, self.model, resumed, list(self.registry.enabled))
         started = time.monotonic()
@@ -493,7 +497,8 @@ class AgentRuntime:
             pinned_chars=state.pinned_chars,
             executed_tools=state.executed_tools,
             presentation=state.presentation.snapshot().model_dump(mode='json'),
-            event_seq=state.seq)
+            event_seq=state.seq,
+            reference_candidates=[ref.model_dump(mode='json') for ref in state.presentation.sources.references.values()])
 
     async def _run_turn(self, state: _RunState, emit: Callable, stop_requested: Callable,
                         pending_steering: Callable[[], list[UserMessage]]) -> StopReason | None:
@@ -800,15 +805,36 @@ class AgentRuntime:
 
     def _record_tool_result(self, state: _RunState, emit: Callable, call: ToolCall,
                             result: ToolResult, duration_ms: int) -> None:
+        references = (state.presentation.register_candidates(result.references)
+                      if not result.is_error else ())
+        content = state.presentation.sources.bind(result.content, result.references) if references else result.content
         state.messages.append(ToolResultMessage(result.call_id, result.name,
-                                                result.content, result.is_error, result.pinned,
-                                                result.references))
+                                                content, result.is_error, result.pinned,
+                                                references))
         if not result.is_error and result.blocks and state.presentation is not None:
             for block in result.blocks:
                 state.presentation.emit_block(block, references=result.references)
         emit(state.turn, TOOL_END, {'tool_call_id': result.call_id, 'name': result.name,
                                     'is_error': result.is_error, 'duration_ms': duration_ms,
                                     'summary': result.content[:200]})
+
+    def _restore_reference_sources(self, state: _RunState) -> None:
+        """Recover trusted tool evidence, without extra tool/model calls."""
+        for index, message in enumerate(state.messages):
+            if not isinstance(message, ToolResultMessage) or message.is_error:
+                continue
+            content, sources = message.content, message.references
+            if not sources:
+                try:
+                    adapted = self.registry.adapt_references(message.name, content)
+                    content, sources = adapted.content, adapted.references
+                except (ValueError, TypeError, AttributeError):
+                    continue  # Incomplete legacy tool text remains readable.
+            references = state.presentation.register_candidates(sources)
+            if references:
+                state.messages[index] = ToolResultMessage(
+                    message.call_id, message.name, state.presentation.sources.bind(content, sources),
+                    message.is_error, message.pinned, references)
 
     @staticmethod
     def _finalize_terminal(state: _RunState, output: Any) -> StopReason:
