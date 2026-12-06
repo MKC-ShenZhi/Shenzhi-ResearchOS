@@ -10,8 +10,7 @@ from .knowledge import (
     KnowledgeProvenanceWire, KnowledgeScholarAffiliationWire, KnowledgeScholarMetricsWire,
     KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
     KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
-    KnowledgeSearchResponseWire, KnowledgeTopicPapersResponseWire,
-    KnowledgeTopicSearchResponseWire, KnowledgeTopicWire,
+    KnowledgeSearchResponseWire,
 )
 from .runs import ExecutionReport, RunRecord, RunRequest, RunStatus
 from .tasks import TaskRecord, TaskStatus, TaskSubmission
@@ -42,7 +41,6 @@ __all__ = [
     'KnowledgeScholarPapersResponseWire', 'KnowledgeScholarProfileWire',
     'KnowledgeScholarSearchResponseWire',
     'KnowledgeSearchRequestWire', 'KnowledgeSearchResponseWire',
-    'KnowledgeTopicPapersResponseWire', 'KnowledgeTopicSearchResponseWire', 'KnowledgeTopicWire',
     'AgentConfigWire', 'AgentSkillConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
     'OwnerQueryWire', 'RunEventsQueryWire', 'SessionFileReadRequestWire',
     'SessionFileReadResponseWire', 'WorkspaceClaimCommitResponseWire',

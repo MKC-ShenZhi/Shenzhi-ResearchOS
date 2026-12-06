@@ -14,11 +14,9 @@ from starlette.concurrency import run_in_threadpool
 from agent_contracts import (
     KnowledgeFundingSearchResponseWire, KnowledgeFundingWire,
     KnowledgeGraphQueryWire, KnowledgePaperDetailWire, KnowledgePaperGraphWire,
-    KnowledgePaperResultWire, KnowledgeScholarPapersResponseWire,
-    KnowledgeScholarProfileWire, KnowledgeScholarSearchResponseWire,
-    KnowledgeSearchRequestWire, KnowledgeSearchResponseWire,
-    KnowledgeTopicPapersResponseWire, KnowledgeTopicSearchResponseWire,
-    KnowledgeTopicWire, validate_history,
+    KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
+    KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
+    KnowledgeSearchResponseWire, validate_history,
 )
 from agent_contracts.canonical import digest
 from agent_contracts.v2 import V2
@@ -46,7 +44,6 @@ from app.services.uploads.parser import parse_document
 from app.schemas.knowledge import (
     FundingSearchRequest, KnowledgeSearchRequest, ScholarProfile, ScholarSearchRequest,
 )
-from app.schemas.topic import OpenAlexTopic
 from app.api.agent_control import V2Route
 
 router = APIRouter(prefix='/api/v2/agent', tags=['agent'])
@@ -274,101 +271,6 @@ async def agent_knowledge_scholar(scholar_id: str):
 
     profile = await knowledge_service.get_scholar_profile(scholar_id)
     return _project_scholar_wire(profile)
-
-
-def _project_topic_wire(topic: OpenAlexTopic) -> dict:
-    """Project OpenAlexTopic strictly to J's TopicData-aligned wire fields."""
-    return KnowledgeTopicWire.model_validate({
-        'id': topic.id,
-        'name_zh': topic.name_zh.strip() or None if topic.name_zh else None,
-        'name_en': topic.name_en.strip() or None if topic.name_en else None,
-        'taxonomy': 'openalex',
-        'level': 'topic',
-        'description_zh': topic.description_zh.strip() or None if topic.description_zh else None,
-        'description_en': topic.description_en.strip() or None if topic.description_en else None,
-        'image_path': topic.image_path,
-        'matching_enabled': topic.enabled,
-        'paper_count': topic.paper_count,
-    }).model_dump(mode='json', by_alias=True)
-
-
-@router.get('/internal/knowledge/topics/search',
-            dependencies=[Depends(require_agent_service)])
-async def agent_knowledge_topics_search(
-    q: str = Query(..., min_length=1, max_length=200),
-    limit: int = Query(default=10, ge=1, le=50),
-    offset: int = Query(default=0, ge=0),
-):
-    from app.services.topics.openalex import openalex_topics
-
-    catalog = await openalex_topics.list_topics()
-    needle = q.strip().casefold()
-    tokens = [tok for tok in needle.split() if tok]
-    scored: list[tuple[tuple[int, int, int], dict]] = []
-    for item in catalog.items:
-        name_text = ' '.join(part for part in (item.name_zh, item.name_en) if part).casefold()
-        full_text = ' '.join(
-            part for part in (
-                item.id, item.name_zh, item.name_en,
-                item.description_zh, item.description_en, item.category_name,
-            )
-            if part
-        ).casefold()
-        if not tokens:
-            continue
-        hits = sum(1 for tok in tokens if tok in full_text)
-        if hits == 0:
-            continue
-        all_match = 1 if hits == len(tokens) else 0
-        if len(tokens) > 1 and not all_match and hits * 2 < len(tokens):
-            continue
-        exact_name = 1 if (needle in name_text or any(tok in name_text for tok in tokens)) else 0
-        scored.append(((all_match, hits, exact_name), _project_topic_wire(item)))
-    scored.sort(key=lambda pair: pair[0], reverse=True)
-    matched = [wire for _, wire in scored]
-    total = len(matched)
-    page_items = matched[offset:offset + limit]
-    return KnowledgeTopicSearchResponseWire.model_validate({
-        'items': page_items,
-        'limit': limit,
-        'offset': offset,
-        'total': total,
-        'has_more': offset + len(page_items) < total,
-    }).model_dump(mode='json', by_alias=True)
-
-
-@router.get('/internal/knowledge/topics/{topic_id}/papers',
-            dependencies=[Depends(require_agent_service)])
-async def agent_knowledge_topic_papers(
-    topic_id: str,
-    limit: int = Query(default=10, ge=1, le=50),
-    offset: int = Query(default=0, ge=0),
-):
-    from app.services.topics.openalex import openalex_topics
-
-    page = await openalex_topics.papers(topic_id, limit=limit, offset=offset)
-    items = [
-        KnowledgePaperResultWire.model_validate(
-            item.model_dump(mode='json', by_alias=True, exclude={'topics'}),
-        ).model_dump(mode='json', by_alias=True)
-        for item in page.results
-    ]
-    return KnowledgeTopicPapersResponseWire.model_validate({
-        'items': items,
-        'limit': page.limit,
-        'offset': page.offset,
-        'total': page.total,
-        'has_more': page.offset + len(items) < page.total,
-    }).model_dump(mode='json', by_alias=True)
-
-
-@router.get('/internal/knowledge/topics/{topic_id}',
-            dependencies=[Depends(require_agent_service)])
-async def agent_knowledge_topic(topic_id: str):
-    from app.services.topics.openalex import openalex_topics
-
-    topic = await openalex_topics.get_topic(topic_id)
-    return _project_topic_wire(topic)
 
 
 def _project_funding_wire(item) -> dict:

@@ -377,3 +377,24 @@ class ImageAndFileBlockAssemblyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.message.references[0].url, 'https://example.test/fig')
         self.assertTrue(any(e.name == 'reference_upsert' for e in events))
         self.assertEqual(replay(events), result.message)
+
+    def test_snapshot_resume_supports_image_and_file_blocks(self):
+        from agent_contracts.messages import FileBlock, ImageBlock, MarkdownBlock
+
+        ref = source_reference(type='webpage', title='Source Page', url='https://example.test/fig')
+        snapshot = AIMessage(
+            id='msg_resume',
+            created_at=1.0,
+            blocks=[
+                MarkdownBlock(id='b_md', content='正文'),
+                ImageBlock(id='b_img', url='/api/v2/agent/assets/s1/images/a.png', reference_ids=[ref.id]),
+                FileBlock(id='b_file', filename='report.md',
+                          url='/api/v2/agent/session/s1/file?path=report.md&download=true',
+                          mime_type='text/markdown'),
+            ],
+            references=[ref],
+        )
+        stream = MessageStream(lambda *_: None, model='fake', snapshot=snapshot)
+        finished = stream.finish('done', duration_ms=10)
+        self.assertEqual(len(finished.blocks), 3)
+        self.assertEqual(finished.references, [ref])

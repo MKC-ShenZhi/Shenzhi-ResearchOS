@@ -48,7 +48,7 @@ class MessageStream:
         self._parts: list[str] = []
         self._scanner = CitationScanner()
         self._output = ModelOutput()
-        self._used = dict.fromkeys(key for block in self.blocks for key in citation_ids(block.content))
+        self._used = dict.fromkeys(self._block_reference_ids())
         self._invalid_citations: set[str] = set()
         self._reference_errors: set[str] = set()
         self.last_text = ''
@@ -86,14 +86,16 @@ class MessageStream:
         existing_ids = {item.id for item in self.blocks}
         if block.id in existing_ids:
             block = block.model_copy(update={'id': f'block_{uuid.uuid4().hex}'})
+        remapped: dict[str, str] = {}
         for source in references:
             reference, changed = self.sources.upsert(source)
+            remapped[source.id] = reference.id
             if changed and reference.id in self._used:
                 self._emit('reference_upsert', message_id=self.message.id, reference=reference)
         if isinstance(block, (ImageBlock, KnowledgeEntityBlock)) and block.reference_ids:
             resolved_ids: list[str] = []
             for raw_id in block.reference_ids:
-                resolved = self.sources.resolve(raw_id)
+                resolved = self.sources.resolve(remapped.get(raw_id, raw_id))
                 if resolved is None:
                     continue
                 if resolved.id not in self._used:

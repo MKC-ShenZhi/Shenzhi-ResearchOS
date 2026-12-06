@@ -1,6 +1,6 @@
 # Agent 知识底座工具（Knowledge Tools）
 
-本文档记录 Agent 能力层中面向科研实体（论文、学者、主题、基金）的 `shared` 共享工具设计与字段契约，供后续接入前端对话流结构化卡片（`KnowledgeEntityBlock`）及持续演进时同步维护。
+本文档记录 Agent 能力层中面向科研实体（论文、学者、基金）的 `shared` 共享工具设计与字段契约，供后续接入前端对话流结构化卡片（`KnowledgeEntityBlock`）及持续演进时同步维护。
 
 ## 架构约定
 
@@ -53,42 +53,13 @@ Tool 返回及 Wire 契约仅投影以下对齐字段，不透传 `paper_count`�
 
 ---
 
-### 3. Topic（研究主题）
+### 3. Funding（科研资助 / 基金）
 
 #### Tool 清单与内部桥接
 
 | Tool 名称 | Backend 内部接口 | 对应 Backend Service |
 | --- | --- | --- |
-| `topic_search` | `GET /internal/knowledge/topics/search` | `openalex_topics.list_topics`（按关键词过滤具体 `topic` 节点） |
-| `topic_detail` | `GET /internal/knowledge/topics/{topic_id}` | `openalex_topics.get_topic` |
-| `topic_papers` | `GET /internal/knowledge/topics/{topic_id}/papers` | `openalex_topics.papers` |
-
-#### 字段对齐（与前端 `KnowledgeEntityBlock(entity_type='topic')` / `TopicData` 一致）
-
-只返回具体 `level='topic'` 节点（不返回 Domain / Field / Subfield 上级目录节点），且剔除 `occurrenceId`、`branch`、`parentId`、`sourceId`、`subjectQuery`、`nodeKind`、`parentIds`、`depth` 等内部分类或检索辅助字段：
-
-| 字段 | 类型 | 说明与对齐规则 |
-| --- | --- | --- |
-| `id` | `string` | 知识底座稳定 `topic_id`（对应前端 `entity_id`） |
-| `name_zh` | `string \| null` | 主题中文名称（卡片 `title` 优先 `name_zh`，缺失取 `name_en`） |
-| `name_en` | `string \| null` | 主题英文名称 |
-| `taxonomy` | `'openalex' \| 'curated'` | 主题分类体系（仅按知识底座返回提供，不从 ID 推断） |
-| `level` | `'domain' \| 'field' \| 'subfield' \| 'topic' \| null` | 保留知识底座原始值（当前 OpenAlex 目录均为 `'topic'`） |
-| `description_zh` | `string \| null` | 中文主题描述（`topic_search` 截断，`topic_detail` 完整） |
-| `description_en` | `string \| null` | 英文主题描述 |
-| `image_path` | `string \| null` | 主题图片资源路径 |
-| `matching_enabled` | `boolean \| null` | 是否启用论文匹配；为 `false` 时不将 `paper_count=0` 误解为实际无论文 |
-| `paper_count` | `integer` | 关联论文数（非负整数，保留真实 `0`） |
-
----
-
-### 4. Funding（科研资助 / 基金）
-
-#### Tool 清单与内部桥接
-
-| Tool 名称 | Backend 内部接口 | 对应 Backend Service |
-| --- | --- | --- |
-| `funding_search` | `GET /internal/knowledge/fundings/search` | `knowledge_service.search_fundings` |
+| `funding_search` | `GET /internal/knowledge/fundings/search` | 并发检索 `knowledge_service.search_nsfc_projects` 与 `search_fundings` 并合并去重 |
 | `funding_papers` | `GET /internal/knowledge/funding-papers` | `knowledge_service.search_by_funding` |
 
 #### 字段对齐（与前端 `KnowledgeEntityBlock(entity_type='funding')` / `FundingData` 一致）
@@ -97,9 +68,9 @@ Tool 返回及 Wire 契约仅投影以下对齐字段，不透传 `paper_count`�
 
 | 字段 | 类型 | 说明与对齐规则 |
 | --- | --- | --- |
-| `funding_id` | `string` | 知识底座稳定 `funding_id`（对应前端 `entity_id`） |
+| `funding_id` | `string` | 知识底座稳定 `funding_id` 或国自然 `award_number`（对应前端 `entity_id`） |
 | `name` | `string` | 基金/项目名称（对应前端 `title`） |
-| `funding_type` | `string \| null` | 基金或科研项目类型（保留原始值，不自行推断） |
+| `funding_type` | `string \| null` | 基金或科研项目类型（如 `'nsfc'`；保留原始值，不自行推断） |
 | `program_category` | `string \| null` | 项目档案分类（有数据时返回，无数据时为 `null`） |
 | `navigation_categories` | `list[string] \| null` | 导引分类列表（有数据时返回，无数据时为 `null`） |
 | `paper_count` | `integer \| null` | 关联论文数（非负整数，真实 `0` 保留，缺失时为 `null` 不得转为 `0`） |
@@ -108,4 +79,4 @@ Tool 返回及 Wire 契约仅投影以下对齐字段，不透传 `paper_count`�
 
 ## 与 `deep-research` Skill 的联动
 
-- [SKILL.md](../../apps/agent/skills/deep-research/SKILL.md) 已在 `dependencies` 中声明全部 11 个知识底座工具（`paper_*`、`citation_graph`、`scholar_*`、`topic_*`、`funding_*`），并在检索路由与工具说明中补充各实体调研规范；[endpoint-notes.md](../../apps/agent/skills/deep-research/references/endpoint-notes.md) 同步记录了各工具的返回结构与降级判断。
+- [SKILL.md](../../apps/agent/skills/deep-research/SKILL.md) 已在 `dependencies` 中声明全部 8 个知识底座工具（`paper_*`、`citation_graph`、`scholar_*`、`funding_*`），并在检索路由与工具说明中补充各实体调研规范；[endpoint-notes.md](../../apps/agent/skills/deep-research/references/endpoint-notes.md) 同步记录了各工具的返回结构与降级判断。

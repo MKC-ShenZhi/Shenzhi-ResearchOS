@@ -6,8 +6,7 @@ from pydantic import ValidationError
 from agent_contracts import (
     KnowledgeFundingSearchResponseWire, KnowledgeFundingWire,
     KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
-    KnowledgeScholarSearchResponseWire, KnowledgeTopicPapersResponseWire,
-    KnowledgeTopicSearchResponseWire, KnowledgeTopicWire,
+    KnowledgeScholarSearchResponseWire,
 )
 
 
@@ -70,55 +69,7 @@ class KnowledgeScholarContractTests(unittest.TestCase):
         self.assertEqual(papers.items[0].id, 'paper:1')
 
 
-class KnowledgeTopicAndFundingContractTests(unittest.TestCase):
-    def test_topic_wire_preserves_zero_and_rejects_extra_or_negative(self):
-        wire = KnowledgeTopicWire.model_validate({
-            'id': 'topic:1',
-            'name_zh': '大语言模型',
-            'name_en': 'Large Language Models',
-            'taxonomy': 'openalex',
-            'level': 'topic',
-            'description_zh': '描述',
-            'description_en': None,
-            'image_path': None,
-            'matching_enabled': False,
-            'paper_count': 0,
-        })
-        self.assertEqual(wire.paper_count, 0)
-        self.assertFalse(wire.matching_enabled)
-
-        search = KnowledgeTopicSearchResponseWire.model_validate({
-            'items': [wire.model_dump(mode='json')],
-            'limit': 10,
-            'offset': 0,
-            'total': 1,
-            'has_more': False,
-        })
-        self.assertEqual(len(search.items), 1)
-
-        papers = KnowledgeTopicPapersResponseWire.model_validate({
-            'items': [{'id': 'paper:1', 'title': 'T1', 'provenance': {'provider': 'knowledge-base'}}],
-            'limit': 10,
-            'offset': 0,
-            'total': 1,
-            'has_more': False,
-        })
-        self.assertEqual(papers.items[0].id, 'paper:1')
-
-        with self.assertRaises(ValidationError):
-            KnowledgeTopicWire.model_validate({
-                'id': 'topic:1',
-                'taxonomy': 'openalex',
-                'paper_count': -1,
-            })
-        with self.assertRaises(ValidationError):
-            KnowledgeTopicWire.model_validate({
-                'id': 'topic:1',
-                'taxonomy': 'openalex',
-                'paper_count': 0,
-                'occurrenceId': 'occ-1',
-            })
-
+class KnowledgeFundingContractTests(unittest.TestCase):
     def test_funding_wire_preserves_zero_vs_null_and_rejects_extra(self):
         wire = KnowledgeFundingWire.model_validate({
             'funding_id': 'fund:nsfc-1',

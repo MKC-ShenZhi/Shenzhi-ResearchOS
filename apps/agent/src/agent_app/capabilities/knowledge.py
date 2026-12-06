@@ -46,19 +46,6 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
         limit: int = 10
         offset: int = 0
 
-    class TopicSearchArgs(BaseModel):
-        query: str
-        limit: int = 10
-        offset: int = 0
-
-    class TopicArgs(BaseModel):
-        topic_id: str
-
-    class TopicPapersArgs(BaseModel):
-        topic_id: str
-        limit: int = 10
-        offset: int = 0
-
     class FundingSearchArgs(BaseModel):
         query: str
         limit: int = 10
@@ -102,25 +89,6 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             'bio_zh': bio_zh,
             'bio_en': bio_en,
             'metrics': metrics,
-        }
-
-    def _project_topic(item: dict[str, Any], *, truncate_desc: bool = False) -> dict[str, Any]:
-        desc_zh = item.get('description_zh')
-        desc_en = item.get('description_en')
-        if truncate_desc:
-            desc_zh = _truncate_text(desc_zh)
-            desc_en = _truncate_text(desc_en)
-        return {
-            'id': item.get('id'),
-            'name_zh': item.get('name_zh'),
-            'name_en': item.get('name_en'),
-            'taxonomy': item.get('taxonomy'),
-            'level': item.get('level'),
-            'description_zh': desc_zh,
-            'description_en': desc_en,
-            'image_path': item.get('image_path'),
-            'matching_enabled': item.get('matching_enabled'),
-            'paper_count': item.get('paper_count'),
         }
 
     def _project_funding(item: dict[str, Any]) -> dict[str, Any]:
@@ -273,51 +241,6 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
         }
         return _cap_results_json(output, results)
 
-    @tool(name='topic_search',
-          description='检索研究主题目录（仅返回具体 topic 节点），支持按中英文名称、描述或分类关键词查询。',
-          params=TopicSearchArgs, timeout_s=90.0)
-    async def topic_search(args: TopicSearchArgs) -> str:
-        clamped_limit = max(1, min(args.limit, MAX_SEARCH_LIMIT))
-        clamped_offset = max(0, args.offset)
-        response = await knowledge.search_topics(args.query, limit=clamped_limit, offset=clamped_offset)
-        results = [_project_topic(item, truncate_desc=True) for item in response.get('items', [])]
-        output: dict[str, Any] = {
-            'results': results,
-            'sparse': len(results) < clamped_limit,
-            'has_more': bool(response.get('has_more', False)),
-            'total': response.get('total'),
-        }
-        return _cap_results_json(output, results)
-
-    @tool(name='topic_detail',
-          description='按 topic_id 获取研究主题完整详情，包含中英文名称、taxonomy、level、完整描述、图片路径与论文数。',
-          params=TopicArgs, timeout_s=90.0)
-    async def topic_detail(args: TopicArgs) -> str:
-        try:
-            detail = await knowledge.get_topic(args.topic_id)
-        except Exception as exc:
-            raise BusinessError(20004, f'知识库无 {args.topic_id} 的主题详情；可换关键词重查') from exc
-        return json.dumps(_project_topic(detail, truncate_desc=False), ensure_ascii=False)
-
-    @tool(name='topic_papers',
-          description='按 topic_id 分页获取该研究主题下的关联论文列表。',
-          params=TopicPapersArgs, timeout_s=90.0)
-    async def topic_papers(args: TopicPapersArgs) -> str:
-        clamped_limit = max(1, min(args.limit, MAX_SEARCH_LIMIT))
-        clamped_offset = max(0, args.offset)
-        try:
-            response = await knowledge.get_topic_papers(args.topic_id, limit=clamped_limit, offset=clamped_offset)
-        except Exception as exc:
-            raise BusinessError(20004, f'获取主题 {args.topic_id} 的论文列表失败；请核实 topic_id') from exc
-        results = [brief(item) for item in response.get('items', [])]
-        output: dict[str, Any] = {
-            'topic_id': args.topic_id,
-            'results': results,
-            'has_more': bool(response.get('has_more', False)),
-            'total': response.get('total'),
-        }
-        return _cap_results_json(output, results)
-
     @tool(name='funding_search',
           description='按基金名称、批准号或资助机构关键词检索科研资助候选实体，返回稳定 funding_id 与关联论文数。',
           params=FundingSearchArgs, timeout_s=90.0)
@@ -351,6 +274,5 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
     return [
         paper_search, paper_detail, citation_graph,
         scholar_search, scholar_detail, scholar_papers,
-        topic_search, topic_detail, topic_papers,
         funding_search, funding_papers,
     ]

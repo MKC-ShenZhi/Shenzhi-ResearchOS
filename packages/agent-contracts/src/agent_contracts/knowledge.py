@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field
 
@@ -118,35 +118,6 @@ class KnowledgeScholarSearchResponseWire(WireModel):
 
 class KnowledgeScholarPapersResponseWire(WireModel):
     items: list[KnowledgePaperDetailWire] = Field(default_factory=list)
-    limit: int = Field(ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
-    total: int | None = Field(default=None, ge=0)
-    has_more: bool = False
-
-
-class KnowledgeTopicWire(WireModel):
-    id: str = Field(min_length=1)
-    name_zh: str | None = None
-    name_en: str | None = None
-    taxonomy: Literal['openalex', 'curated']
-    level: Literal['domain', 'field', 'subfield', 'topic'] | None = None
-    description_zh: str | None = None
-    description_en: str | None = None
-    image_path: str | None = None
-    matching_enabled: bool | None = None
-    paper_count: int = Field(ge=0)
-
-
-class KnowledgeTopicSearchResponseWire(WireModel):
-    items: list[KnowledgeTopicWire] = Field(default_factory=list)
-    limit: int = Field(ge=1, le=100)
-    offset: int = Field(default=0, ge=0)
-    total: int | None = Field(default=None, ge=0)
-    has_more: bool = False
-
-
-class KnowledgeTopicPapersResponseWire(WireModel):
-    items: list[KnowledgePaperResultWire] = Field(default_factory=list)
     limit: int = Field(ge=1, le=100)
     offset: int = Field(default=0, ge=0)
     total: int | None = Field(default=None, ge=0)

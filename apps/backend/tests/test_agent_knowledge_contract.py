@@ -7,18 +7,15 @@ from agent_contracts import (
     KnowledgeFundingSearchResponseWire, KnowledgePaperDetailWire,
     KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
     KnowledgeScholarSearchResponseWire, KnowledgeSearchResponseWire,
-    KnowledgeTopicPapersResponseWire, KnowledgeTopicSearchResponseWire,
-    KnowledgeTopicWire,
 )
 
 from app.main import app
 from app.schemas.knowledge import (
     FundingSearchResponse, FundingSummary, KnowledgeSearchResponse,
-    PaperBrowseResponse, PaperDetail, PaperSearchResult,
+    PaperDetail, PaperSearchResult,
     ScholarPapersPage, ScholarProfile, ScholarProfilePage,
 )
 from app.schemas.nsfc_project import ProjectList, ProjectSummary
-from app.schemas.topic import OpenAlexTopic, OpenAlexTopicListResponse
 
 
 class AgentKnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
@@ -133,65 +130,6 @@ class AgentKnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         wire = KnowledgeScholarPapersResponseWire.model_validate(resp.json())
         self.assertEqual(wire.items[0].doi, '10.1000/scholar')
         self.assertNotIn('platform_detail', resp.json()['items'][0])
-
-    def _openalex_topic(self):
-        return OpenAlexTopic.model_validate({
-            'id': 'T10001',
-            'imagePath': '/api/v1/topics/t1.png',
-            'nameZh': '图神经网络',
-            'nameEn': 'Graph Neural Networks',
-            'descriptionZh': '图结构深度学习',
-            'descriptionEn': 'Deep learning on graphs',
-            'category': 'subfield-1',
-            'category_name': 'Artificial Intelligence',
-            'subjectQuery': 'graph neural networks',
-            'paperCount': 0,
-            'enabled': False,
-        })
-
-    async def test_topic_endpoints_return_agent_wire(self):
-        topic = self._openalex_topic()
-        catalog = OpenAlexTopicListResponse(items=[topic], total=1, categories=[])
-        papers_page = PaperBrowseResponse(
-            results=[PaperSearchResult.model_validate(self.paper())],
-            total=1, limit=5, offset=0,
-        )
-        with patch.dict('os.environ', {'AGENT_SERVICE_TOKEN': 'test-knowledge-token'}), patch(
-            'app.services.topics.openalex.openalex_topics.list_topics', new=AsyncMock(return_value=catalog),
-        ), patch(
-            'app.services.topics.openalex.openalex_topics.get_topic', new=AsyncMock(return_value=topic),
-        ), patch(
-            'app.services.topics.openalex.openalex_topics.papers', new=AsyncMock(return_value=papers_page),
-        ):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-                s_resp = await client.get(
-                    '/api/v2/agent/internal/knowledge/topics/search',
-                    params={'q': 'Graph Neural 论文', 'limit': 10, 'offset': 0},
-                    headers={'Authorization': 'Bearer test-knowledge-token'},
-                )
-                d_resp = await client.get(
-                    '/api/v2/agent/internal/knowledge/topics/T10001',
-                    headers={'Authorization': 'Bearer test-knowledge-token'},
-                )
-                p_resp = await client.get(
-                    '/api/v2/agent/internal/knowledge/topics/T10001/papers',
-                    params={'limit': 5, 'offset': 0},
-                    headers={'Authorization': 'Bearer test-knowledge-token'},
-                )
-        self.assertEqual(s_resp.status_code, 200, s_resp.text)
-        s_wire = KnowledgeTopicSearchResponseWire.model_validate(s_resp.json())
-        self.assertEqual(s_wire.items[0].level, 'topic')
-        self.assertEqual(s_wire.items[0].paper_count, 0)
-        self.assertFalse(s_wire.items[0].matching_enabled)
-        self.assertNotIn('subjectQuery', s_resp.json()['items'][0])
-
-        self.assertEqual(d_resp.status_code, 200, d_resp.text)
-        d_wire = KnowledgeTopicWire.model_validate(d_resp.json())
-        self.assertEqual(d_wire.taxonomy, 'openalex')
-
-        self.assertEqual(p_resp.status_code, 200, p_resp.text)
-        p_wire = KnowledgeTopicPapersResponseWire.model_validate(p_resp.json())
-        self.assertEqual(p_wire.items[0].id, 'paper-knowledge-editing')
 
     async def test_funding_endpoints_return_agent_wire(self):
         nsfc_resp = ProjectList(

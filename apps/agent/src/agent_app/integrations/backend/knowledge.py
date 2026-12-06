@@ -12,8 +12,7 @@ from agent_contracts import (
     KnowledgePaperDetailWire, KnowledgePaperGraphWire,
     KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
     KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
-    KnowledgeSearchResponseWire, KnowledgeTopicPapersResponseWire,
-    KnowledgeTopicSearchResponseWire, KnowledgeTopicWire,
+    KnowledgeSearchResponseWire,
 )
 
 from agent_app.errors import BusinessError
@@ -97,33 +96,6 @@ class BackendKnowledgeClient:
             params={'scholarId': scholar_id, 'limit': limit, 'offset': offset},
         )
         return KnowledgeScholarPapersResponseWire.model_validate(result).model_dump(
-            mode='json', by_alias=True,
-        )
-
-    async def search_topics(self, query: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
-        result = await self._request(
-            'GET', '/internal/knowledge/topics/search',
-            params={'q': query, 'limit': limit, 'offset': offset},
-        )
-        return KnowledgeTopicSearchResponseWire.model_validate(result).model_dump(
-            mode='json', by_alias=True,
-        )
-
-    async def get_topic(self, topic_id: str) -> dict[str, Any]:
-        result = await self._request(
-            'GET', f'/internal/knowledge/topics/{quote(topic_id, safe="")}',
-        )
-        return KnowledgeTopicWire.model_validate(result).model_dump(
-            mode='json', by_alias=True,
-        )
-
-    async def get_topic_papers(self, topic_id: str, *, limit: int = 10, offset: int = 0) -> dict[str, Any]:
-        safe_id = quote(topic_id, safe='')
-        result = await self._request(
-            'GET', f'/internal/knowledge/topics/{safe_id}/papers',
-            params={'limit': limit, 'offset': offset},
-        )
-        return KnowledgeTopicPapersResponseWire.model_validate(result).model_dump(
             mode='json', by_alias=True,
         )
 

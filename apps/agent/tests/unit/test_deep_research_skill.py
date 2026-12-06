@@ -26,7 +26,6 @@ SKILL_DIR = Path(__file__).resolve().parents[2] / 'skills' / 'deep-research'
 REQUIRED_TOOLS = {
     'paper_search', 'paper_detail', 'citation_graph',
     'scholar_search', 'scholar_detail', 'scholar_papers',
-    'topic_search', 'topic_detail', 'topic_papers',
     'funding_search', 'funding_papers',
     'read_paper', 'web_search', 'fetch_url', 'ask_user',
 }

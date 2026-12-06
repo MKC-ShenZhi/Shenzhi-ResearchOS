@@ -212,7 +212,7 @@ class ScholarKnowledgeToolsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(papers_json['results'][0]['citation_count'], 7)
 
 
-class TopicFundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
+class FundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_paper_brief_filters_blank_authors_and_venue(self):
         service = FakeKnowledgeService(count=1, authors=['  ', 'Ada Lovelace', ''])
         service.results[0]['venue'] = '   '
@@ -221,80 +221,9 @@ class TopicFundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
             ToolCall('p1', 'paper_search', {}),
             search.spec.params_model(query='q', limit=1),
         )
-        row = json.loads(output)['results'][0]
+        row = json.loads(output.content)['results'][0]
         self.assertEqual(row['authors'], ['Ada Lovelace'])
         self.assertIsNone(row['venue'])
-
-    async def test_topic_tools_project_aligned_fields(self):
-        from agent_app.errors import BusinessError
-
-        class FakeTopicService:
-            async def search_topics(self, query, *, limit=10, offset=0):
-                return {
-                    'items': [{
-                        'id': 'T1',
-                        'name_zh': '主题一',
-                        'name_en': 'Topic One',
-                        'taxonomy': 'openalex',
-                        'level': 'topic',
-                        'description_zh': '描述。' * 150,
-                        'description_en': 'Desc ' * 150,
-                        'image_path': '/api/v1/topics/t1.png',
-                        'matching_enabled': False,
-                        'paper_count': 0,
-                        'occurrenceId': 'must_not_leak',
-                    }],
-                    'limit': limit, 'offset': offset, 'total': 1, 'has_more': False,
-                }
-
-            async def get_topic(self, topic_id):
-                if topic_id == 'missing':
-                    raise RuntimeError('404')
-                return {
-                    'id': topic_id, 'name_zh': '主题一', 'name_en': 'Topic One',
-                    'taxonomy': 'openalex', 'level': 'topic',
-                    'description_zh': '完整描述' * 100, 'description_en': 'Full',
-                    'image_path': None, 'matching_enabled': True, 'paper_count': 12,
-                }
-
-            async def get_topic_papers(self, topic_id, *, limit=10, offset=0):
-                return {
-                    'items': [{'id': 'paper:t1', 'title': 'TP1', 'abstract': 'abs', 'authors': ['A'],
-                               'year': 2024, 'venue': 'ICLR', 'keywords': []}],
-                    'limit': limit, 'offset': offset, 'total': 1, 'has_more': False,
-                }
-
-        tools = {item.spec.name: item for item in knowledge_tools(FakeTopicService())}
-        s_out = json.loads(await tools['topic_search'].execute(
-            ToolCall('ts1', 'topic_search', {}),
-            tools['topic_search'].spec.params_model(query='Topic', limit=10, offset=0),
-        ))
-        item = s_out['results'][0]
-        self.assertEqual(item['level'], 'topic')
-        self.assertEqual(item['paper_count'], 0)
-        self.assertFalse(item['matching_enabled'])
-        self.assertLessEqual(len(item['description_zh']), 301)
-        self.assertNotIn('occurrenceId', item)
-
-        d_out = json.loads(await tools['topic_detail'].execute(
-            ToolCall('td1', 'topic_detail', {}),
-            tools['topic_detail'].spec.params_model(topic_id='T1'),
-        ))
-        self.assertEqual(len(d_out['description_zh']), 400)
-        self.assertEqual(d_out['paper_count'], 12)
-
-        with self.assertRaises(BusinessError):
-            await tools['topic_detail'].execute(
-                ToolCall('td2', 'topic_detail', {}),
-                tools['topic_detail'].spec.params_model(topic_id='missing'),
-            )
-
-        p_out = json.loads(await tools['topic_papers'].execute(
-            ToolCall('tp1', 'topic_papers', {}),
-            tools['topic_papers'].spec.params_model(topic_id='T1', limit=5, offset=0),
-        ))
-        self.assertEqual(p_out['topic_id'], 'T1')
-        self.assertEqual(p_out['results'][0]['paper_id'], 'paper:t1')
 
     async def test_funding_tools_project_aligned_fields(self):
         class FakeFundingService:

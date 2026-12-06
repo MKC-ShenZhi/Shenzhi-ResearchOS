@@ -124,8 +124,9 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
     """工厂：产物落进工作区；未挂工作区时由组合根不注册本工具。"""
 
     @tool(name='draw_chart',
-          description='用**调用方给定的**数字渲染柱/折线/饼图并返回图片 markdown。'
-                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。',
+          description='用**调用方给定的**数字渲染柱/折线/饼图并自动展示图片块给用户。'
+                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。'
+                      '标题与坐标轴标签优先用简洁英文（容器默认无中文字体，中文会显示方框）。',
           params=ChartArgs, timeout_s=180.0)
     async def draw_chart(args: ChartArgs) -> str | ToolOutput:
         import json as _json
@@ -152,7 +153,7 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
                 'markdown': f'![{caption}]({url})',
                 'caption': caption,
                 'data_points': len(args.values),
-                'note': '图上的数字逐字来自给定 values；请在被引来源旁标注 [n]。',
+                'note': '图上的数字逐字来自给定 values；图表已通过图片块直接展示给用户，对话正文中请勿重复写 ![...](...)，仅在写入工作区 .md 文件时使用 markdown 字段。',
             }, ensure_ascii=False),
             blocks=(block,),
         )
@@ -235,7 +236,7 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
                 'query': args.query,
                 'images': cached,
                 'markdown': '\n\n'.join(item['markdown'] for item in cached),
-                'note': '图片已缓存到工作区；报告里请在图注中标明来源页。',
+                'note': '图片已通过图片块直接展示给用户，对话正文中请勿重复写 ![...](...)；报告里请在文字中标明来源页。',
             }, ensure_ascii=False),
             blocks=tuple(image_blocks),
             references=tuple(refs),

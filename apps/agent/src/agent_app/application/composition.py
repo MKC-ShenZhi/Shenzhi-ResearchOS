@@ -184,7 +184,7 @@ def build_runtime(*, runtime_factory: Callable[..., AgentRuntime] | None = None,
     )
     if fast:
         extra_sections += ('''当前是「智能搜索」快速模式：目标是在 1 分钟内、控制在 2–6 次工具调用内给出准确、有引用的直接回答。
-- 查论文用 paper_search（1–2 次不同角度检索）；查学者用 scholar_search（优先传纯英文名如 "Fei-Fei Li"，避免中英混拼），命中后调 scholar_detail / scholar_papers 即停；查主题用 topic_search（传简洁核心词），命中后调 topic_detail / topic_papers 即停；查基金/国自然项目用 funding_search / funding_papers，1–2 次内无结果即如实说明。
+- 查论文用 paper_search（1–2 次不同角度检索）；查学者用 scholar_search（优先传纯英文名如 "Fei-Fei Li"，避免中英混拼），命中后调 scholar_detail / scholar_papers 即停；查基金/国自然项目用 funding_search / funding_papers，1–2 次内无结果即如实说明。
 - 只有回答依赖具体数字、实验结果或方法细节时，才用 read_paper 读 1–2 篇核心论文的相关页（用 page_from/page_to 定位章节）。
 - 非学术时效信息用 web_search；若返回未配置或连续失败，立即停止重试，切勿反复调用 web_search。
 - 不写 report.md 等工作区文件，答案直接写在回复里。
