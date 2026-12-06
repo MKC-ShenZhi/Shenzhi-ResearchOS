@@ -10,7 +10,7 @@ import re
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
-from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator, model_validator
+from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator, model_serializer, model_validator
 
 from agent_contracts.citations import CITATION, citation_ids
 MessageStatus = Literal['running', 'done', 'failed', 'stopped', 'timeout', 'awaiting_input']
@@ -107,6 +107,26 @@ class KnowledgeEntityBlock(MessageModel):
     title: str = Field(min_length=1, pattern=r'\S')
     data: PaperCard | AuthorData | None = None
     reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
+
+    @model_validator(mode='wrap')
+    @classmethod
+    def author_without_references(cls, value: Any, handler):
+        # Revalidation of an existing model otherwise exposes its shared default
+        # reference_ids=None as if the caller had supplied the forbidden field.
+        if isinstance(value, cls) and value.entity_type == 'author':
+            if value.reference_ids is not None:
+                raise ValueError('author entities do not define reference_ids')
+            value = value.model_dump()
+        if isinstance(value, dict) and value.get('entity_type') == 'author' and 'reference_ids' in value:
+            raise ValueError('author entities do not define reference_ids')
+        return handler(value)
+
+    @model_serializer(mode='wrap')
+    def serialize_entity(self, handler):
+        value = handler(self)
+        if self.entity_type == 'author':
+            value.pop('reference_ids', None)
+        return value
 
     @field_validator('data', mode='before')
     @classmethod

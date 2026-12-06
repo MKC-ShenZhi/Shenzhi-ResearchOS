@@ -104,11 +104,20 @@ def test_author_data_selection_nulls_zero_and_roundtrip():
                            'affiliations': [{'institution': '第一机构', 'position': None}, {'position': '教授'}],
                            'topics': ['A', 'B', 'C'], 'bio_zh': None, 'bio_en': 'Biography',
                            'metrics': {'source_work_count': 0, 'citation_count': None, 'h_index': 31}}):
-        block = KnowledgeEntityBlock(**base, data=data, reference_ids=['r1'])
+        block = KnowledgeEntityBlock(**base, data=data)
         assert data is None or isinstance(block.data, AuthorData)
-        original = message(blocks=[block], references=[Reference(id='r1', type='author', title='学者')])
+        assert 'reference_ids' not in block.model_dump()
+        original = message(blocks=[block])
         assert AIMessage.model_validate_json(original.model_dump_json()) == original
     assert KnowledgeEntityBlock(**base).data is None
+
+
+@pytest.mark.parametrize('reference_ids', [None, [], ['r1']])
+def test_author_does_not_define_references_even_if_reference_exists(reference_ids):
+    with pytest.raises(ValidationError):
+        message(blocks=[dict(id='author', type='knowledge_entity', entity_type='author',
+                             entity_id='scholar:opaque', title='Scholar', reference_ids=reference_ids)],
+                references=[Reference(id='r1', type='author', title='Scholar')])
 
 
 @pytest.mark.parametrize('data', [

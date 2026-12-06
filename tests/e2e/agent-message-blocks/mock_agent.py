@@ -34,8 +34,6 @@ SCENARIOS = {
                               'fallback': '**学者卡片暂不可用：统计值必须是非负整数或 null。**'},
     'author_unsafe_avatar': {'title': 'Author Card 头像地址不安全', 'prompt': '请展示学者资料及头像。',
                             'fallback': '**学者卡片暂不可用：头像必须使用可访问的资源地址。**'},
-    'author_missing_reference': {'title': 'Author Card 来源缺失', 'prompt': '请介绍学者并附上来源。',
-                                'fallback': '**学者卡片暂未展示：引用缺少对应的来源记录。**'},
     'references': {'title': 'References 悬停与来源面板',
                    'prompt': '请结合论文和网页资料，说明如何理解并优化机器人策略的推理开销，并给出便于进一步阅读的来源。'},
     'file': {'title': 'File Block 正常下载',
@@ -207,8 +205,6 @@ def author_fixture(case, origin):
     # the same mock knowledge endpoint below, never derived from a name.
     card = deepcopy(AUTHOR_CARD)
     card['data']['avatar_path'] = origin + card['data']['avatar_path']
-    references = [dict(id='author_ref', type='author', title=card['title'],
-                       entity_id=card['entity_id'])]
     if case == 'author_sparse':
         card['title'] = card['data']['name_en']
         card['data'] = {'name_zh': None, 'name_en': card['title'], 'avatar_path': None,
@@ -225,12 +221,10 @@ def author_fixture(case, origin):
         card['data']['metrics']['citation_count'] = -1
     elif case == 'author_unsafe_avatar':
         card['data']['avatar_path'] = 'file:///srv/portraits/scholar.png'
-    elif case == 'author_missing_reference':
-        card['reference_ids'] = ['missing']
     return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0,
                 schema_version=1, metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'},
                 blocks=[{'id': 'intro', 'type': 'markdown', 'content': '以下为虚构学者资料的 Mock 演示。'}, card],
-                references=references)
+                references=[])
 
 
 def message_fixture(case='image', origin=None, session_id=None):

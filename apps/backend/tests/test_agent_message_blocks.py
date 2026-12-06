@@ -160,7 +160,7 @@ class StructuredMessageTransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_author_card_sse_and_history_preserve_exact_payload(self):
         original = make_message()
         card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',
-                'entity_id': 'scholar:opaque/%2F?x=1', 'title': '林知远', 'reference_ids': ['r2'],
+                'entity_id': 'scholar:opaque/%2F?x=1', 'title': '林知远',
                 'data': {'name_zh': '林知远', 'name_en': None, 'avatar_path': '/portraits/a.png',
                          'affiliations': [{'institution': '第一机构', 'position': None}, {'institution': '第二机构'}],
                          'topics': ['机器学习'], 'bio_en': None,
@@ -422,7 +422,7 @@ class KnowledgeEntityValidationTests(unittest.TestCase):
                         {'data': {'metrics': {'citation_count': -1}}},
                         {'data': {'affiliations': [{'unknown': 1}]}},
                         {'data': {'avatar_path': 'file:///srv/a.png'}},
-                        {'data': {'unknown': 1}}, {'reference_ids': ['missing']}):
+                        {'data': {'unknown': 1}}, {'reference_ids': ['r2']}, {'reference_ids': []}, {'reference_ids': None}):
             invalid = {**make_message(), 'blocks': [{**card, **changes}]}
             with self.subTest(changes=changes), self.assertRaises(ValidationError):
                 copy_message(invalid)

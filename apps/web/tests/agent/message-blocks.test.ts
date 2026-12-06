@@ -139,7 +139,7 @@ test("paper cards assemble through ordinary whole-block events", () => {
 test("author strict data keeps nulls, zeros and opaque IDs through whole events and snapshots", () => {
   const message = messageFixture();
   const card = { id: "author", type: "knowledge_entity" as const, entity_type: "author" as const,
-    entity_id: "scholar:opaque/%2F?x=1", title: "林知远", reference_ids: ["r2"],
+    entity_id: "scholar:opaque/%2F?x=1", title: "林知远",
     data: { name_zh: "林知远", name_en: "Zhi-Yuan Lin", avatar_path: "/portraits/a.png",
       affiliations: [{ institution: "第一机构", position: null }, { institution: "第二机构" }],
       topics: ["机器学习"], bio_zh: null, bio_en: "Biography",
@@ -179,6 +179,11 @@ test("invalid known author fields cannot bypass validation through another entit
   }
   for (const entity_type of ["paper", "funding", "topic"]) {
     assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [{ ...card, entity_type, data: { name_en: "Scholar" } }] }), AgentMessageProtocolError);
+  }
+  for (const reference_ids of [null, [], ["r2"]]) {
+    const block = { ...card, reference_ids };
+    assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [block] }), AgentMessageProtocolError);
+    assert.throws(() => parseAgentMessageEvent({ event: "block_start", data: JSON.stringify({ message_id: "m", block }) }), AgentMessageProtocolError);
   }
 });
 

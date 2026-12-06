@@ -26,7 +26,7 @@ uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fix
 
 FileBlock 新增五个场景：正常下载、通用文件类型、文件不存在、地址不安全、文件类型不合法。选择「File Block 正常下载」，可下载 UTF-8 BOM 的 Transformer 架构 CSV 对照表和 Markdown 阅读笔记；CSV 可用 Excel 等表格工具打开。整张卡片为访问入口，下载文件名与卡片文件名一致。
 
-AuthorCard 提供八个场景：完整信息、英文与零值、头像加载失败、仅标题兼容、未定义字段、非法统计值、头像地址不安全、来源缺失。完整信息可查看中英文姓名、首项机构、三个主题、两行简介和四项统计；英文与零值场景隐藏机构和主题，显示英文简介，保留两个真实的 0，隐藏 null 和缺失指标。头像失败场景应回退姓名首字母；四个非法场景继续由真实 Backend 拒绝结构化消息。
+AuthorCard 提供七个场景：完整信息、英文与零值、头像加载失败、仅标题兼容、未定义字段、非法统计值、头像地址不安全。完整信息可查看中英文姓名、首项机构、三个主题、两行简介和四项统计；英文与零值场景隐藏机构和主题，显示英文简介，保留两个真实的 0，隐藏 null 和缺失指标。头像失败场景应回退姓名首字母；三个非法场景继续由真实 Backend 拒绝结构化消息。学者卡片不带 reference_ids 或来源角标，「学者」标签与姓名同行、位于右上角；PaperCard 的右上角显示同样式的「论文」标签。
 
 `assets/KnowledgeEntity/author-card.json` 是明确虚构的 Mock 学者，不是线上知识底座记录。其 entity_id 原样对应同一个 Mock 服务 `/api/v1/scholars/{scholar_id}` 返回的 scholar_id，不按姓名构造。Mock 同时提供学者详情、空论文分页和头像 SVG 资源，姓名与底部入口仍经现有 scholarHref、真实学者页面、Knowledge BFF/Backend/Adapter 导航，不调用线上知识库。首次 SSE 与刷新历史应一致；手动启动和重启继续使用上述同一套命令，本轮不运行端到端验收，也未接入 Agent 自动生成。
 

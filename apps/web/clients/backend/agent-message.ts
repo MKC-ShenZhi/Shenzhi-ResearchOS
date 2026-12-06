@@ -91,13 +91,16 @@ const knowledgeEntityFields = {
   type: z.literal("knowledge_entity"),
   entity_id: nonBlank,
   title: nonBlank,
+};
+const referencedEntityFields = {
+  ...knowledgeEntityFields,
   reference_ids: z.array(identifier.regex(/^[A-Za-z0-9_.:-]+$/)).nullable().optional(),
 };
 export const knowledgeEntityBlockSchema = z.discriminatedUnion("entity_type", [
-  z.object({ ...knowledgeEntityFields, entity_type: z.literal("paper"), data: paperCardSchema.nullable().optional() }).strict(),
+  z.object({ ...referencedEntityFields, entity_type: z.literal("paper"), data: paperCardSchema.nullable().optional() }).strict(),
   z.object({ ...knowledgeEntityFields, entity_type: z.literal("author"), data: authorDataSchema.nullable().optional() }).strict(),
-  z.object({ ...knowledgeEntityFields, entity_type: z.literal("funding"), data: z.null().optional() }).strict(),
-  z.object({ ...knowledgeEntityFields, entity_type: z.literal("topic"), data: z.null().optional() }).strict(),
+  z.object({ ...referencedEntityFields, entity_type: z.literal("funding"), data: z.null().optional() }).strict(),
+  z.object({ ...referencedEntityFields, entity_type: z.literal("topic"), data: z.null().optional() }).strict(),
 ]);
 
 export const referenceSchema = z.object({
@@ -138,7 +141,7 @@ export const agentMessageSchema = z.object({
   }
   const ids = new Set(message.references.map((reference) => reference.id));
   for (const block of message.blocks) {
-    if ((block.type === "image" || block.type === "knowledge_entity") && Array.isArray(block.reference_ids)) {
+    if ((block.type === "image" || block.type === "knowledge_entity") && "reference_ids" in block && Array.isArray(block.reference_ids)) {
       for (const id of block.reference_ids ?? []) {
         if (!ids.has(id)) context.addIssue({ code: "custom", path: ["blocks"], message: "Unresolved block reference" });
       }

@@ -80,7 +80,7 @@ AuthorData 的以下字段均可省略或为 null；AuthorData、AuthorAffiliati
 
 Author 生成方必须直接使用知识底座返回的稳定 `scholar_id` 作为 entity_id，不按姓名构造。title 优先 name_zh，否则 name_en；中英文姓名均缺失时不生成 Author 卡片。生成时保留机构返回顺序，并至多选择三个展示主题。这些来源真实性和生成选择规则不通过消息校验中的联网查询实现；无 data 的旧实体仍可使用已有 title 展示基础卡片。本轮未接入 Agent 的学者卡片生成适配。
 
-KnowledgeEntityBlock.reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
+Author 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -170,11 +170,11 @@ MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock/KnowledgeEn
 
 FileBlock 为紧凑整卡链接：左侧文件类型图标，右侧第一行 filename，第二行由 Web 映射的类型名称；不直接显示 MIME、id 或 type。PDF、Word、Excel、CSV、Markdown、文本、PowerPoint 和 ZIP 使用已知映射，未知合法 MIME 使用通用文件图标和「文件」。点击访问原受保护 URL，在新标签页打开或由服务端 attachment 响应触发下载；不在浏览器绕过鉴权读取本地文件。
 
-PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem，内边距 12px，字段间距 6px；标题 14px、行高 24px，元信息和摘要 12px。详情入口上方有浅灰细分隔线及 8px 留白，不使用独立大栏。不展示顶部「论文」标签，第一行为年份 · venue · 作者，随后为加粗标题及其末尾右上方的引用角标、最多三行摘要、底部「查看论文详情」。角标外层使用参与行高计算的行内上标布局，内部 sup 取消额外定位偏移，避免重复抬升后遮挡换行标题；其他 Block 的角标样式不变。标题和详情入口均调用现有 paperHref(entity_id)，不将 ID 转数字或自行拼接地址；引用角标独立访问对应来源并支持悬停预览，不嵌套在标题链接内。缺失/空的可选信息不显示占位；作者超过两人显示首位作者加 et al.，完整作者作为悬停说明。实体内部 ID 和 data 容器不直接展示。
+PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem，内边距 12px，字段间距 6px；标题 14px、行高 24px，元信息和摘要 12px。详情入口上方有浅灰细分隔线及 8px 留白，不使用独立大栏。右上角显示与 AuthorCard 相同样式的「论文」标签，与年份 · venue · 作者同行；没有元信息时与标题同行，不独占一行。随后为加粗标题及其末尾右上方的引用角标、最多三行摘要、底部「查看论文详情」。角标外层使用参与行高计算的行内上标布局，内部 sup 取消额外定位偏移，避免重复抬升后遮挡换行标题；其他 Block 的角标样式不变。标题和详情入口均调用现有 paperHref(entity_id)，不将 ID 转数字或自行拼接地址；引用角标独立访问对应来源并支持悬停预览，不嵌套在标题链接内。缺失/空的可选信息不显示占位；作者超过两人显示首位作者加 et al.，完整作者作为悬停说明。实体内部 ID 和 data 容器不直接展示。
 
-AuthorCard 沿用现有 BlockRenderer → KnowledgeEntityBlock 分发和 ReferenceMarkers 引用机制，宽度不超过消息区域且最大 36rem，顶部显示「学者」标签。左侧为圆形头像，缺失或加载失败时复用现有学者姓名首字母规则（英文姓名优先，否则中文姓名，再退回 title）；失败状态按资源地址记录，地址变化后可以重试。加粗 title 与来源角标并列，中英文姓名同时存在时展示另一语言姓名。机构及职位只读 affiliations 第一项，不跳过空首项去猜主要机构；主题最多三项，简介优先非空中文、否则英文，以两行截断。缺失或空白的机构、主题、简介及第二姓名隐藏。
+AuthorCard 沿用现有 BlockRenderer → KnowledgeEntityBlock 分发，宽度不超过消息区域且最大 36rem，右上角显示「学者」标签，与姓名同行，不独占一行。左侧为圆形头像，缺失或加载失败时复用现有学者姓名首字母规则（英文姓名优先，否则中文姓名，再退回 title）；失败状态按资源地址记录，地址变化后可以重试。title 加粗显示，中英文姓名同时存在时展示另一语言姓名，不显示来源角标。机构及职位只读 affiliations 第一项，不跳过空首项去猜主要机构；主题最多三项，简介优先非空中文、否则英文，以两行截断。缺失或空白的机构、主题、简介及第二姓名隐藏。
 
-统计按「收录作品」「总引用次数」「H 指数」「i10 指数」的顺序，仅展示有效数值，0 正常显示，null 或缺失不补 0，也不显示空占位；数字按 en-US 千位分隔。窄卡片两列，宽卡片四列。姓名和底部「查看学者详情」均调用 scholarHref(entity_id)，当前页导航并关闭预取；引用角标独立于姓名链接。id、type、entity_id 和 data 容器不直接展示，不增加页面直连科研服务或独立下载/详情路由。
+统计按「收录作品」「总引用次数」「H 指数」「i10 指数」的顺序，仅展示有效数值，0 正常显示，null 或缺失不补 0，也不显示空占位；数字按 en-US 千位分隔。窄卡片两列，宽卡片四列。姓名和底部「查看学者详情」均调用 scholarHref(entity_id)，当前页导航并关闭预取。id、type、entity_id 和 data 容器不直接展示，不增加页面直连科研服务或独立下载/详情路由。
 
 来源标题、整卡主入口及角标按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时卡片仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 仅作为缺少 URL 时的跳转兜底，不直接展示。
 

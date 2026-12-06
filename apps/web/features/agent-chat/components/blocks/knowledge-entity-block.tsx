@@ -12,8 +12,7 @@ export function KnowledgeEntityBlock({ block, citations }: {
       return <PaperEntityCard title={block.title} entityId={block.entity_id} data={block.data}
         referenceIds={block.reference_ids} citations={citations} />;
     case "author":
-      return <AuthorEntityCard title={block.title} entityId={block.entity_id} data={block.data}
-        referenceIds={block.reference_ids} citations={citations} />;
+      return <AuthorEntityCard title={block.title} entityId={block.entity_id} data={block.data} />;
     default:
       return <p className="my-2 text-sm text-muted">暂不支持此实体的展示。</p>;
   }
