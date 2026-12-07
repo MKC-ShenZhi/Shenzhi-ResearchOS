@@ -315,3 +315,86 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
         error = next(item for item in result.messages if isinstance(item, ToolResultMessage))
         self.assertTrue(error.is_error)
         self.assertEqual(result.message.status, 'done')
+
+
+class ImageAndFileBlockAssemblyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_message_stream_and_runtime_emit_image_and_file_blocks(self):
+        import tempfile
+        from pathlib import Path
+        from agent_contracts.messages import FileBlock, ImageBlock
+        from agent_app.capabilities.chart_tools import chart_tool
+        from agent_app.extensions.workspace import Workspace, build_workspace_tools
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_root = Path(tmp)
+            chart = chart_tool(workspace_root=ws_root, session_id='sess_1')
+            ws_tools = {t.spec.name: t for t in build_workspace_tools(Workspace(ws_root), allow_shell=False, session_id='sess_1')}
+            write = ws_tools['write_file']
+
+            provider = FakeProvider([
+                [ToolCallEvent(ToolCall('c1', 'draw_chart', {
+                    'kind': 'bar', 'title': 'Trend', 'labels': ['A', 'B'], 'values': [1, 2],
+                })), Finish(StopReason.TOOL_CALLS)],
+                [ToolCallEvent(ToolCall('c2', 'write_file', {
+                    'path': 'out/summary.csv', 'content': 'a,b\n1,2\n',
+                })), Finish(StopReason.TOOL_CALLS)],
+                [TextDelta(model_output('图表与文件已生成。')), Finish(StopReason.STOP)],
+            ])
+            events = []
+            result = await AgentRuntime(provider=provider, tools=[chart, write], model='fake').run(
+                'q', on_event=events.append,
+            )
+            self.assertEqual(result.message.status, 'done')
+            image_blocks = [b for b in result.message.blocks if isinstance(b, ImageBlock)]
+            file_blocks = [b for b in result.message.blocks if isinstance(b, FileBlock)]
+            self.assertEqual(len(image_blocks), 1)
+            self.assertTrue(image_blocks[0].url.startswith('/api/v2/agent/assets/sess_1/images/'))
+            self.assertEqual(len(file_blocks), 1)
+            self.assertEqual(file_blocks[0].filename, 'summary.csv')
+            self.assertEqual(file_blocks[0].mime_type, 'text/csv')
+            self.assertIn('/api/v2/agent/session/sess_1/file?path=out%2Fsummary.csv&download=true', file_blocks[0].url)
+            self.assertEqual(replay(events), result.message)
+
+    async def test_image_block_reference_is_registered_and_emitted(self):
+        from agent_contracts.messages import ImageBlock
+
+        ref = source_reference(type='webpage', title='Source Page', url='https://example.test/fig')
+        img = ImageBlock(id='img_1', url='/api/v2/agent/assets/s1/images/a.png', caption='Fig', reference_ids=[ref.id])
+
+        @tool(name='fake_img', description='test')
+        async def fake_img():
+            return ToolOutput(content='ok', blocks=(img,), references=(ref,))
+
+        events = []
+        result = await AgentRuntime(
+            provider=FakeProvider([
+                [ToolCallEvent(ToolCall('c1', 'fake_img', {})), Finish(StopReason.TOOL_CALLS)],
+                [TextDelta(model_output('见上图。')), Finish(StopReason.STOP)],
+            ]),
+            tools=[fake_img],
+        ).run('q', on_event=events.append)
+        self.assertEqual(len(result.message.references), 1)
+        self.assertEqual(result.message.references[0].url, 'https://example.test/fig')
+        self.assertTrue(any(e.name == 'reference_upsert' for e in events))
+        self.assertEqual(replay(events), result.message)
+
+    def test_snapshot_resume_supports_image_and_file_blocks(self):
+        from agent_contracts.messages import FileBlock, ImageBlock, MarkdownBlock
+
+        ref = source_reference(type='webpage', title='Source Page', url='https://example.test/fig')
+        snapshot = AIMessage(
+            id='msg_resume',
+            created_at=1.0,
+            blocks=[
+                MarkdownBlock(id='b_md', content='正文'),
+                ImageBlock(id='b_img', url='/api/v2/agent/assets/s1/images/a.png', reference_ids=[ref.id]),
+                FileBlock(id='b_file', filename='report.md',
+                          url='/api/v2/agent/session/s1/file?path=report.md&download=true',
+                          mime_type='text/markdown'),
+            ],
+            references=[ref],
+        )
+        stream = MessageStream(lambda *_: None, model='fake', snapshot=snapshot)
+        finished = stream.finish('done', duration_ms=10)
+        self.assertEqual(len(finished.blocks), 3)
+        self.assertEqual(finished.references, [ref])

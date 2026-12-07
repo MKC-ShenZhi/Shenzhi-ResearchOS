@@ -11,20 +11,22 @@
 """
 from __future__ import annotations
 
+import ast
+import inspect
 import logging
 import os
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel
 
 from agent_app.errors import BusinessError
-from agent_app.execution.tools import AfterToolCall, Tool, tool
+from agent_app.execution.tools import TOOL_NAME, AfterToolCall, Tool, tool
 from agent_app.execution.types import ToolCall, ToolResult
 
 logger = logging.getLogger('app.agent')
@@ -49,6 +51,41 @@ class Skill:
     executable: bool  # 第一方=True；vendor 永为 False
     disable_model_invocation: bool = False  # pi 扩展字段：不进清单，仅可常驻
     resource_content_digest: str | None = None
+    label: str | None = None
+    dependencies: tuple[str, ...] = ()
+    optional_dependencies: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SkillToolContext:
+    """Lightweight read-only runtime context passed to first-party skill `build_tools(ctx)`."""
+
+    workspace_root: Path | None = None
+    session_id: str | None = None
+    owner: str = 'system'
+    mode: str = 'fast'
+    skill_root: Path | None = None
+
+    def resolve_workspace_path(self, path: str) -> Path:
+        """Resolve a path inside the session workspace, rejecting traversal or escapes."""
+        if self.workspace_root is None:
+            raise BusinessError(20001, '当前会话未挂载工作区，无法访问工作区文件')
+        if not isinstance(path, str) or not path.strip():
+            raise BusinessError(20004, '工作区文件路径不能为空')
+        from agent_app.extensions.workspace import Workspace
+        return Workspace(self.workspace_root).resolve(path)
+
+    def resolve_skill_path(self, path: str) -> Path:
+        """Resolve a path inside this skill's own directory, rejecting escapes."""
+        if self.skill_root is None:
+            raise BusinessError(20001, '技能根目录未设置')
+        if not isinstance(path, str) or not path.strip():
+            raise BusinessError(20004, '技能文件路径不能为空')
+        root = self.skill_root.resolve()
+        candidate = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        if root not in candidate.parents and candidate != root:
+            raise BusinessError(20004, f'路径超出技能目录边界: {path}')
+        return candidate
 
 
 @dataclass(frozen=True)
@@ -97,6 +134,15 @@ def _name_problems(name: str, dirname: str) -> list[str]:
     return problems
 
 
+def _validate_dep_list(front: dict[str, Any], key: str) -> tuple[tuple[str, ...], str | None]:
+    if key not in front or front[key] is None:
+        return (), None
+    raw = front[key]
+    if isinstance(raw, list) and all(isinstance(item, str) and item.strip() for item in raw):
+        return tuple(item.strip() for item in raw), None
+    return (), f'{key} 格式无效：必须为非空字符串列表（如 tool:paper_search）'
+
+
 def _load_skill(directory: Path, executable: bool) -> Skill:
     from agent_app.execution.metering import controlled_resource_digest
     resource_digest = controlled_resource_digest(directory)
@@ -104,6 +150,10 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
     front, body = _parse_frontmatter(skill_md.read_text(encoding='utf-8'))
     name = front.get('name') if isinstance(front.get('name'), str) else ''
     description = front.get('description') if isinstance(front.get('description'), str) else ''
+    raw_label = front.get('label') if isinstance(front.get('label'), str) else front.get('title')
+    label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else None
+    deps, deps_err = _validate_dep_list(front, 'dependencies')
+    opt_deps, opt_err = _validate_dep_list(front, 'optional_dependencies')
     errors = []
     if not name:
         errors.append('frontmatter 缺少 name')
@@ -115,6 +165,10 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
         errors.append(f'description 超过 {MAX_DESCRIPTION_CHARS} 字符')
     if len(body) > MAX_BODY_CHARS:
         errors.append(f'正文超过 {MAX_BODY_CHARS} 字符')
+    if deps_err:
+        errors.append(deps_err)
+    if opt_err:
+        errors.append(opt_err)
     if errors:
         raise ValueError(f'技能 {directory} 无效：' + '；'.join(errors))
     if controlled_resource_digest(directory) != resource_digest:
@@ -122,7 +176,10 @@ def _load_skill(directory: Path, executable: bool) -> Skill:
     return Skill(name=name, description=description.strip(), body=body, path=skill_md,
                  root=directory, executable=executable,
                  disable_model_invocation=front.get('disable-model-invocation') is True,
-                 resource_content_digest=resource_digest)
+                 resource_content_digest=resource_digest,
+                 label=label,
+                 dependencies=deps,
+                 optional_dependencies=opt_deps)
 
 
 def _import_module(module_name: str, path: Path):
@@ -148,6 +205,13 @@ def _skill_directories(root: Path) -> Iterator[Path]:
             yield Path(current)
 
 
+def _skill_candidates(root: SkillRoot) -> list[Path]:
+    if root.only:
+        return [d for d in sorted(root.path.iterdir())
+                if d.is_dir() and d.name in root.only and (d / 'SKILL.md').is_file()]
+    return sorted(_skill_directories(root.path))
+
+
 class SkillStore:
     def __init__(self, skills: dict[str, Skill]):
         self._skills = skills
@@ -161,17 +225,17 @@ class SkillStore:
             if not root.path.is_dir():
                 logger.warning('技能根不存在，已跳过: %s', root.path)
                 continue
-            # 白名单模式精确点名顶层目录；默认模式递归发现（scripts/、references/ 天然跳过）
-            candidates = ([d for d in sorted(root.path.iterdir())
-                           if d.is_dir() and d.name in root.only and (d / 'SKILL.md').is_file()]
-                          if root.only else sorted(_skill_directories(root.path)))
-            for directory in candidates:
+            for directory in _skill_candidates(root):
                 try:
                     loaded = _load_skill(directory, root.executable)
                 except ValueError as exc:
+                    if root.executable:
+                        raise
                     logger.warning('技能校验失败，已跳过: %s', exc)
                     continue
                 if loaded.name in skills:
+                    if root.executable and skills[loaded.name].executable:
+                        raise ValueError(f'第一方技能名冲突: {loaded.name}（{loaded.path} 与 {skills[loaded.name].path}）')
                     logger.warning('技能名冲突，已跳过: %s（%s 与 %s）', loaded.name,
                                    loaded.path, skills[loaded.name].path)
                     continue
@@ -229,22 +293,51 @@ class SkillStore:
             raise BusinessError(20004, f'文件超过 {MAX_FILE_CHARS} 字符上限: {file}')
         return content
 
-    def tools(self) -> list[Tool]:
+    def subset(self, names: Sequence[str]) -> 'SkillStore':
+        """Return a new SkillStore containing only the requested skill names."""
+        allowed = set(names)
+        return SkillStore({name: skill for name, skill in self._skills.items() if name in allowed})
+
+    def tools_for(self, name: str, ctx: SkillToolContext | None = None) -> list[Tool]:
+        """Load first-party skill tools for a single skill via explicit path import."""
+        skill = self._skills.get(name)
+        if skill is None or not skill.executable:
+            return []
+        tools_py = skill.root / 'tools.py'
+        if not tools_py.is_file():
+            return []
+        module_name = f"shenzhi_skill_{skill.name.replace('-', '_')}"
+        module = _import_module(module_name, tools_py)
+        factory = getattr(module, 'build_tools', None)
+        if not callable(factory):
+            raise ValueError(f'{skill.name}/tools.py 缺少 build_tools()')
+        sig = inspect.signature(factory)
+        if len(sig.parameters) == 0:
+            built = factory()
+        else:
+            resolved_ctx = (
+                replace(ctx, skill_root=skill.root)
+                if ctx is not None
+                else SkillToolContext(skill_root=skill.root)
+            )
+            built = factory(resolved_ctx)
+        if not built:
+            raise ValueError(f'{skill.name}/build_tools() 未返回工具')
+        return list(built)
+
+    def tools_by_skill(self, ctx: SkillToolContext | None = None) -> dict[str, list[Tool]]:
+        """Return `{skill_name: [Tool, ...]}` for first-party skills that define tools.py."""
+        by_skill: dict[str, list[Tool]] = {}
+        for skill in sorted(self._skills.values(), key=lambda s: s.name):
+            built = self.tools_for(skill.name, ctx)
+            if built:
+                by_skill[skill.name] = built
+        return by_skill
+
+    def tools(self, ctx: SkillToolContext | None = None) -> list[Tool]:
         """第一方技能的 tools.py 经 importlib 显式路径加载（build_tools 工厂）；vendor 永不到这里。"""
         result: list[Tool] = []
-        for skill in sorted(self._skills.values(), key=lambda s: s.name):
-            if not skill.executable:
-                continue
-            tools_py = skill.root / 'tools.py'
-            if not tools_py.is_file():
-                continue
-            module = _import_module(f'shenzhi_skill_{skill.name}', tools_py)
-            factory = getattr(module, 'build_tools', None)
-            if not callable(factory):
-                raise ValueError(f'{skill.name}/tools.py 缺少 build_tools()')
-            built = factory()
-            if not built:
-                raise ValueError(f'{skill.name}/build_tools() 未返回工具')
+        for built in self.tools_by_skill(ctx).values():
             result.extend(built)
         return result
 
@@ -254,6 +347,218 @@ class SkillStore:
             available = ', '.join(self.names()) or '无'
             raise BusinessError(20004, f'未知技能: {name}。可用技能: {available}')
         return skill
+
+
+def _const_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _call_target_name(func: ast.AST) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _extract_tool_call_spec(call: ast.Call) -> tuple[str, str] | None:
+    target = _call_target_name(call.func)
+    if target not in ('tool', 'FunctionTool'):
+        return None
+    kwargs = {kw.arg: kw.value for kw in call.keywords if kw.arg}
+    name = _const_str(kwargs.get('name'))
+    if name is None and target == 'FunctionTool' and call.args:
+        name = _const_str(call.args[0])
+    if not name or not TOOL_NAME.match(name):
+        return None
+    desc = _const_str(kwargs.get('description'))
+    if desc is None and target == 'FunctionTool' and len(call.args) >= 2:
+        desc = _const_str(call.args[1])
+    return name, (desc or '').strip()
+
+
+def _collect_tool_bindings(stmts: Sequence[ast.stmt], bindings: dict[str, tuple[str, str]]) -> None:
+    for stmt in stmts:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in stmt.decorator_list:
+                if isinstance(dec, ast.Call):
+                    spec = _extract_tool_call_spec(dec)
+                    if spec is not None:
+                        bindings[stmt.name] = spec
+                        break
+        elif isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call):
+            spec = _extract_tool_call_spec(stmt.value)
+            if spec is not None:
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        bindings[target.id] = spec
+
+
+def _resolve_returned_tools(
+    expr: ast.AST | None,
+    bindings: dict[str, tuple[str, str]],
+    list_bindings: dict[str, Sequence[tuple[str, str]]],
+) -> list[tuple[str, str]] | None:
+    if expr is None:
+        return None
+    if isinstance(expr, ast.Name) and expr.id in list_bindings:
+        return list(list_bindings[expr.id])
+    if isinstance(expr, (ast.List, ast.Tuple)):
+        resolved: list[tuple[str, str]] = []
+        for elem in expr.elts:
+            if isinstance(elem, ast.Name) and elem.id in bindings:
+                resolved.append(bindings[elem.id])
+            elif isinstance(elem, ast.Call):
+                spec = _extract_tool_call_spec(elem)
+                if spec is None:
+                    return None
+                resolved.append(spec)
+            else:
+                return None
+        return resolved if resolved else None
+    return None
+
+
+_ToolBindings = dict[str, tuple[str, str]]
+_ToolListBindings = dict[str, Sequence[tuple[str, str]]]
+
+
+def _is_plain_assignment_value(value: ast.expr) -> bool:
+    """Recognize ordinary assignment values without following dynamic expressions."""
+    if isinstance(value, ast.Attribute):
+        return _is_plain_assignment_value(value.value)
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return all(_is_plain_assignment_value(item) for item in value.elts)
+    return isinstance(value, (ast.Name, ast.Constant))
+
+
+def _collect_build_tools_returns(
+    stmts: Sequence[ast.stmt],
+    bindings: _ToolBindings,
+    list_bindings: _ToolListBindings,
+    returns: list[list[tuple[str, str]] | None],
+) -> list[tuple[_ToolBindings, _ToolListBindings]]:
+    """Collect reachable returns and the binding states that reach the end of this block."""
+    for index, stmt in enumerate(stmts):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bindings.pop(stmt.name, None)
+            list_bindings.pop(stmt.name, None)
+            _collect_tool_bindings([stmt], bindings)
+            continue
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            var_name = stmt.targets[0].id
+            if isinstance(stmt.value, (ast.List, ast.Tuple)):
+                resolved = _resolve_returned_tools(stmt.value, bindings, list_bindings)
+                if not stmt.value.elts:
+                    resolved = []
+            else:
+                resolved = None
+            bindings.pop(var_name, None)
+            list_bindings.pop(var_name, None)
+            if resolved is not None:
+                list_bindings[var_name] = tuple(resolved) if isinstance(stmt.value, ast.Tuple) else resolved
+            else:
+                _collect_tool_bindings([stmt], bindings)
+                if var_name not in bindings and not _is_plain_assignment_value(stmt.value):
+                    returns.append(None)
+                    return []
+        elif (
+            isinstance(stmt, ast.Expr)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Attribute)
+            and stmt.value.func.attr == 'append'
+            and isinstance(stmt.value.func.value, ast.Name)
+            and len(stmt.value.args) == 1
+            and not stmt.value.keywords
+        ):
+            target_list = stmt.value.func.value.id
+            arg = stmt.value.args[0]
+            spec = _extract_tool_call_spec(arg) if isinstance(arg, ast.Call) else (
+                bindings.get(arg.id) if isinstance(arg, ast.Name) else None
+            )
+            tools = list_bindings.get(target_list)
+            if not isinstance(tools, list) or spec is None:
+                returns.append(None)
+                return []
+            list_bindings[target_list] = [*tools, spec]
+        elif isinstance(stmt, ast.Return):
+            returns.append(_resolve_returned_tools(stmt.value, bindings, list_bindings) or None)
+            return []
+        elif isinstance(stmt, ast.If):
+            continuations = []
+            branches = (stmt.body, stmt.orelse)
+            if isinstance(stmt.test, ast.Constant):
+                branches = (stmt.body if stmt.test.value else stmt.orelse,)
+            for branch in branches:
+                for state in _collect_build_tools_returns(branch, dict(bindings), dict(list_bindings), returns):
+                    if state not in continuations:
+                        continuations.append(state)
+            if len(continuations) == 1:
+                bindings, list_bindings = continuations[0]
+                continue
+            # Different bindings can still produce valid returns on both paths.
+            return [state for branch_bindings, branch_lists in continuations
+                    for state in _collect_build_tools_returns(stmts[index + 1:], branch_bindings, branch_lists, returns)]
+        elif isinstance(stmt, ast.Pass) or (isinstance(stmt, ast.Expr) and _const_str(stmt.value) is not None):
+            continue
+        else:
+            # Loops, exception handlers and other unsupported syntax may change the result.
+            returns.append(None)
+            return []
+    return [(bindings, list_bindings)]
+
+
+def inspect_skill_tool_specs(
+    skill: Skill,
+) -> tuple[list[tuple[str, str]], Literal['ok', 'failed', 'not_applicable']]:
+    """Read-only static AST scan of first-party `tools.py` for management catalogs.
+
+    Never imports or executes module code so read-only management endpoints
+    preserve zero-code-execution isolation. Only reports tools statically
+    confirmed to be returned by `build_tools()`.
+    """
+    if not skill.executable:
+        return [], 'not_applicable'
+    tools_py = skill.root / 'tools.py'
+    if not tools_py.exists():
+        return [], 'not_applicable'
+    if not tools_py.is_file() or tools_py.is_symlink():
+        return [], 'failed'
+    try:
+        resolved = tools_py.resolve()
+        if not resolved.is_relative_to(skill.root.resolve()):
+            return [], 'failed'
+        tree = ast.parse(resolved.read_text(encoding='utf-8'))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return [], 'failed'
+
+    build_fn = next(
+        (node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'build_tools'),
+        None,
+    )
+    if build_fn is None:
+        return [], 'failed'
+
+    bindings: dict[str, tuple[str, str]] = {}
+    _collect_tool_bindings(tree.body, bindings)
+    returns: list[list[tuple[str, str]] | None] = []
+    falls_through = _collect_build_tools_returns(build_fn.body, bindings, {}, returns)
+    if falls_through or not returns or any(ret is None for ret in returns):
+        return [], 'failed'
+
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for ret in returns:
+        assert ret is not None
+        for name, desc in ret:
+            if name not in seen:
+                seen.add(name)
+                found.append((name, desc))
+    if not found:
+        return [], 'failed'
+    return found, 'ok'
 
 
 def _parse_read_skill_args(call: ToolCall) -> tuple[str | None, str | None]:
@@ -391,24 +696,21 @@ def _vendor_config() -> tuple[tuple[str, ...], bool]:
     return tuple(s.strip() for s in raw.split(',') if s.strip()), True
 
 
-def _content_signature(roots: Sequence[SkillRoot]) -> tuple:
-    """技能目录内容签名：每个 SKILL.md 的路径+mtime+大小，以及 tools.py 的存在性。
-    只做轻量 stat（不读文件、不 exec 模块），每次取 store 都能负担。"""
+def _content_signature(root: SkillRoot) -> tuple[tuple[Path, str | None], ...]:
+    """技能目录全量受控资源签名：覆盖 SKILL.md、tools.py、references/ 与 scripts/。"""
+    from agent_app.execution.metering import controlled_resource_digest
+
+    if not root.path.is_dir():
+        return ()
     signature = []
-    for root in roots:
-        if not root.path.is_dir():
-            signature.append((str(root.path), 'missing'))
-            continue
-        for directory in sorted(_skill_directories(root.path)):
-            skill_md = directory / 'SKILL.md'
-            tools_py = directory / 'tools.py'
-            try:
-                stat = skill_md.stat()
-                marker = (directory.name, stat.st_mtime_ns, stat.st_size,
-                          tools_py.stat().st_mtime_ns if tools_py.is_file() else 0)
-            except OSError:
-                marker = (directory.name, 'unreadable')
-            signature.append(marker)
+    for directory in _skill_candidates(root):
+        try:
+            resource_digest = controlled_resource_digest(directory)
+        except ValueError:
+            if root.executable:
+                raise
+            resource_digest = None  # 无效 vendor 保持隔离，修复后会生成有效摘要。
+        signature.append((directory, resource_digest))
     return tuple(signature)
 
 
@@ -417,20 +719,21 @@ def default_store() -> SkillStore:
 
     外部根的单个技能坏掉只跳过它并告警——一个第三方目录不该让整座技能库不可用。
     """
-    rooted: list[tuple[SkillRoot, tuple]] = [
-        (SkillRoot(BUILTIN_SKILLS_DIR, executable=True), ())]
+    roots = [SkillRoot(BUILTIN_SKILLS_DIR, executable=True)]
     whitelist, enabled = _vendor_config()
     if enabled and VENDOR_SKILLS_DIR.is_dir():
-        rooted.append((SkillRoot(VENDOR_SKILLS_DIR, executable=False, only=whitelist),
-                       whitelist))
-    signature = tuple((str(root.path), root.only, _content_signature([root]))
-                      for root, _ in rooted)
+        roots.append(SkillRoot(VENDOR_SKILLS_DIR, executable=False, only=whitelist))
+    signature = tuple((root, _content_signature(root)) for root in roots)
     cached = _store_cache.get(signature)
     if cached is not None:
         return cached
-    store = SkillStore.load([root for root, _ in rooted])
-    _store_cache.clear()  # 只保留当前签名：技能目录重载后旧实例没有复用价值
-    _store_cache[signature] = store
+    store = SkillStore.load(roots)
+    expected_digests = {path: value for _, entries in signature for path, value in entries}
+    # A resource edit during loading must not cache the new contents under the old digest.
+    if all(expected_digests.get(skill.root) == skill.resource_content_digest
+           for skill in store._skills.values()):
+        _store_cache.clear()  # 只保留当前签名：技能目录重载后旧实例没有复用价值
+        _store_cache[signature] = store
     logger.info('技能库已装载: %s 个（%s）', len(store.names()),
                 ', '.join(store.names()) or '无')
     return store

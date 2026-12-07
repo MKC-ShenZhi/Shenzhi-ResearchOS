@@ -23,6 +23,8 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, Field
 
+from agent_contracts.messages import ImageBlock, Reference
+
 from agent_app.errors import BusinessError
 from agent_app.integrations.public_web.security import BlockedUrlError
 from agent_app.integrations.web_search.exa_images import ExaImageSearchError, fetch_image, search_images
@@ -122,8 +124,9 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
     """工厂：产物落进工作区；未挂工作区时由组合根不注册本工具。"""
 
     @tool(name='draw_chart',
-          description='用**调用方给定的**数字渲染柱/折线/饼图并返回图片 markdown。'
-                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。',
+          description='用**调用方给定的**数字渲染柱/折线/饼图并自动展示图片块给用户。'
+                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。'
+                      '标题与坐标轴标签优先用简洁英文（容器默认无中文字体，中文会显示方框）。',
           params=ChartArgs, timeout_s=180.0)
     async def draw_chart(args: ChartArgs) -> str | ToolOutput:
         import json as _json
@@ -137,14 +140,23 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
         (target_dir / name).write_bytes(png)
         url = _asset_url(session_id, name)
         caption = args.title or args.series_name or '图表'
-        return json.dumps({
-            'path': f'{IMAGE_DIR}/{name}',
-            'url': url,
-            'markdown': f'![{caption}]({url})',
-            'caption': caption,
-            'data_points': len(args.values),
-            'note': '图上的数字逐字来自给定 values；请在被引来源旁标注 [n]。',
-        }, ensure_ascii=False)
+        block = ImageBlock(
+            id=f'block_{uuid.uuid4().hex}',
+            url=url,
+            alt=caption,
+            caption=caption,
+        )
+        return ToolOutput(
+            content=json.dumps({
+                'path': f'{IMAGE_DIR}/{name}',
+                'url': url,
+                'markdown': f'![{caption}]({url})',
+                'caption': caption,
+                'data_points': len(args.values),
+                'note': '图上的数字逐字来自给定 values；图表已通过图片块直接展示给用户，对话正文中请勿重复写 ![...](...)，仅在写入工作区 .md 文件时使用 markdown 字段。',
+            }, ensure_ascii=False),
+            blocks=(block,),
+        )
 
     return draw_chart
 
@@ -173,7 +185,9 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
         target_dir = Path(workspace_root) / IMAGE_DIR
         target_dir.mkdir(parents=True, exist_ok=True)
         cached: list[dict[str, str]] = []
-        for item in images[:limit]:
+        for item in images:
+            if len(cached) >= limit:
+                break
             saved = await asyncio.to_thread(
                 _cache_image, target_dir, item, session_id, transport)
             if saved:
@@ -193,13 +207,40 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
                              if images else '本次 Exa 搜索结果没有可用图片链接。')
                             + '可根据已有证据使用 draw_chart 绘图，或不配图。',
                 }, ensure_ascii=False))
-        return json.dumps({
-            'provider': 'Exa',
-            'query': args.query,
-            'images': cached,
-            'markdown': '\n\n'.join(item['markdown'] for item in cached),
-            'note': '图片已缓存到工作区；报告里请在图注中标明来源页。',
-        }, ensure_ascii=False)
+        image_blocks: list[ImageBlock] = []
+        refs: list[Reference] = []
+        for item in cached:
+            source_url = (item.get('source_url') or '').strip()
+            ref_ids: list[str] | None = None
+            parsed_source = urlparse(source_url)
+            if parsed_source.scheme in {'http', 'https'} and parsed_source.netloc:
+                ref_id = f'ref_{uuid.uuid4().hex}'
+                refs.append(Reference(
+                    id=ref_id,
+                    type='webpage',
+                    title=(item.get('caption') or parsed_source.netloc).strip() or '网络图片',
+                    url=source_url,
+                ))
+                ref_ids = [ref_id]
+            caption = item.get('caption') or None
+            image_blocks.append(ImageBlock(
+                id=f'block_{uuid.uuid4().hex}',
+                url=item['image_url'],
+                alt=caption,
+                caption=caption,
+                reference_ids=ref_ids,
+            ))
+        return ToolOutput(
+            content=json.dumps({
+                'provider': 'Exa',
+                'query': args.query,
+                'images': cached,
+                'markdown': '\n\n'.join(item['markdown'] for item in cached),
+                'note': '图片已通过图片块直接展示给用户，对话正文中请勿重复写 ![...](...)；报告里请在文字中标明来源页。',
+            }, ensure_ascii=False),
+            blocks=tuple(image_blocks),
+            references=tuple(refs),
+        )
 
     return image_search
 
@@ -212,7 +253,10 @@ def _cache_image(target_dir: Path, item: dict[str, str], session_id: str | None,
         if fetched is None:
             return None
         data, extension = fetched
-        name = f'image-{uuid.uuid4().hex[:12]}.{extension}'
+        ext = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}.get(
+            extension, extension.split('/')[-1]
+        )
+        name = f'image-{uuid.uuid4().hex[:12]}.{ext}'
         (target_dir / name).write_bytes(data)
         url = _asset_url(session_id, name)
         caption = item.get('title') or urlparse(item['imageUrl']).netloc

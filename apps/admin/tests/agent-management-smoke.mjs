@@ -98,7 +98,7 @@ try {
   'Model search must keep its provider group');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('nav[aria-label="Agent 管理"] a')]
     .map(link => [link.getAttribute('href'), link.querySelector('strong').textContent])`), [
-    ['#/agent/providers', '模型与供应商'], ['#/agent/tools', 'Tools'], ['#/agent/skills', 'Skills'],
+    ['#/agent/providers', '模型与供应商'], ['#/agent/usage', 'Token 用量'], ['#/agent/capabilities', 'Skills & Tools'],
   ]);
   assert.equal(await evaluate("document.querySelector('.agent-provider-group').open"), true);
   const address = await evaluate(`(() => {
@@ -127,9 +127,17 @@ try {
   await see('上下文长度');
   await see('最大输出 Token');
   assert.equal(await evaluate('document.querySelector(".agent-modules [aria-current]").hash'), '#/agent/providers');
-  await navigate('#/agent/tools', 'Tools', 'tool:web_search');
+  await navigate('#/agent/usage', 'Token 用量', '总 Token');
+  await see('用户用量排行');
+  assert.equal(await evaluate('document.querySelector(".agent-modules [aria-current]").hash'), '#/agent/usage');
+  await navigate('#/agent/capabilities', 'Skills & Tools', 'deep-research');
+  await see('共享业务工具');
+  await see('平台底座原语');
+  await see('tool:web_search');
+  await navigate('#/agent/tools', 'Skills & Tools', 'tool:web_search');
   await navigate('#/agent/tools/tool%3Aweb_search', 'Tools 详情', '参数 Schema');
-  await navigate('#/agent/skills', 'Skills', 'deep-research');
+  await see('共享业务工具');
+  await navigate('#/agent/skills', 'Skills & Tools', 'deep-research');
   await navigate('#/agent/skills/deep-research', 'Skills 详情', '资源文件');
   await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent.includes('预览 SKILL.md')).click()");
   await waitFor(() => evaluate('document.querySelector("pre.agent-preview")?.textContent.length > 20'), 'Skill preview missing');
@@ -139,7 +147,7 @@ try {
   }
   await navigate('#/capabilities', '供应商与模型目录', 'deepseek');
   await navigate('#/agent/models', '供应商与模型目录', 'deepseek');
-  assert.equal(await evaluate("document.body.innerText.includes('配置管理') || document.body.innerText.includes('刷新官网数据')"), false);
+  assert.equal(await evaluate("document.body.innerText.includes('配置管理')"), false);
   await send('Page.captureScreenshot', { format: 'png' }).then(async result => {
     if (process.env.ADMIN_SMOKE_SCREENSHOT) {
       const { writeFile } = await import('node:fs/promises');
@@ -153,7 +161,7 @@ try {
   const managed = api.filter(request => request.url.includes('/admin-console/agent/'));
   assert(managed.some(request => new URL(request.url).pathname.endsWith('/skills/deep-research/document')));
   assert(managed.every(request => request.method === 'GET' &&
-    /\/agent\/(providers|models|tools|skills|model-metadata)(\/|$)/.test(new URL(request.url).pathname)));
+    /\/agent\/(providers|models|tools|skills|model-metadata|usage)(\/|$)/.test(new URL(request.url).pathname)));
   console.log('Admin Agent management browser smoke passed');
 } finally {
   socket?.close();

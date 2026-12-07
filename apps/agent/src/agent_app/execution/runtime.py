@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from agent_contracts.messages import AIMessage, Reference
 from agent_app.execution.message_stream import MessageStream, OUTPUT_INSTRUCTIONS
@@ -41,9 +41,6 @@ from agent_app.execution.types import (
     RUN_END, RUN_START, RunChannel, RunResult, StopReason, TURN_START, message_to_dict,
     TOOL_CALL, TOOL_END, ToolCall, ToolResult, ToolResultMessage, TURN_END, UserMessage,
 )
-
-if TYPE_CHECKING:  # 能力层只在类型检查期出现：运行期内核不 import skills（依赖方向可验证）
-    from agent_app.extensions.skills import Skill, SkillStore
 
 logger = logging.getLogger('app.agent')
 
@@ -194,7 +191,8 @@ class AgentRuntime:
                  # 单条工具结果上限。**这里刻意不用 ×3**：安全上限放大只会让预算更早被撑爆
                  # （实测 24k×20 次检索 = 480k，直接越过 360k 预算），收紧反而更稳。
                  max_tool_result_chars: int = 8_000,
-                 skills: SkillStore | None = None,
+                 tool_policy: ToolPolicy | None = None,
+                 system_suffix: str = '',
                  max_pinned_chars: int | None = None,
                  checkpoint_store: CheckpointStore | None = None,
                  compaction: bool = False,
@@ -204,7 +202,6 @@ class AgentRuntime:
                  max_summary_tokens: int | None = None,
                  tool_execution: str = 'parallel',  # pi 默认 parallel（types.ts:267 "Default: parallel"）
                  latent_tools: Sequence[str] = (),
-                 ask_user: bool = False,
                  before_tool_call: BeforeToolCall | None = None,
                  after_tool_call: AfterToolCall | None = None):
         if provider is None:
@@ -222,37 +219,18 @@ class AgentRuntime:
         reserve_chars = (1.0 - compaction_at) * max_context_chars
         self.max_summary_tokens = max_summary_tokens or max(256, int(reserve_chars * 0.8 / 4))
 
-        # pinned 预算与上下文预算同源：技能正文是常驻内容，能吃多少由 max_context_chars
-        # 决定，不设第二个魔数（此前写死 40k，而技能正文总量已 91k——装载第三个技能被拒）。
+        # pinned 预算与上下文预算同源：常驻内容能吃多少由 max_context_chars 决定，
+        # 具体技能/工具装配与策略注入统一由 application/composition.py 完成，内核保持零业务依赖。
         self.max_pinned_chars = (max_pinned_chars if max_pinned_chars is not None
                                  else int(max_context_chars * PINNED_CONTEXT_RATIO))
-        all_tools: list[Tool] = list(tools)
-        tool_policy: ToolPolicy | None = None
-        # 技能库为空时不注册 read_skill，也不装配策略：否则会向模型宣称一个没有内容的工具
-        # （"不宣称不存在的工具"）。技能非空时按 skills 层默认实现装配（惰性导入，
-        # 内核运行期不 import 能力层，依赖方向可验证）。
-        if skills is not None and skills.names():
-            from agent_app.extensions.skills import SkillPolicy, read_skill_tool
-            all_tools.extend(skills.tools())
-            all_tools.append(read_skill_tool(skills))
-            tool_policy = SkillPolicy(skills, self.max_pinned_chars)
         self.tool_policy: ToolPolicy | None = tool_policy
-        if ask_user:
-            # 提问能力由组合根显式开启：纯离线批处理 runtime 不该带它（与 pi 把 question
-            # 放在 extension 而非内核同一取舍）。
-            from agent_app.capabilities.ask_user import ask_user_tool
-            all_tools.append(ask_user_tool())
-        self.registry = ToolRegistry(all_tools, latent=latent_tools)
-        # system 可为工厂：拿最终注册的工具清单生成系统提示（工具列表与 registry 恒同步，
-        # pi coding-agent buildSystemPrompt 的 visibleTools 同机制）
-        self.system = (system([tool.spec for tool in self.registry.tools.values()])
+        self.registry = ToolRegistry(list(tools), latent=latent_tools)
+        # system 可为工厂：仅传入当前已启用的工具清单（latent 工具不出现在 wire 与系统提示）
+        self.system = (system([self.registry.tools[name].spec for name in self.registry.enabled])
                        if callable(system) else system)
         self.system = f'{self.system}\n\n{OUTPUT_INSTRUCTIONS}'
-        # system 装配：业务 system → 技能清单（pi 两级注入；技能正文按需经 read_skill 装载）
-        if skills is not None and skills.names():
-            listing = skills.listing_prompt()
-            if listing:
-                self.system = f'{self.system}\n\n{listing}' if self.system else listing
+        if system_suffix:
+            self.system = f'{self.system}\n\n{system_suffix}' if self.system else system_suffix
         self.temperature = temperature
         self.max_turns = max_turns
         self.deadline_s = deadline_s
@@ -833,6 +811,9 @@ class AgentRuntime:
         state.messages.append(ToolResultMessage(result.call_id, result.name,
                                                 content, result.is_error, result.pinned,
                                                 references))
+        if not result.is_error and result.blocks and state.presentation is not None:
+            for block in result.blocks:
+                state.presentation.emit_block(block, references=result.references)
         emit(state.turn, TOOL_END, {'tool_call_id': result.call_id, 'name': result.name,
                                     'is_error': result.is_error, 'duration_ms': duration_ms,
                                     'summary': result.content[:200]})

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from agent_app import AgentRuntime, SkillRoot, SkillStore, StopReason
+from agent_app.application.composition import assemble_runtime
 from agent_app.execution.memory import Checkpoint, InMemoryCheckpointStore
 from agent_app.integrations.llm.agent_stream import Finish, TextDelta, ToolCallEvent
 from agent_app.execution.types import ToolCall, ToolResultMessage
@@ -110,7 +111,7 @@ class CheckpointTests(unittest.IsolatedAsyncioTestCase):
             [ToolCallEvent(ToolCall('c1', 'read_skill', {'name': 'alpha'})), Finish(StopReason.TOOL_CALLS)],
             [TextDelta('好的'), Finish(StopReason.STOP)],
         ])
-        runtime = AgentRuntime(provider=provider, skills=store)
+        runtime = assemble_runtime(provider=provider, skills=store)
         result = await runtime.resume(checkpoint)
         self.assertEqual(result.status, 'done')
         results = [m for m in result.messages if isinstance(m, ToolResultMessage)]

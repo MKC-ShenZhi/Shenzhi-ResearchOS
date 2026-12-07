@@ -74,19 +74,26 @@ class CatalogApiTests(unittest.TestCase):
     def login(self):
         self.assertEqual(self.client.post(PATH + '/auth/login', json={'username': 'admin', 'password': 'test-password'}).status_code, 200)
 
-    def test_auth_static_metadata_and_no_refresh_or_write_apis(self):
+    def test_auth_and_static_metadata_apis(self):
         self.assertEqual(self.client.get(PATH + '/agent/providers').status_code, 401)
         self.login()
+        catalog_resp = self.client.get(PATH + '/agent/model-metadata')
+        self.assertEqual(catalog_resp.status_code, 200, catalog_resp.text)
+        self.assertEqual(catalog_resp.headers['cache-control'], 'no-store')
+        self.assertIn('items', catalog_resp.json()['data'])
         response = self.client.get(PATH + '/agent/model-metadata/deepseek/deepseek-chat')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers['cache-control'], 'no-store')
-        self.assertIn('pricing', response.json()['data'])
+        data = response.json()['data']
+        self.assertIn('pricing', data)
         self.assertEqual(self.client.post(PATH + '/agent/model-metadata/deepseek/deepseek-chat', json={}).status_code, 405)
+        self.assertEqual(self.client.post(PATH + '/agent/model-metadata/refresh', json={}).status_code, 405)
         for path in ['config/preview', 'workers', 'tasks', 'overview', 'alerts']:
             self.assertEqual(self.client.get(PATH + '/agent/' + path).status_code, 404)
         paths = {p: methods for p, methods in app.openapi()['paths'].items() if p.startswith(PATH + '/agent/')}
-        self.assertEqual(len(paths), 10)
-        self.assertTrue(all(set(methods) == {'get'} for methods in paths.values()))
+        self.assertEqual(len(paths), 13)
+        for methods in paths.values():
+            self.assertEqual(set(methods), {'get'})
 
     def test_query_validation_and_document_transport(self):
         self.login()

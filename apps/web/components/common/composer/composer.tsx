@@ -137,7 +137,10 @@ function RightSubmenuRow({
 
 export interface ComposerSkill {
   name: string;
+  label?: string;
   description: string;
+  available?: boolean;
+  unavailable_reason?: string | null;
 }
 
 function PlusMenu({
@@ -191,36 +194,53 @@ function PlusMenu({
           </RightSubmenuRow>
           <RightSubmenuRow
             label="技能"
-            value={skills?.length ? `${skills.length} 个可用` : "即将上线"}
+            value={skills?.length ? `${skills.filter((s) => s.available !== false).length} 个可用` : "即将上线"}
           >
             {skills?.length ? (
               <div className="max-h-64 w-full sm:w-72 overflow-y-auto rounded-xl border border-line bg-card p-1.5 shadow-pop">
                 {onToggleSkill
                   ? skills.map((skill) => {
-                      const selected = selectedSkills?.includes(skill.name);
+                      const available = skill.available !== false;
+                      const selected = available && selectedSkills?.includes(skill.name);
+                      const displayName = skill.label ?? skill.name;
+                      const title = available
+                        ? skill.description.split("。")[0]
+                        : (skill.unavailable_reason ?? "当前套餐暂未开放该能力");
                       return (
                         <button key={skill.name} type="button"
-                          onClick={() => onToggleSkill(skill.name)}
-                          title={skill.description.split("。")[0]}
-                          className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-chip",
-                            selected && "bg-primary-soft")}>
+                          disabled={!available}
+                          onClick={() => { if (available) onToggleSkill(skill.name); }}
+                          title={title}
+                          className={cn(
+                            "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                            available ? "cursor-pointer hover:bg-chip" : "cursor-not-allowed opacity-50",
+                            selected && "bg-primary-soft",
+                          )}>
                           <span className={cn("mt-0.5 size-3.5 shrink-0 rounded-full border",
                             selected ? "border-primary bg-primary" : "border-line")}>
                             {selected && <span className="block size-full scale-50 rounded-full bg-white" />}
                           </span>
                           <span className="min-w-0">
-                            <span className="block text-[13px] font-medium text-ink">{skill.name}</span>
-                            <span className="block truncate text-[11px] leading-4 text-muted">{skill.description.split("。")[0]}</span>
+                            <span className="block text-[13px] font-medium text-ink">{displayName}</span>
+                            <span className="block truncate text-[11px] leading-4 text-muted">
+                              {available ? skill.description.split("。")[0] : (skill.unavailable_reason ?? "当前套餐暂未开放该能力")}
+                            </span>
                           </span>
                         </button>
                       );
                     })
-                  : skills.map((skill) => (
-                  <div key={skill.name} className="rounded-lg px-2.5 py-1.5">
-                    <div className="text-[13px] font-medium text-ink">{skill.name}</div>
-                    <div className="text-[11px] leading-4 text-muted">{skill.description}</div>
-                  </div>
-                ))}
+                  : skills.map((skill) => {
+                      const available = skill.available !== false;
+                      const displayName = skill.label ?? skill.name;
+                      return (
+                        <div key={skill.name} className={cn("rounded-lg px-2.5 py-1.5", !available && "opacity-50")}>
+                          <div className="text-[13px] font-medium text-ink">{displayName}</div>
+                          <div className="text-[11px] leading-4 text-muted">
+                            {available ? skill.description : (skill.unavailable_reason ?? "当前套餐暂未开放该能力")}
+                          </div>
+                        </div>
+                      );
+                    })}
               </div>
             ) : (
               <div className="w-40 rounded-xl border border-line bg-card p-2 text-[11px] text-muted shadow-pop">
@@ -405,10 +425,10 @@ export function ComposerShell({
           {selectedSkills.map((skill) => (
             <span key={skill.name} title={skill.description.split("。")[0]}
               className="flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary">
-              {skill.name}
+              {skill.label ?? skill.name}
               {onRemoveSkill && (
                 <button type="button" onClick={() => onRemoveSkill(skill.name)}
-                  className="cursor-pointer text-primary/60 hover:text-primary" aria-label={`移除 ${skill.name}`}>✕</button>
+                  className="cursor-pointer text-primary/60 hover:text-primary" aria-label={`移除 ${skill.label ?? skill.name}`}>✕</button>
               )}
             </span>
           ))}

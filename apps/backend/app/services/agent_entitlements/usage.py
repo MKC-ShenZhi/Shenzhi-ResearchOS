@@ -117,10 +117,12 @@ class UsageSettlement:
                       'settled' if usage.usage_status == 'measured' and usage.phase != 'started' else 'reconciliation_required')
             if projection is None:
                 projection = UsageProjectionRow(call_id=usage.call_id, task_id=usage.task_id,
-                    revision=usage.observation_revision, payload=raw, start_fact=fact.model_dump(mode='json'), settlement_status=status)
+                    revision=usage.observation_revision, payload=raw, start_fact=fact.model_dump(mode='json'),
+                    settlement_status=status, started_at=usage.started_at)
                 db.add(projection)
             else:
                 projection.revision, projection.payload, projection.settlement_status = usage.observation_revision, raw, status
+                projection.started_at = usage.started_at
         await db.flush()
         return await self.receipt(db, usage, projection, 'accepted')
 

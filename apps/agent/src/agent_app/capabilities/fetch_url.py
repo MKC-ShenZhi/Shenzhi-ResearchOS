@@ -43,12 +43,22 @@ def fetch_url_tool(*, transport: httpx.BaseTransport | None = None) -> Tool:
     return fetch_url
 
 
+_TRANSIENT_ERRORS = (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError)
+
+
 def _fetch_url_sync(args: FetchUrlArgs, max_chars: int,
                     transport: httpx.BaseTransport | None) -> str:
     """Fetch through the bounded public-web integration; parse in the capability layer."""
     try:
-        response = fetch_public(args.url, timeout=TIMEOUT_S, max_bytes=MAX_BYTES,
-                                headers=_UA, transport=transport)
+        for attempt in range(2):
+            try:
+                response = fetch_public(args.url, timeout=TIMEOUT_S, max_bytes=MAX_BYTES,
+                                        headers=_UA, transport=transport)
+                break
+            except _TRANSIENT_ERRORS:
+                if attempt == 0:
+                    continue
+                raise
     except BlockedUrlError as exc:
         raise BusinessError(20004, str(exc)) from exc
     except ValueError as exc:

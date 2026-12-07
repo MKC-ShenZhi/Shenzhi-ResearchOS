@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
-from agent_contracts.messages import Reference
+from agent_contracts.messages import ContentBlock, Reference
 
 from agent_app.execution.metering import actual_call, tool_identity, current_meter
 from agent_contracts.canonical import request_digest_v1
@@ -34,6 +34,7 @@ class ToolOutput:
     terminal: Any = None
     added_tool_names: tuple[str, ...] = ()
     references: tuple[Reference, ...] = ()
+    blocks: tuple[ContentBlock, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -183,8 +184,9 @@ class ToolRegistry:
         """校验 + before 钩子（pi prepareToolCall：validate → before）。
         返回 ToolResult 表示立即结果（未知工具/校验失败/钩子阻断），PreparedCall 待执行。"""
         target = self.tools.get(call.name)
-        if target is None:
-            # pi agent-loop.ts:618 原句
+        if target is None or call.name in self.latent:
+            # pi agent-loop.ts:618 原句；未启用的 latent 工具对外同样视为不可调用，
+            # 防止模型凭多轮历史记忆绕过 wire 隐藏强行触发执行。
             return ToolResult(call.call_id, call.name, f'Tool {call.name} not found', is_error=True)
         # 参数已是对象（provider 在 AI 层解析）；这里做的是"执行前校验"，
         # 模型给的对象仍然不被信任——过不了 pydantic 就 is_error 回喂。
@@ -235,7 +237,7 @@ class ToolRegistry:
                 return ToolResult(call.call_id, call.name, f'工具来源校验失败: {exc}', is_error=True)
             result = ToolResult(call.call_id, call.name, output.content,
                                 terminal=output.terminal, added_tool_names=output.added_tool_names,
-                                references=references)
+                                references=references, blocks=output.blocks)
         else:
             result = ToolResult(call.call_id, call.name, str(output))
         if after is not None:

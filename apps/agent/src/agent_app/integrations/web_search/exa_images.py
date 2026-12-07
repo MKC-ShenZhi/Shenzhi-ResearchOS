@@ -1,4 +1,4 @@
-"""Exa image search transport and response normalization."""
+"""Exa image candidate lookup and strict-SSRF image download."""
 from __future__ import annotations
 
 from typing import Any
@@ -13,9 +13,7 @@ IMAGE_HEADERS = {'user-agent': 'ShenZhiResearchOS/1.0 (research image downloader
 
 
 class ExaImageSearchError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int | None = None):
-        super().__init__(message)
-        self.status_code = status_code
+    """Raised when image search is unconfigured or fails."""
 
 
 def _images(body: Any) -> list[dict[str, str]]:
@@ -57,24 +55,27 @@ async def search_images(query: str, limit: int, *, transport: httpx.AsyncBaseTra
     api_key = os.getenv('EXA_API_KEY', '').strip()
     if not api_key:
         raise ExaImageSearchError('图片检索未配置（EXA_API_KEY）')
-    payload = {'query': query, 'type': 'neural', 'numResults': limit,
-               'contents': {'extras': {'imageLinks': limit, 'richImageLinks': limit}}}
+    candidate_limit = min(max(limit * 4, 12), 20)
+    num_results = min(max(limit, 5), 10)
+    payload = {'query': query, 'type': 'neural', 'numResults': num_results,
+               'contents': {'extras': {'imageLinks': 5, 'richImageLinks': 5}}}
     async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=transport) as client:
-        try:
-            response = await client.post(EXA_ENDPOINT, json=payload,
-                                         headers={'content-type': 'application/json', 'x-api-key': api_key})
-        except httpx.HTTPError as exc:
-            raise ExaImageSearchError(f'图片检索失败：{exc}') from exc
-        if response.status_code >= 400:
-            raise ExaImageSearchError(f'图片检索失败（Exa {response.status_code}）：{response.text[:200]}',
-                                      status_code=response.status_code)
-        try:
-            return _images(response.json())
-        except (ValueError, AttributeError) as exc:
-            raise ExaImageSearchError('图片检索失败：Exa 返回格式无效') from exc
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                response = await client.post(EXA_ENDPOINT, json=payload,
+                                             headers={'x-api-key': api_key})
+                response.raise_for_status()
+                return _images(response.json())[:candidate_limit]
+            except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+                last_exc = exc
+                if attempt == 0:
+                    continue
+                raise ExaImageSearchError('图片检索请求失败') from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise ExaImageSearchError('图片检索请求失败') from exc
+        raise ExaImageSearchError('图片检索请求失败') from last_exc
 
-
-IMAGE_EXTENSIONS = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'}
 
 def fetch_image(url: str, *, max_bytes: int, transport: httpx.BaseTransport | None = None) -> tuple[bytes, str] | None:
     """Fetch one public image with redirect checks, byte cap and content-type validation."""
@@ -84,9 +85,6 @@ def fetch_image(url: str, *, max_bytes: int, transport: httpx.BaseTransport | No
             response=safe_get(client,url)
             if response.status_code >= 400: return None
             content_type=response.headers.get('content-type','').split(';')[0].strip().lower()
-            extension=IMAGE_EXTENSIONS.get(content_type)
-            if extension is None: return None
-            data=read_bytes_capped(response,max_bytes)
-            return (data,extension) if data else None
-    except (BlockedUrlError,ValueError,httpx.HTTPError):
-        return None
+            if content_type not in {'image/png','image/jpeg','image/webp','image/gif'}: return None
+            return read_bytes_capped(response,max_bytes),content_type
+    except (BlockedUrlError,httpx.HTTPError,ValueError): return None

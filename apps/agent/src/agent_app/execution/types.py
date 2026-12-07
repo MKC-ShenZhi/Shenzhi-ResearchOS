@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Union
 
-from agent_contracts.messages import AIMessage, Reference
+from agent_contracts.messages import AIMessage, ContentBlock, Reference
 
 from agent_app.errors import BusinessError
 
@@ -65,6 +65,7 @@ class ToolResult:
     # 通用属性——任何工具（或 policy 钩子）都能声明，不与具体工具绑定。
     pinned: bool = False
     references: tuple[Reference, ...] = ()
+    blocks: tuple[ContentBlock, ...] = ()
 
 
 @dataclass

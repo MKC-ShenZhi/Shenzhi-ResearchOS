@@ -4,14 +4,18 @@ from .budgets import BudgetLimits, UsageReport
 from .events import PlatformEvent
 from .messages import AIMessage, AuthorAffiliation, AuthorData, AuthorMetrics, FileBlock, FundingData, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, MessageMetadata, PaperCard, Reference
 from .knowledge import (
+    KnowledgeFundingSearchResponseWire, KnowledgeFundingWire,
     KnowledgeGraphEdgeWire, KnowledgeGraphNodeWire, KnowledgeGraphQueryWire,
     KnowledgePaperDetailWire, KnowledgePaperGraphWire, KnowledgePaperResultWire,
-    KnowledgeProvenanceWire, KnowledgeSearchRequestWire, KnowledgeSearchResponseWire,
+    KnowledgeProvenanceWire, KnowledgeScholarAffiliationWire, KnowledgeScholarMetricsWire,
+    KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
+    KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
+    KnowledgeSearchResponseWire,
 )
 from .runs import ExecutionReport, RunRecord, RunRequest, RunStatus
 from .tasks import TaskRecord, TaskStatus, TaskSubmission
 from .wire import (
-    AgentConfigWire, BudgetLimitsWire, EventIngestWire, ExecutionReportWire,
+    AgentConfigWire, AgentSkillConfigWire, BudgetLimitsWire, EventIngestWire, ExecutionReportWire,
     OwnerQueryWire, PlatformEventWire, ReportIngestWire, RunEventsQueryWire,
     RunRecordWire, RunSteerRequestWire, RunSteerResponseWire,
     SessionFileReadRequestWire, SessionFileReadResponseWire, TaskRecordWire,
@@ -29,11 +33,15 @@ __all__ = [
     'BudgetLimitsWire', 'ExecutionReportWire', 'PlatformEventWire', 'RunRecordWire',
     'TaskRecordWire', 'TaskRunsResponseWire', 'TaskSubmissionWire', 'UsageReportWire', 'EventIngestWire',
     'ReportIngestWire', 'WorkerHeartbeatRequestWire', 'WorkerHeartbeatResponseWire',
+    'KnowledgeFundingSearchResponseWire', 'KnowledgeFundingWire',
     'KnowledgeGraphEdgeWire', 'KnowledgeGraphNodeWire', 'KnowledgeGraphQueryWire',
     'KnowledgePaperDetailWire',
     'KnowledgePaperGraphWire', 'KnowledgePaperResultWire', 'KnowledgeProvenanceWire',
+    'KnowledgeScholarAffiliationWire', 'KnowledgeScholarMetricsWire',
+    'KnowledgeScholarPapersResponseWire', 'KnowledgeScholarProfileWire',
+    'KnowledgeScholarSearchResponseWire',
     'KnowledgeSearchRequestWire', 'KnowledgeSearchResponseWire',
-    'AgentConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
+    'AgentConfigWire', 'AgentSkillConfigWire', 'RunSteerRequestWire', 'RunSteerResponseWire',
     'OwnerQueryWire', 'RunEventsQueryWire', 'SessionFileReadRequestWire',
     'SessionFileReadResponseWire', 'WorkspaceClaimCommitResponseWire',
     'WorkspaceClaimPrepareResponseWire', 'WorkspaceClaimRequestWire',
