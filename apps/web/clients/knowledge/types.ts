@@ -199,11 +199,29 @@ export interface KnowledgePaperHit {
 }
 
 /** 论文详情 */
+export interface KnowledgePaperAuthor {
+  name: string;
+  scholarId: string | null;
+  avatarPath: string | null;
+  institutions: KnowledgePaperInstitution[];
+}
+
+export interface KnowledgePaperInstitution {
+  name: string;
+  id: string | null;
+  path: string | null;
+}
+
 export interface KnowledgePaperDetail {
   id: string;
   title: string;
   abstract: string | null;
+  /** Compatible author-name list. */
   authors: string[];
+  /** Author identity, avatar and affiliation supplied by the detail endpoint. */
+  authorDetails?: KnowledgePaperAuthor[] | null;
+  /** Snake-case payloads can still arrive from legacy upstream responses. */
+  author_details?: KnowledgePaperAuthor[] | null;
   year: number | null;
   venue: string | null;
 

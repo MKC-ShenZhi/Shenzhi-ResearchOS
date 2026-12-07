@@ -2,6 +2,14 @@ import type { KnowledgePaperDetail } from "@/clients/knowledge";
 
 type CitationPaper = Pick<KnowledgePaperDetail, "title" | "authors" | "year" | "venue" | "doi">;
 
+function authorName(author: unknown): string {
+  if (typeof author === "string") return author.trim();
+  if (author && typeof author === "object" && "name" in author && typeof author.name === "string") {
+    return author.name.trim();
+  }
+  return "";
+}
+
 function present(value: string | number | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
@@ -9,7 +17,7 @@ function present(value: string | number | null | undefined): string | null {
 }
 
 export function formatCitationText(paper: CitationPaper): string {
-  const authors = paper.authors.map((author) => author.trim()).filter(Boolean);
+  const authors = paper.authors.map(authorName).filter(Boolean);
   const year = present(paper.year);
   const title = present(paper.title) ?? "未提供标题";
   const venue = present(paper.venue);
@@ -33,7 +41,7 @@ function escapeBibTeXValue(value: string): string {
 }
 
 export function generateCitationKey(paper: CitationPaper): string {
-  const author = paper.authors.find((item) => item.trim())?.trim().split(/\s+/).at(-1)?.toLowerCase() ?? "paper";
+  const author = paper.authors.map(authorName).find(Boolean)?.split(/\s+/).at(-1)?.toLowerCase() ?? "paper";
   const year = present(paper.year) ?? "nd";
   const words = (present(paper.title) ?? "untitled").match(/[A-Za-z0-9]+/g) ?? ["untitled"];
   const title = words.map((word, index) => index === 0 ? word.toLowerCase() : word[0].toUpperCase() + word.slice(1)).join("");
@@ -51,7 +59,7 @@ export function generateCitationFilename(title: string): string {
 
 export function formatBibTeX(paper: CitationPaper): string {
   const fields: Array<[string, string | null]> = [
-    ["author", paper.authors.map((author) => author.trim()).filter(Boolean).join(" and ") || null],
+    ["author", paper.authors.map(authorName).filter(Boolean).join(" and ") || null],
     ["title", present(paper.title)],
     ["year", present(paper.year)],
     ["howpublished", present(paper.venue)],

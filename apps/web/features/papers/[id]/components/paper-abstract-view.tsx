@@ -56,7 +56,7 @@ export function PaperAbstractView({
         <h1 className="text-[1.65rem] font-semibold leading-[1.2] tracking-[-0.025em] text-ink text-balance sm:text-3xl lg:text-[2.125rem] lg:leading-[1.22]">
           <LatexRenderer content={paper.title} inline />
         </h1>
-        <div className="mt-3"><PaperAuthors authors={paper.authors} /></div>
+        <div className="mt-3"><PaperAuthors authors={paper.authorDetails?.length ? paper.authorDetails : paper.author_details?.length ? paper.author_details : paper.authors} /></div>
         {(stats.length > 0 || (onOpenPaper && paper.pdfUrl)) && (
           <div className="mt-5 flex flex-wrap items-center gap-2">
             {onOpenPaper && paper.pdfUrl && (

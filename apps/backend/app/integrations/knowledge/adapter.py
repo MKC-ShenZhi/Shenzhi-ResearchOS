@@ -34,6 +34,8 @@ from app.schemas.knowledge import (
     KnowledgeSearchRequest,
     KnowledgeSearchResponse,
     KnowledgeSubjectSearchResponse,
+    PaperAuthorReference,
+    PaperInstitutionReference,
     PaperDetail,
     PaperSummary,
     PaperGraph,
@@ -132,6 +134,71 @@ def _string_list(value: Any) -> list[str]:
         if item:
             result.append(item)
     return result
+
+
+def _paper_author_details(value: Any) -> list[PaperAuthorReference]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise KnowledgeIntegrationError.contract_violation()
+
+    authors: list[PaperAuthorReference] = []
+    for entry in value:
+        if isinstance(entry, str):
+            name = entry.strip()
+            if name:
+                authors.append(PaperAuthorReference(name=name))
+            continue
+        if not isinstance(entry, dict):
+            raise KnowledgeIntegrationError.contract_violation()
+        name = _optional_string(entry.get('name'))
+        if not name:
+            raise KnowledgeIntegrationError.contract_violation()
+        scholar_id = _optional_string(entry.get('scholar_id', entry.get('scholarId')))
+        avatar = _optional_string(entry.get('avatar_path', entry.get('avatarPath')))
+        raw_institutions = entry.get('institutions', entry.get('affiliations'))
+        if raw_institutions is None:
+            institutions = []
+        elif not isinstance(raw_institutions, list):
+            raise KnowledgeIntegrationError.contract_violation()
+        else:
+            institutions = []
+            for institution in raw_institutions:
+                if not isinstance(institution, dict):
+                    raise KnowledgeIntegrationError.contract_violation()
+                institution_name = _optional_string(
+                    institution.get('name', institution.get('institution'))
+                )
+                if not institution_name:
+                    raise KnowledgeIntegrationError.contract_violation()
+                institution_path = _optional_string(
+                    institution.get('path', institution.get('avatar_path'))
+                )
+                if institution_path and not (
+                    SCHOLAR_AVATAR_PATH.fullmatch(institution_path)
+                    or institution_path.startswith('https://')
+                ):
+                    institution_path = None
+                elif institution_path and SCHOLAR_AVATAR_PATH.fullmatch(institution_path):
+                    institution_path = f'/api/v1/knowledge/scholar-avatar?path={quote(institution_path, safe="")}'
+                institutions.append(PaperInstitutionReference(
+                    name=institution_name,
+                    id=_optional_string(institution.get('id')),
+                    path=institution_path,
+                ))
+        if avatar and SCHOLAR_AVATAR_PATH.fullmatch(avatar):
+            avatar = f'/api/v1/knowledge/scholar-avatar?path={quote(avatar, safe="")}'
+        elif avatar and not avatar.startswith('https://'):
+            avatar = None
+        authors.append(PaperAuthorReference(
+            name=name,
+            scholar_id=scholar_id,
+            avatar_path=avatar,
+            institutions=institutions,
+        ))
+    return authors
 
 
 def _optional_int(value: Any) -> int | None:
@@ -403,11 +470,25 @@ def map_paper_detail(
         raise KnowledgeIntegrationError.contract_violation()
     paper_id = _required_string(item, 'paper_id')
     title = _required_string(item, 'title')
+    raw_authors = item.get('authors')
+    raw_author_details = item.get('author_details', item.get('authorDetails'))
+    author_details = _paper_author_details(
+        raw_author_details if raw_author_details is not None else raw_authors
+    )
+    author_names = (
+        _string_list(raw_authors)
+        if raw_authors is None or isinstance(raw_authors, (str, list))
+        and (isinstance(raw_authors, str) or all(isinstance(value, str) for value in raw_authors))
+        else []
+    )
+    if not author_names and author_details:
+        author_names = [author.name for author in author_details]
     return _contract_model(lambda: PaperDetail(
         id=paper_id,
         title=title,
         abstract=_optional_string(item.get('abstract')),
-        authors=_string_list(item.get('authors')),
+        authors=author_names,
+        author_details=author_details,
         year=_optional_int(item.get('year')),
         venue=_first_optional_string(item, 'venue', 'conference'),
         doi=_optional_string(item.get('doi')),

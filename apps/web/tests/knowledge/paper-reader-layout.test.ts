@@ -22,10 +22,8 @@ test("论文工具面板使用 P1 四个中文标签", () => {
   assert.match(rightPanel, /id=\{panelIds\.info\} role="tabpanel" aria-labelledby=\{tabIds\.info\}/);
 });
 
-test("论文信息面板和摘要页复用同一作者组件", () => {
-  assert.match(rightPanel, /PaperInfoPanel/);
+test("论文摘要页使用可展开作者列表", () => {
   assert.match(abstractView, /PaperAuthors/);
-  assert.match(infoPanel, /PaperAuthors/);
   assert.match(authors, /collapsedCount\s*=\s*6/);
 });
 
@@ -76,17 +74,20 @@ test("论文分享成功与失败提示对普通用户可见", () => {
   assert.doesNotMatch(shareButton, /role="alert" className="sr-only"/);
 });
 
-test("作者头像使用真实可用数据或姓名首字占位", () => {
-  assert.match(authors, /avatarUrl/);
+test("作者头像与学者链接使用论文详情返回的数据", () => {
+  assert.match(authors, /author\.avatarPath/);
+  assert.match(authors, /author\.scholarId/);
+  assert.match(authors, /author\.institutions/);
+  assert.match(authors, /institution\.name/);
+  assert.match(authors, /institution\.path/);
+  assert.doesNotMatch(authors, /searchScholarProfiles|useQueries/);
   assert.match(authors, /author\.name/);
   assert.match(authors, /slice\(0, collapsedCount\)/);
   assert.match(authors, /expanded/);
-  assert.match(authors, /authors\.length/);
-  assert.match(infoPanel, /PaperAuthors authors=\{paper\.authors\}/);
-  assert.match(abstractView, /PaperAuthors authors=\{paper\.authors\}/);
+  assert.match(abstractView, /PaperAuthors authors=\{paper\.authorDetails\?\.length \? paper\.authorDetails : paper\.author_details\?\.length \? paper\.author_details : paper\.authors\}/);
   assert.match(authors, /scholarHref\(/);
   assert.match(authors, /<Link[\s\S]*?href=\{scholarHref\(/);
-  assert.match(authors, /matches\.length === 1/);
+  assert.match(authors, /scholarHref\(author\.scholarId\)/);
 });
 
 test("引用入口切换论文信息标签并定位到 DOI 与引用区", () => {

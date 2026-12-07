@@ -17,9 +17,12 @@ export function PaperCitationPanel({ paper }: { paper: KnowledgePaperDetail }) {
   const citationText = formatCitationText(paper);
   const bibtex = formatBibTeX(paper);
   const citation = format === "bibtex" ? bibtex : citationText;
-  const author = paper.authors.find((item) => item.trim())?.trim();
+  const authorNames = paper.authors.map((item: unknown) =>
+    typeof item === "string" ? item.trim() : typeof item === "object" && item && "name" in item && typeof item.name === "string" ? item.name.trim() : "",
+  ).filter(Boolean);
+  const author = authorNames[0];
   const authorSummary = author
-    ? paper.authors.filter((item) => item.trim()).length > 1 ? `${author} 等` : author
+    ? authorNames.length > 1 ? `${author} 等` : author
     : "作者未知";
   const publication = [paper.venue, paper.year].filter((item) => item !== null && item !== undefined).join(" ");
   const citationMeta = [authorSummary, publication].filter(Boolean).join(" · ");

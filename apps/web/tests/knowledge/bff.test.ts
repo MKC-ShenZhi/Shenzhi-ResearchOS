@@ -155,6 +155,7 @@ test("BFF client requests Detail and Graph through same-origin routes", async ()
         title: "Paper",
         abstract: null,
         authors: [],
+        authorDetails: [],
         year: null,
         venue: null,
         doi: null,
