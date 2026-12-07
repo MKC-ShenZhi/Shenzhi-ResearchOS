@@ -11,6 +11,11 @@ import { Button } from "@/components/ui/button";
 import { apiPath } from "@/clients/backend/http";
 import { cn } from "@/lib/utils";
 import { paperExternalUrl } from "@/lib/navigation/paper";
+import type { PaperSelectionContext } from "../paper-agent";
+import { PaperTranslationPopover } from "./paper-translation-popover";
+import type { PaperTranslationPopoverControls } from "./paper-translation-popover";
+import type { PaperTranslationResult } from "../paper-translation";
+import type { AnnotationItem } from "@/clients/backend/paper-annotations";
 
 const PdfDocumentView = dynamic(
   () => import("./pdf-document-view").then((module) => module.PdfDocumentView),
@@ -60,6 +65,17 @@ export function PaperPdfViewer({
   setZoom,
   onViewerStateChange,
   onReachedEnd,
+  onAnnotationCreated,
+  onAskAISelection,
+  onTranslateSelection,
+  targetSelection,
+  onSelectionLocated,
+  translationSelection,
+  translation,
+  onExpandTranslation,
+  onTranslationSaved,
+  onOpenNote,
+  onCloseTranslation,
 }: {
   paperId: string;
   pdfUrl: string | null;
@@ -68,6 +84,17 @@ export function PaperPdfViewer({
   setZoom: Dispatch<SetStateAction<number>>;
   onViewerStateChange: (state: ViewerState) => void;
   onReachedEnd: () => void;
+  onAnnotationCreated?: (kind: "note" | "highlight") => void;
+  onAskAISelection?: (selection: PaperSelectionContext) => void;
+  onTranslateSelection?: (selection: PaperSelectionContext) => void;
+  targetSelection: PaperSelectionContext | null;
+  onSelectionLocated: () => void;
+  translationSelection: PaperSelectionContext | null;
+  translation: PaperTranslationPopoverControls;
+  onExpandTranslation: (result: PaperTranslationResult) => void;
+  onTranslationSaved: () => void;
+  onOpenNote: (item: AnnotationItem) => void;
+  onCloseTranslation: () => void;
 }) {
   const externalUrl = paperExternalUrl(pdfUrl);
   const [state, setState] = useState<ViewerState>(() => {
@@ -78,6 +105,7 @@ export function PaperPdfViewer({
   const [contentWidth, setContentWidth] = useState(0);
   const [retryKey, setRetryKey] = useState(0);
   const contentRef = useRef<HTMLDivElement>(null);
+  const readerRef = useRef<HTMLElement>(null);
   const pdfPath = apiPath(
     `/paper-resource/pdf?paperId=${encodeURIComponent(paperId)}`,
   );
@@ -150,12 +178,14 @@ export function PaperPdfViewer({
 
   return (
     <section
+      ref={readerRef}
       aria-label={`${title} PDF 阅读区`}
       className="flex h-full min-h-0 flex-col overflow-hidden bg-chip/60"
     >
       {showViewer && (
         <div
           ref={contentRef}
+          data-pdf-reader-root
           className="relative min-h-0 flex-1 overflow-auto p-4"
         >
           {(state === "loading" || state === "rendering") && (
@@ -167,7 +197,7 @@ export function PaperPdfViewer({
           )}
           {contentWidth > 0 && (
             <PdfDocumentView
-              key={`${paperId}-${retryKey}`}
+              key={`${paperId}-${retryKey}-${pdfPath}`}
               file={pdfPath}
               numPages={numPages}
               width={pageWidth}
@@ -177,6 +207,14 @@ export function PaperPdfViewer({
               onLoadError={handleDocumentError}
               onFirstPageReady={handleFirstPageReady}
               onReachedEnd={onReachedEnd}
+              onAnnotationCreated={onAnnotationCreated}
+              paperTitle={title}
+              onAskAI={onAskAISelection}
+              onTranslate={onTranslateSelection}
+              targetSelection={targetSelection}
+              translationSelection={translationSelection}
+              onSelectionLocated={onSelectionLocated}
+              onOpenNote={onOpenNote}
             />
           )}
         </div>
@@ -198,6 +236,14 @@ export function PaperPdfViewer({
           <p className="px-5 text-xs">可继续阅读摘要与元信息，或通过 DOI 访问论文主页。</p>
         </StatePanel>
       )}
+      {translationSelection && <PaperTranslationPopover
+        selection={translationSelection}
+        controls={translation}
+        readerRef={readerRef}
+        onExpand={onExpandTranslation}
+        onSaved={onTranslationSaved}
+        onClose={onCloseTranslation}
+      />}
     </section>
   );
 }

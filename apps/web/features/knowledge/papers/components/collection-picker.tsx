@@ -12,6 +12,7 @@ import { useCollections } from "@/stores/collections";
 export function CollectionPicker(props: {
   paperId: string;
   className?: string;
+  buttonClassName?: string;
   iconOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -24,6 +25,7 @@ export function CollectionPicker(props: {
 function CollectionPickerContent({
   paperId,
   className = "",
+  buttonClassName = "",
   iconOnly = false,
   onOpenChange,
   open,
@@ -31,6 +33,7 @@ function CollectionPickerContent({
 }: {
   paperId: string;
   className?: string;
+  buttonClassName?: string;
   iconOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
   open: boolean;
@@ -151,7 +154,7 @@ function CollectionPickerContent({
         aria-expanded={open}
         aria-label={iconOnly ? "收藏" : undefined}
         title={iconOnly ? "收藏" : undefined}
-        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg text-[13px] transition-colors ${iconOnly ? "size-8 shrink-0 justify-center" : "px-2 py-1.5"} ${active ? "text-primary" : "text-muted hover:bg-chip"}`}
+        className={`inline-flex cursor-pointer items-center gap-2 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${iconOnly ? "size-8 shrink-0 justify-center" : "h-10 shrink-0 border border-line bg-card px-4 text-sm font-medium shadow-sm hover:border-primary/30 hover:bg-primary-soft hover:text-primary"} ${active ? "text-primary" : iconOnly ? "text-muted hover:bg-chip" : "text-ink-2"} ${buttonClassName}`.trim()}
       >
         <Bookmark className="size-4" fill={active ? "currentColor" : "none"} />
         {!iconOnly && "收藏"}

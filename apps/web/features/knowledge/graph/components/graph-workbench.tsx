@@ -247,7 +247,7 @@ function paperDetailFromNode(node: KnowledgeGraphNode): KnowledgePaperDetail {
     id: node.id,
     title: node.label,
     abstract: node.properties.abstract ?? null,
-    authors: Array.isArray(node.properties.authors) ? (node.properties.authors as string[]) : [],
+    authors: Array.isArray(node.properties.authors) ? node.properties.authors as string[] : [],
     year: node.properties.year ?? null,
     venue: node.properties.venue ?? null,
     doi: node.properties.doi ?? null,

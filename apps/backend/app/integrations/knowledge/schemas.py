@@ -134,11 +134,20 @@ class UpstreamFundingSearchResponse(TypedDict):
     query: NotRequired[str]
 
 
+class UpstreamPaperAuthor(TypedDict, total=False):
+    name: str
+    scholar_id: str | None
+    avatar_path: str | None
+    institutions: list[dict[str, Any]] | None
+
+
 class UpstreamPaperResponse(TypedDict):
     paper_id: str
     title: str
     abstract: NotRequired[str | None]
-    authors: NotRequired[list[str] | str | None]
+    authors: NotRequired[list[str | UpstreamPaperAuthor] | str | None]
+    author_details: NotRequired[list[UpstreamPaperAuthor] | None]
+    authorDetails: NotRequired[list[UpstreamPaperAuthor] | None]
     year: NotRequired[int | str | None]
     venue: NotRequired[str | None]
     conference: NotRequired[str | None]
