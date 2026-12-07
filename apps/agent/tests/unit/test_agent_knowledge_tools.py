@@ -253,10 +253,13 @@ class FundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
                 }
 
         tools = {item.spec.name: item for item in knowledge_tools(FakeFundingService())}
-        fs_out = json.loads(await tools['funding_search'].execute(
+        output = await tools['funding_search'].execute(
             ToolCall('fs1', 'funding_search', {}),
             tools['funding_search'].spec.params_model(query='NSFC', limit=10, offset=0),
-        ))
+        )
+        fs_out = json.loads(output.content)
+        self.assertEqual(output.blocks, ())
+        self.assertEqual(output.block_candidates[0].data['amount'], 500000)
         row = fs_out['results'][0]
         self.assertEqual(row['funding_id'], 'fund:1')
         self.assertEqual(row['paper_count'], 0)

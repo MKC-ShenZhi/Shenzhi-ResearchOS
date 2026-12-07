@@ -19,7 +19,7 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `ToolOutput.references` / `ToolResult.references` | 携带完整候选来源元数据，供 Runtime 注册、历史读取及恢复 |
 | `packages/agent-contracts/src/agent_contracts/block_candidates.py` | 内部 BlockCandidate 证据 envelope，仅用于工具历史和 Checkpoint，不是前端消息字段 |
 | `apps/agent/src/agent_app/execution/block_candidates.py` | 通用卡片候选身份、去重、补全、摘要绑定与按选中 ID 调用适配器 |
-| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 学者原始结果到候选的收集，以及实际选中时到 Author Block 的纯映射 |
+| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 学者、科研资助原始结果到候选的收集，以及实际选中时到 Author/Funding Block 的纯映射 |
 | `ToolOutput.block_candidates` / `ToolResult.block_candidates` | 携带完整原始实体候选，由 Runtime 注册；不表示立即输出 Block |
 | Runtime / Worker | 驱动组装、沿用事件序号与持久化链路、在执行报告中保存最终 `message` |
 | `apps/web/clients/backend/agent-message.ts` | Web 消息类型、Zod 协议校验、六类消息事件解码 |
@@ -95,9 +95,9 @@ FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知
 | `navigation_categories` | 字符串数组，导引分类列表 |
 | `paper_count` | 非负严格整数，拒绝布尔、字符串、浮点及负数，保留真实 0 |
 
-Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；本轮未接入 Agent 的基金卡片生成适配，需另行确认。
+Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；Agent 经 funding_search 的候选注册和 LLM 选择接入基金卡片生成。
 
-Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 仅接入 Author 的可选生成，Paper、Funding 的候选生成适配尚未启用。
+Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 接入 Author、Funding 的可选生成，Paper 的候选生成适配尚未启用。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -148,6 +148,8 @@ PDF 保留已有正文分页、截断和 URL 行为。对于可识别的官方 a
 
 Scholar Tool 仍只调用 Backend 内部知识接口。`scholar_search` 在裁剪模型可见的结果和简介之前，将完整原始学者结果经纯候选收集函数放入 `ToolOutput.block_candidates`；`scholar_detail` 使用同一机制。两者都不构造正式 Block，不为了卡片追加详情查询。`scholar_papers` 暂不生成卡片候选。
 
+`funding_search` 复用同一条链路收集完整原始科研资助候选，以 Backend 返回的 funding_id/name 为身份和标题；缺少可用 ID 或名称时不注册。`funding_papers` 只返回论文预览，不从查询文本构造基金身份，也不以预览条数推算论文总数。
+
 内部 `BlockCandidate` 包含 `id/kind/key/title/data`：id 由程序按候选类型和稳定实体 key 计算，姓名相同不合并，姓名变化不改变身份；data 是未经卡片字段投影的完整原始结果。`execution/tools.py` 只校验和传递通用 envelope。工具通过 `ToolSpec.block_adapter` 声明 `BlockAdapter(kind, collect, build)`：collect 收集候选，也可用于旧工具历史恢复；build 仅在候选被实际选中时调用。实体字段与正式协议映射都留在 capabilities，不在 tools/runtime 增加 scholar/paper/funding 字段分支。
 
 Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、零值和机构数组顺序。给模型的工具结果增加精简 `block_candidates: [{id, kind, title}]` 清单，保留原有检索简报；完整原始候选只存在内部注册表、ToolResultMessage 的持久证据和 Checkpoint 中，不通过该清单送进模型。失败工具不注册。候选注册不发布卡片事件，模型可以不选、选一个或多个，不能默认全展示。
@@ -160,7 +162,7 @@ Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、�
 
 `[[block:...]]` 是选择标记，和 `[[cite:...]]` 的来源 ID 空间独立。MessageStream 使用同一个 CitationScanner 的扩展标记模式处理两者，默认引用扫描行为保持不变。标记可跨任意增量边界；代码、数学和转义示例保持字面文本。遇到合法选中标记时，先闭合已有 MarkdownBlock，再用能力适配器映射原始数据、校验正式 Block，并发送完整 block_start/block_end；后续 Markdown 创建新块。同一候选在一条消息中只在首次选中位置展示，未选择的候选不做正式 Block 映射。
 
-Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机构顺序、完整简介和有效 0，主题最多前三项，不生成 reference_ids。未知 ID、缺少可用适配器或选中数据无法通过正式契约时显示「卡片不可用」，未闭合完整选择前缀显示「卡片选择不完整」；原始候选 ID 不泄漏到这些占位文字中，诊断写入 metadata.invalid_block_candidates。非标记正文、既有引用和其他 Block 保留。
+Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机构顺序、完整简介和有效 0，主题最多前三项。Funding 适配只投影 FundingData 的四个已定义字段，保留原始 funding_id/name、分类顺序和重复项（展示层去重），保留计数 0 与 null，不生成未知字段。两者都不生成 reference_ids。未知 ID、缺少可用适配器或选中数据无法通过正式契约时显示「卡片不可用」，未闭合完整选择前缀显示「卡片选择不完整」；原始候选 ID 不泄漏到这些占位文字中，诊断写入 metadata.invalid_block_candidates。非标记正文、既有引用和其他 Block 保留。
 
 卡片选择标记不会进入可见 Markdown delta 或 final_text，后者汇总该次模型响应各 Markdown 段。原始 Provider transcript 保留模型选择标记供后续理解。完整候选随 ToolResultMessage 编解码和内部 history 校验保存，Checkpoint 额外保存运行内候选池，以便 compaction 移除旧工具文本后仍能恢复。恢复只读取持久候选或已声明的纯 collect，不读取模型 JSON、不联网补抓；旧历史和 Checkpoint 缺少新字段时默认为空。已发布卡片使用由候选 ID 派生的程序 Block ID，恢复后重复选择不会新增同一张卡片。
 

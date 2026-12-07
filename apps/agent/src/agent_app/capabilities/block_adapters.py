@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from agent_contracts.block_candidates import BlockCandidate
-from agent_contracts.messages import AuthorData, KnowledgeEntityBlock
+from agent_contracts.messages import AuthorData, FundingData, KnowledgeEntityBlock
 
 from agent_app.execution.block_candidates import BlockAdapter, block_candidate
 
@@ -54,3 +54,32 @@ def author_block(item: dict, identifier: str) -> KnowledgeEntityBlock | None:
 
 
 AUTHOR_BLOCK_ADAPTER = BlockAdapter(kind='author', collect=scholar_candidates, build=author_block)
+
+
+def funding_candidates(content: str) -> tuple[BlockCandidate, ...]:
+    payload = json.loads(content)
+    if not isinstance(payload, dict):
+        return ()
+    items = payload.get('items', payload.get('results', [payload]))
+    candidates = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        key, title = item.get('funding_id'), item.get('name')
+        if isinstance(key, str) and key.strip() and isinstance(title, str) and title.strip():
+            candidates.append(block_candidate(kind='funding', key=key, title=title, data=item))
+    return tuple(candidates)
+
+
+def funding_block(item: dict, identifier: str) -> KnowledgeEntityBlock | None:
+    entity_id, title = item.get('funding_id'), item.get('name')
+    if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(title, str) or not title.strip():
+        return None
+    data = {key: item[key] for key in (
+        'funding_type', 'program_category', 'navigation_categories', 'paper_count',
+    ) if key in item}
+    return KnowledgeEntityBlock(id=identifier, entity_type='funding', entity_id=entity_id,
+                                title=title, data=FundingData.model_validate(data))
+
+
+FUNDING_BLOCK_ADAPTER = BlockAdapter(kind='funding', collect=funding_candidates, build=funding_block)

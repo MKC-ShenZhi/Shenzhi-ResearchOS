@@ -10,7 +10,9 @@ from agent_app.errors import BusinessError
 from agent_app.execution.tools import Tool, ToolOutput, tool
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
 from agent_app.capabilities.reference_adapters import paper_search_references, paper_detail_references
-from agent_app.capabilities.block_adapters import AUTHOR_BLOCK_ADAPTER, scholar_candidates
+from agent_app.capabilities.block_adapters import (
+    AUTHOR_BLOCK_ADAPTER, FUNDING_BLOCK_ADAPTER, funding_candidates, scholar_candidates,
+)
 
 ABSTRACT_CHARS = 300
 MAX_SEARCH_LIMIT = 20
@@ -246,8 +248,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='funding_search',
           description='按基金名称、批准号或资助机构关键词检索科研资助候选实体，返回稳定 funding_id 与关联论文数。',
-          params=FundingSearchArgs, timeout_s=90.0)
-    async def funding_search(args: FundingSearchArgs) -> str:
+          params=FundingSearchArgs, timeout_s=90.0, block_adapter=FUNDING_BLOCK_ADAPTER)
+    async def funding_search(args: FundingSearchArgs) -> ToolOutput:
         clamped_limit = max(1, min(args.limit, MAX_SEARCH_LIMIT))
         clamped_offset = max(0, args.offset)
         response = await knowledge.search_fundings(args.query, limit=clamped_limit, offset=clamped_offset)
@@ -258,7 +260,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             'has_more': bool(response.get('has_more', False)),
             'total': response.get('total'),
         }
-        return _cap_results_json(output, results)
+        return ToolOutput(content=_cap_results_json(output, results),
+                          block_candidates=funding_candidates(json.dumps(response, ensure_ascii=False)))
 
     @tool(name='funding_papers',
           description='按基金名称或基金编号检索受该基金资助的关联论文列表。',

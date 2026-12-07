@@ -7,7 +7,7 @@
 - **工具组织（按实体拆分的共享工具）**：所有知识底座检索/详情工具统一注册在 [knowledge.py](../../apps/agent/src/agent_app/capabilities/knowledge.py) 中，经 [tool_registry.py](../../apps/agent/src/agent_app/application/tool_registry.py) 以 `layer='shared'` 挂载，默认在快速模式与深度模式下均可用（仅 `citation_graph` 受 `non_fast` 约束），且不依赖特定 Skill 勾选。
 - **跨服务边界**：Agent 不直接访问上游知识底座或业务数据库，统一通过 [BackendKnowledgeClient](../../apps/agent/src/agent_app/integrations/backend/knowledge.py) 调用 Backend 内部接口 `/api/v2/agent/internal/knowledge/*`，请求/响应均由 `packages/agent-contracts` 的严格 `WireModel` 校验。
 - **职责边界**：Tool 只负责调用知识底座并返回真实、干净的实体字段，不硬耦合前端 Block 包装字段（如 `block.id`、`type='knowledge_entity'`、`entity_type`），由后续消费者/适配层按统一契约组装。
-- **可选学者卡片**：`scholar_search`、`scholar_detail` 返回 `ToolOutput`，content 保留原有模型可见文本，block_candidates 携带完整原始结果；ToolSpec 仅声明能力适配器。Runtime 负责候选注册和精简 ID 清单，LLM 用 `[[block:候选ID]]` 选择展示位置，`capabilities/block_adapters.py` 仅映射实际选中项。Author 不携带 reference_ids，Paper/Funding 候选暂未接入；详细机制见 [消息块规范](message-blocks.md#可选实体卡片候选与位置选择)。
+- **可选实体卡片**：`scholar_search`、`scholar_detail`、`funding_search` 返回 `ToolOutput`，content 保留原有模型可见文本，block_candidates 携带完整原始结果；ToolSpec 仅声明能力适配器。Runtime 负责候选注册和精简 ID 清单，LLM 用 `[[block:候选ID]]` 选择展示位置，`capabilities/block_adapters.py` 仅映射实际选中项。Author 和 Funding 不携带 reference_ids，Paper 候选暂未接入；详细机制见 [消息块规范](message-blocks.md#可选实体卡片候选与位置选择)。
 
 ---
 
@@ -75,6 +75,8 @@ Tool 返回及 Wire 契约仅投影以下对齐字段，不透传 `paper_count`�
 | `program_category` | `string \| null` | 项目档案分类（有数据时返回，无数据时为 `null`） |
 | `navigation_categories` | `list[string] \| null` | 导引分类列表（有数据时返回，无数据时为 `null`） |
 | `paper_count` | `integer \| null` | 关联论文数（非负整数，真实 `0` 保留，缺失时为 `null` 不得转为 `0`） |
+
+`funding_search` 在模型简报的长度裁剪之外保留全部原始候选，只有 LLM 选中后才映射这四个 FundingData 字段；不追加详情查询。`funding_papers` 仅提供有限论文预览，不注册基金卡片候选，也不以预览数量推算 `paper_count`。可选字段缺失时沿用既有 Web 隐藏规则。
 
 ---
 
