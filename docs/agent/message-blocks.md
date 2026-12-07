@@ -26,6 +26,7 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `apps/web/features/agent-chat/message-state.ts` | 无 React 依赖的 Block/Reference 组装、事件去重和最终快照校准 |
 | `apps/web/features/agent-chat/session-state.ts` | Backend 历史 Turn 到页面会话状态的恢复 |
 | `apps/web/features/agent-chat/components/message-renderer.tsx` | 消息组织、创建时间与状态展示 |
+| `apps/web/features/agent-chat/components/message-document.ts` | 消息级连续 Markdown 投影、内部卡片位置节点及安全管线后的节点插入 |
 | `apps/web/features/agent-chat/components/block-renderer.tsx` | Block 类型分发与未知类型降级 |
 | `apps/web/features/agent-chat/components/blocks/markdown-block.tsx` | MarkdownBlock 协议到正文 Renderer 的适配 |
 | `apps/web/features/agent-chat/components/blocks/image-block.tsx` | 原始比例图片、说明、来源角标和失败占位 |
@@ -190,11 +191,11 @@ Feature 在每个助手 Turn 的 `structured` 中保存 `AgentMessageState`，�
 
 ## Web 展示层
 
-`MessageRenderer` 直接读取 `structured.message`，按数组顺序展示 Block；只展示元数据中的创建时间和状态。时间以 Unix 秒读取，显示上海时区日期时间。`id`、`entity_id`、`schema_version` 和附加 metadata 不显示。未知 Block 显示简短占位，前后已知内容继续可读，不输出未知载荷。
+`MessageRenderer` 直接读取 `structured.message`，按数组顺序投影为一份连续正文：同一 AIMessage 的全部 MarkdownBlock 保留原始空白并连续解析，非 Markdown Block 在原位置保留消息内受控节点，再交给已有 BlockRenderer 展示。协议和 Agent 流式事件不变，不新增正文分组字段。只展示元数据中的创建时间和状态。时间以 Unix 秒读取，显示上海时区日期时间。`id`、`entity_id`、`schema_version` 和附加 metadata 不显示。未知 Block 显示简短占位，前后已知内容继续可读，不输出未知载荷。
 
-`MarkdownBlock` 将 content 交给局部 `StreamdownRenderer`；当前打开的块随 SSE 增量以 streaming 模式渲染，已闭合块和历史使用 static。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。思考和工具过程保留；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
+结构化消息正文使用一个消息级 `StreamdownRenderer`。流式时通过现有 parseMarkdownIntoBlocksFn 将整份正文作为一个解析输入，避免 Streamdown 的显示分块再次切断上下文；消息完成及历史使用 static。`messageDocument` 为非 Markdown Block 生成原文中不存在的内部位置 token，经过原有 sanitize/harden 后再将 token 替换为受控节点，组件只按位置索引访问该消息已有 Block，不接受模型 HTML 指定卡片。流节点从 p/a/strong/code/pre 等不合适容器中提升，保留列表项和 blockquote 容器，避免无效 DOM 嵌套。原文缩进不统一清除，真实缩进代码和围栏代码保留。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。独立 MarkdownBlock 和思考等旧正文仍可使用原有 Renderer；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
 
-MessageRenderer 按 Block 顺序收集 Markdown 引用及 ImageBlock/KnowledgeEntityBlock.reference_ids 的首次出现顺序，角标和来源列表共用编号；忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
+MessageRenderer 在连续 Markdown 上下文中收集引用位置，并与 ImageBlock/KnowledgeEntityBlock.reference_ids 所在原文位置合并，角标和来源列表共用首次出现顺序及编号；跨 MarkdownBlock 的列表、代码和公式上下文不中断。忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
 
 图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标与正文共用悬停预览和来源直达规则；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
 

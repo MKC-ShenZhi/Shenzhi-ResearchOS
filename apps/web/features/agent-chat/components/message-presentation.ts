@@ -1,6 +1,7 @@
-import { isImageBlock, isKnowledgeEntityBlock, isMarkdownBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
+import { isImageBlock, isKnowledgeEntityBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
 import { paperHref } from "../../../lib/navigation/paper";
-import { markdownCitationIds } from "../../../clients/backend/message-citations";
+import { markdownCitations } from "../../../clients/backend/message-citations";
+import { messageDocument } from "./message-document";
 import type { CitationTarget } from "./citation-markers";
 
 export const MESSAGE_STATUS: Record<AgentMessage["status"], string> = {
@@ -71,15 +72,14 @@ export function referenceAnchor(prefix: string, number: number): string {
 
 /** Read citation positions without counting literal code/math/link examples. */
 export function citedReferenceIds(blocks: AgentMessage["blocks"]): string[] {
-  const ids = new Set<string>();
-  for (const block of blocks) {
+  const document = messageDocument(blocks);
+  const entries = markdownCitations(document.markdown).map((citation) => ({ ...citation, order: document.slots.length }));
+  for (const [order, { block, offset }] of document.slots.entries()) {
     if (isImageBlock(block) || (isKnowledgeEntityBlock(block) && "reference_ids" in block)) {
-      for (const id of block.reference_ids ?? []) ids.add(id);
+      for (const id of block.reference_ids ?? []) entries.push({ id, offset, order });
     }
-    if (!isMarkdownBlock(block)) continue;
-    for (const id of markdownCitationIds(block.content)) ids.add(id);
   }
-  return [...ids];
+  return [...new Set(entries.sort((a, b) => a.offset - b.offset || a.order - b.order).map((entry) => entry.id))];
 }
 
 export function citationTargets(references: readonly Reference[], prefix: string,

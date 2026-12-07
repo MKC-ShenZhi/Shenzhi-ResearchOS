@@ -1,4 +1,5 @@
 import type { AgentMessage, MarkdownBlock } from "../../clients/backend/agent-message";
+import { isMarkdownBlock } from "../../clients/backend/agent-message";
 
 export interface MockMessageEvent { id: string; event: string; data: unknown }
 
@@ -17,7 +18,7 @@ export function messageFixture(status: AgentMessage["status"] = "done", id = "ms
   };
 }
 
-export function messageEvents(message = messageFixture()): MockMessageEvent[] {
+export function messageEvents(message: AgentMessage = messageFixture()): MockMessageEvent[] {
   const events: Array<{ event: string; data: unknown }> = [
     { event: "message_start", data: { message: {
       ...structuredClone(message), status: "running", blocks: [], references: [], metadata: { model: "mock/model" },
@@ -27,9 +28,11 @@ export function messageEvents(message = messageFixture()): MockMessageEvent[] {
     events.push({ event: "reference_upsert", data: { message_id: message.id, reference: structuredClone(reference) } });
   }
   for (const block of message.blocks) {
-    events.push({ event: "block_start", data: { message_id: message.id, block: { ...block, content: "" } } });
-    for (const delta of [block.content.slice(0, 23), block.content.slice(23, 29), block.content.slice(29)]) {
-      events.push({ event: "block_delta", data: { message_id: message.id, block_id: block.id, delta } });
+    events.push({ event: "block_start", data: { message_id: message.id, block: isMarkdownBlock(block) ? { ...block, content: "" } : block } });
+    if (isMarkdownBlock(block)) {
+      for (const delta of [block.content.slice(0, 23), block.content.slice(23, 29), block.content.slice(29)]) {
+        events.push({ event: "block_delta", data: { message_id: message.id, block_id: block.id, delta } });
+      }
     }
     events.push({ event: "block_end", data: { message_id: message.id, block_id: block.id } });
   }

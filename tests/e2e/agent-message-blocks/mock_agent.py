@@ -20,6 +20,8 @@ from fastapi.responses import HTMLResponse
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
 SCENARIOS = {
+    'markdown_context': {'title': 'Markdown 插卡上下文',
+                         'prompt': '用嵌套列表和引用介绍学者与论文，穿插卡片，并保留真实代码示例。'},
     'funding': {'title': 'Funding Card 完整信息与分类去重',
                 'prompt': '请介绍这个科研资助项目，并给出基金详情入口。'},
     'funding_zero': {'title': 'Funding Card 零篇论文与缺省分类',
@@ -273,6 +275,8 @@ def funding_fixture(case):
 
 
 def message_fixture(case='image', origin=None, session_id=None):
+    if case == 'markdown_context':
+        return json.loads((ASSET.parent / 'markdown-card-context.json').read_text(encoding='utf-8'))
     if case.startswith('funding'):
         return funding_fixture(case)
     if case.startswith('author'):

@@ -1,11 +1,13 @@
 "use client";
 
-import { useId, useMemo } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import type { AgentMessage } from "../../../clients/backend/agent-message";
 import { BlockRenderer } from "./block-renderer";
 import { ReferencesRenderer } from "./references-renderer";
 import { citationTargets, citedReferenceIds, messageTime, MESSAGE_STATUS } from "./message-presentation";
 import { ReferenceWorkspace, useReferenceWorkspace } from "./reference-workspace";
+import { messageDocument } from "./message-document";
+import { StreamdownRenderer } from "./streamdown-renderer";
 
 type MessageRendererProps = {
   message: AgentMessage; activeBlockId?: string | null; isStreaming?: boolean;
@@ -21,12 +23,19 @@ export function MessageRenderer(props: MessageRendererProps) {
 function MessageContent({ message, activeBlockId = null, isStreaming = false, appearance = "card" }: MessageRendererProps) {
   const anchorPrefix = `agent-message-${useId().replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const time = messageTime(message.created_at);
+  const [slotNonce] = useState(() => globalThis.crypto.randomUUID());
+  const document = useMemo(() => messageDocument(message.blocks, slotNonce), [message.blocks, slotNonce]);
+  const messageSlots = useMemo(() => document.slots.map((slot) => slot.token), [document]);
   const { citations, references } = useMemo(() => {
     const ids = citedReferenceIds(message.blocks);
     const sources = new Map(message.references.map((reference) => [reference.id, reference]));
     return { citations: citationTargets(message.references, anchorPrefix, ids, message.status === "running"),
       references: ids.flatMap((id) => sources.has(id) ? [sources.get(id)!] : []) };
   }, [message.blocks, message.references, message.status, anchorPrefix]);
+  const renderEmbeddedBlock = useCallback((index: number) => {
+    const slot = document.slots[index];
+    return slot ? <BlockRenderer block={slot.block} citations={citations} /> : null;
+  }, [document.slots, citations]);
   return (
     <article aria-label="AI 回复" className={appearance === "document"
       ? "min-w-0 bg-transparent"
@@ -35,11 +44,9 @@ function MessageContent({ message, activeBlockId = null, isStreaming = false, ap
         {time && <time dateTime={time.dateTime}>{time.label}</time>}
         <span role="status" aria-live="polite">{MESSAGE_STATUS[message.status]}</span>
       </div>
-      <div className="space-y-3">
-        {message.blocks.map((block) => <BlockRenderer key={block.id} block={block}
-          citations={citations}
-          isStreaming={isStreaming && message.status === "running" && activeBlockId === block.id} />)}
-      </div>
+      <StreamdownRenderer content={document.content} messageSlots={messageSlots}
+        renderMessageBlock={renderEmbeddedBlock} citations={citations}
+        isStreaming={isStreaming && message.status === "running" && activeBlockId !== null} />
       <ReferencesRenderer references={references} messageId={message.id} citations={citations} />
     </article>
   );

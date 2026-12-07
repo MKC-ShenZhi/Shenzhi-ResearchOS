@@ -19,6 +19,7 @@ uv run --locked --project apps/backend python tests/e2e/agent-message-blocks/fix
 - Image Block 图片加载失败：合法资源 URL 返回 404，保留正文架构解读。
 - Paper Card 正常：以 Diffusion Policy 为对照，推荐少步流策略论文并给出阅读重点。
 - Paper Card 仅标题：data 使用空对象，保留论文入口。
+- Markdown 插卡上下文：嵌套列表中插入学者卡片，引用段中插入论文卡片；卡片后的子列表和引文保留原上下文，真实缩进代码、围栏代码及引用编号保持正常，刷新后结果一致。
 - References 悬停与来源面板：正文重复引用内部论文、外部论文和网页；可查看摘要预览、底部汇总和右侧来源面板。
 - 其他六个异常校验场景：图片地址不安全、来源缺失、重复标识，以及论文附加字段、来源、年份异常。全部会话仍在侧边栏和预览入口中保留。
 
@@ -98,3 +99,5 @@ PaperCard 额外覆盖：完整/空 data 经真实 Backend 校验、SSE 和历�
 - `assets/KnowledgeEntity/paper-detail.json`：同论文的上游详情快照，用于离线详情页导航验证。
 
 后续 Block 可以扩展 mock 消息和用例，继续复用这套服务边界；不需要复制一套 Backend 或 Renderer。
+
+`assets/markdown-card-context.json` 是上述上下文场景的共用消息数据。Web 的 `message-document.test.ts` 和 `message-document-rendering.test.mjs` 使用同一份数据，在进程内验证实际 MessageRenderer/Streamdown、分片 Mock SSE、历史恢复及受控节点安全边界，不启动浏览器或端到端服务。

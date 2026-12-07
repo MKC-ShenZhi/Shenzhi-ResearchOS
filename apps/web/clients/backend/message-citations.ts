@@ -1,8 +1,14 @@
 /** Citation positions shared by wire validation and message-wide numbering. */
 export function markdownCitationIds(content: string): string[] {
-  const ids: string[] = [];
+  return markdownCitations(content).map((citation) => citation.id);
+}
+
+export function markdownCitations(content: string): Array<{ id: string; offset: number }> {
+  const citations: Array<{ id: string; offset: number }> = [];
   // Existing links already own their label; a citation example in it is literal.
-  const text = content.replace(/!?\[(?:[^\[\]]|\[\[cite:[^\]]*\]\])*\]\([^)]*\)/g, "");
+  const text = content.replace(/!?\[(?:[^\[\]]|\[\[cite:[^\]]*\]\])*\]\([^)]*\)/g,
+    // Keep source offsets without manufacturing indentation before later citations.
+    (link) => link.replace(/[^\r\n]/g, "x"));
   let line = "", fence = "", inline = 0, math = "";
   let openingFence = false, inList = false;
   const write = (value: string) => {
@@ -51,10 +57,10 @@ export function markdownCitationIds(content: string): string[] {
       const end = text.indexOf("]]", index + 7);
       if (end >= 0) {
         const key = text.slice(index + 7, end);
-        if (!/[\[\]\r\n]/.test(key)) { ids.push(key); write(text.slice(index, end + 2)); index = end + 2; continue; }
+        if (!/[\[\]\r\n]/.test(key)) { citations.push({ id: key, offset: index }); write(text.slice(index, end + 2)); index = end + 2; continue; }
       }
     }
     write(character); index++;
   }
-  return ids;
+  return citations;
 }

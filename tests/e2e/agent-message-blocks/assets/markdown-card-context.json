@@ -1,0 +1,17 @@
+{
+  "id": "message_markdown_context",
+  "role": "assistant",
+  "status": "done",
+  "created_at": 1796630400,
+  "schema_version": 1,
+  "blocks": [
+    { "id": "context_intro", "type": "markdown", "content": "- **学者方向**：先了解这位学者。\n" },
+    { "id": "context_author", "type": "knowledge_entity", "entity_type": "author", "entity_id": "scholar:mock-0001", "title": "林知远", "data": { "name_zh": "林知远", "name_en": "Zhi-Yuan Lin" } },
+    { "id": "context_middle", "type": "markdown", "content": "\n    - 卡片后的子列表仍属于学者方向。[[cite:paper_ref]]\n        - 更深一层的说明保留缩进。\n\n> 阅读建议：对照原论文理解方法。\n" },
+    { "id": "context_paper", "type": "knowledge_entity", "entity_type": "paper", "entity_id": "paper:nt4lmgz7v9_openreview:35ddb0778768", "title": "Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings", "reference_ids": ["paper_ref"] },
+    { "id": "context_outro", "type": "markdown", "content": "\n> 卡片后的引文继续保持引用样式。[[cite:paper_ref]]\n\n真实缩进代码：\n\n    print('keep four spaces')\n\n```python\nif ready:\n    print('keep code indentation')\n```\n\n- 后续列表继续正常显示。\n" }
+  ],
+  "references": [
+    { "id": "paper_ref", "type": "paper", "entity_id": "paper:nt4lmgz7v9_openreview:35ddb0778768", "title": "Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings" }
+  ]
+}
