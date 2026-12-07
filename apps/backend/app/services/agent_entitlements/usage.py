@@ -234,11 +234,17 @@ class UsageSettlement:
                         evidence={'manifest_id': manifest.manifest_id})
             root.status = 'closed'
             status = 'settled'
+        elif (not complete and not root.overage and policy_row.approved
+                and policy.unused_release_strategy == 'sealed_complete_only'
+                and await self.close_sealed_failed_unknown(db, manifest, root)):
+            # Conservative holds remain deducted; close the grant so failed calls cannot deadlock future plan changes.
+            root.status = 'closed'
+            status = 'reconciliation_required'
         root.settlement_status = status
         db.add(TaskCloseRow(manifest_id=manifest.manifest_id, grant_id=root.grant_id, payload=raw, status=status))
         return status
 
-    async def close_complete(self, db, manifest, root):
+    async def _close_sealed_facts(self, db, manifest, root):
         """Re-evaluate live settlement rows; never trust a cached close status."""
         permits = (await db.scalars(select(CallPermitRow).where(CallPermitRow.grant_id == root.grant_id,
                                                               CallPermitRow.state != 'denied'))).all()
@@ -246,26 +252,46 @@ class UsageSettlement:
         inbox = (await db.scalars(select(UsageInboxRow).where(UsageInboxRow.task_id == manifest.task_id))).all()
         projections = (await db.scalars(select(UsageProjectionRow).where(UsageProjectionRow.task_id == manifest.task_id))).all()
         sequences = sorted(i.sequence for i in inbox)
-        complete = (len(sequences) == manifest.last_task_usage_sequence and
-                    all(v == i + 1 for i, v in enumerate(sequences)))
+        sealed = (len(sequences) == manifest.last_task_usage_sequence and
+                  all(v == i + 1 for i, v in enumerate(sequences)))
         revisions = {}
         for i in inbox:
             revisions.setdefault(i.call_id, []).append(i.revision)
-        complete = complete and all(sorted(v) == list(range(1, max(v) + 1)) for v in revisions.values())
+        sealed = sealed and all(sorted(v) == list(range(1, max(v) + 1)) for v in revisions.values())
         calls = {p.call_id for p in projections}
         unknown = {p.call_id for p in projections if p.settlement_status not in ('settled', 'adjusted')}
         started = [p for p in permits if p.start and p.state != 'void']
-        complete = complete and all(i.verification_status == 'verified' for i in inbox)
-        complete = complete and set(manifest.permit_ids) == {p.permit_id for p in permits}
-        complete = complete and set(manifest.call_ids) == calls == {p.call_id for p in started}
-        complete = complete and manifest.call_count == len(calls) and len(manifest.call_ids) == len(calls)
-        complete = complete and set(manifest.run_ids) >= {p.request['run_id'] for p in permits}
-        complete = complete and set(manifest.execution_ids) >= {p.request['execution_id'] for p in permits}
-        complete = complete and manifest.all_executions_sealed and manifest.no_startable_permits
-        complete = complete and not unknown and not manifest.unknown_call_ids and not manifest.missing_sequences
-        complete = complete and manifest.outbox_ack_high_watermark == manifest.last_task_usage_sequence
-        complete = complete and all(p.state in ('void', 'completed') and not any(p.held.values()) for p in permits)
-        return complete
+        sealed = sealed and all(i.verification_status == 'verified' for i in inbox)
+        sealed = sealed and set(manifest.permit_ids) == {p.permit_id for p in permits}
+        sealed = sealed and set(manifest.call_ids) == calls == {p.call_id for p in started}
+        sealed = sealed and manifest.call_count == len(calls) and len(manifest.call_ids) == len(calls)
+        sealed = sealed and set(manifest.run_ids) >= {p.request['run_id'] for p in permits}
+        sealed = sealed and set(manifest.execution_ids) >= {p.request['execution_id'] for p in permits}
+        sealed = sealed and manifest.all_executions_sealed and manifest.no_startable_permits
+        sealed = sealed and manifest.outbox_ack_high_watermark == manifest.last_task_usage_sequence
+        return sealed, permits, projections, unknown
+
+    async def close_complete(self, db, manifest, root):
+        sealed, permits, _projections, unknown = await self._close_sealed_facts(db, manifest, root)
+        return (sealed and not unknown and not manifest.unknown_call_ids and not manifest.missing_sequences and
+                all(p.state in ('void', 'completed') and not any(p.held.values()) for p in permits))
+
+    async def close_sealed_failed_unknown(self, db, manifest, root) -> bool:
+        """True when all unmeasured calls are sealed failed/timed_out calls with conservative holds intact."""
+        sealed, permits, projections, unknown = await self._close_sealed_facts(db, manifest, root)
+        if not (sealed and unknown and not manifest.missing_sequences and set(manifest.unknown_call_ids) <= unknown):
+            return False
+        for projection in projections:
+            if projection.call_id not in unknown:
+                continue
+            delta = UsageDelta.model_validate(projection.payload)
+            if delta.phase == 'started' or delta.outcome not in ('failed', 'timed_out') or delta.usage_status != 'unknown':
+                return False
+        return all(
+            (p.state in ('void', 'completed') and not any(p.held.values()))
+            or (p.state == 'unknown' and p.call_id in unknown)
+            for p in permits
+        )
 
     async def task_usage(self, db, *, task_id, owner_id):
         profile = await db.scalar(select(MeteringProfileRow).where(MeteringProfileRow.task_id == task_id,
