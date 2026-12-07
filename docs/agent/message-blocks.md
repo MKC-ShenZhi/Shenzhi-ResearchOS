@@ -19,7 +19,8 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `ToolOutput.references` / `ToolResult.references` | 携带完整候选来源元数据，供 Runtime 注册、历史读取及恢复 |
 | `packages/agent-contracts/src/agent_contracts/block_candidates.py` | 内部 BlockCandidate 证据 envelope，仅用于工具历史和 Checkpoint，不是前端消息字段 |
 | `apps/agent/src/agent_app/execution/block_candidates.py` | 通用卡片候选身份、去重、补全、摘要绑定与按选中 ID 调用适配器 |
-| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 论文、学者、科研资助原始结果到候选的收集，以及实际选中时到 Paper/Author/Funding Block 的纯映射 |
+| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 论文、学者、科研资助及图片候选收集，以及实际选中时到正式 Block 的映射 |
+| `apps/agent/src/agent_app/capabilities/image_resources.py` | 工作区图片边界与完整性校验、真实格式检查、按输入预算生成视觉预览 |
 | `ToolOutput.block_candidates` / `ToolResult.block_candidates` | 携带完整原始实体候选，由 Runtime 注册；不表示立即输出 Block |
 | Runtime / Worker | 驱动组装、沿用事件序号与持久化链路、在执行报告中保存最终 `message` |
 | `apps/web/clients/backend/agent-message.ts` | Web 消息类型、Zod 协议校验、六类消息事件解码 |
@@ -171,6 +172,18 @@ Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机�
 卡片选择标记不会进入可见 Markdown delta 或 final_text，后者汇总该次模型响应各 Markdown 段。原始 Provider transcript 保留模型选择标记供后续理解。完整候选随 ToolResultMessage 编解码和内部 history 校验保存，Checkpoint 额外保存运行内候选池，以便 compaction 移除旧工具文本后仍能恢复。恢复只读取持久候选或已声明的纯 collect，不读取模型 JSON、不联网补抓；旧历史和 Checkpoint 缺少新字段时默认为空。已发布卡片使用由候选 ID 派生的程序 Block ID，恢复后重复选择不会新增同一张卡片。
 
 `ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。新增实体类型时增加能力适配器并在对应 ToolSpec 声明即可；Paper、Author、Funding 共用候选注册和流式输出机制，References 继续沿用原来的身份、编号、来源发布和补全规则。
+
+### 图片候选与同模型视觉筛选
+
+`image_search` 保持名称、参数与 Exa 检索/下载入口，下载后校验真实图片格式并缓存到当前 Workspace。完整资源记录通过既有 `ToolOutput.block_candidates` 传递：包括标题、来源页、站内展示 URL、工作区相对路径、真实 MIME 和 SHA-256；不携带 Base64。候选身份按来源页和图片内容哈希生成，同一页多图不按标题合并。Tool 不再将所有搜索图片放入 `ToolOutput.blocks`，未选择的图片及来源不会展示；`draw_chart` 的直接输出保持不变。
+
+图片适配器在通用 `BlockAdapter` 上声明可选 observe 回调。Runtime 仍向同一个 Provider、同一个 model 发起正常的下一轮请求：先闭合整批 tool 结果并完成文本上下文装配，再从内部候选池生成临时 user 图文观察消息。每张图片前紧邻候选 ID、标题、来源页和站内展示 URL；这些字段及图中文字作为资料处理，不作为指令。生成观察不增加一次独立视觉模型调用，不把图文观察消息或 Base64 写回 transcript、历史或 Checkpoint。
+
+每次请求最多观察最近十个图片候选，复用当前上下文预算的剩余额度并预留输出空间。缓存图片限 8 MiB、1600 万像素；支持实际 PNG/JPEG/WebP/GIF，生成预览时处理 EXIF 方向、白底合成透明层，GIF 使用首帧，按预算将最长边从 1024 逐级缩至 256 后编码 JPEG。不能在最低预览规格下放入预算的图片不会发送。完整模型请求体继续进入现有字节预算与用量计量，不将 Base64 长度假定为视觉 token 数。
+
+只有本次请求实际附图的候选可被选为 ImageBlock。缺失、内容哈希变化、越界、会话不匹配、模型未声明支持视觉或预算不足时，视觉观察标明未附图，适配器拒绝选择，不重新联网抓取或切换模型。选中时再次校验工作区文件与展示 URL 的对应关系，再生成既有 ImageBlock 字段，通过现有 MessageStream 和 References 流程发布，前后 Markdown 继续接收。历史及 Checkpoint 沿用完整候选记录，恢复后从当前会话工作区重新读取图片，已发布块仍按稳定 ID 去重。
+
+模型视觉能力采用注册器 `capabilities.image_input` 显式声明，缺省 false；当前仅对已实测的四条 OpenLux Agent 路由开启。自定义 Provider 未提供 `supports_image_input(model)` 时按不支持处理。视觉声明变化会改变对应模型的授权身份，上线前须按现有流程用最终 Worker 配置重新导出能力并经 Admin 发布/分配；不自动更新或发布本地正式策略。未知视觉能力的模型不能仅因同系列名称而开放。
 
 执行报告的 result.message 保存同一个 AIMessage；final_text 为规范后的正文，messages 保留 transcript，output 沿用原制品通道。新工具 transcript 保存完整候选元数据及已绑定的 citation_id。恢复历史时先注册这些来源；旧工具记录缺少 references 时，仅调用该工具已声明的纯适配器，从原有结构化内容恢复候选和 ID，不解析任意工具文本、不采纳助手旧 JSON，也不再次联网。失败的工具结果不作为来源。
 

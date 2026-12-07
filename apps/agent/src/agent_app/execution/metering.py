@@ -82,11 +82,14 @@ def model_identity(resolved):
     route_revision = os.getenv('AGENT_MODEL_ROUTE_REVISION', '').strip()
     if not route_revision:
         raise BusinessError(20004, '模型非敏感路由修订未配置，拒绝计量执行', 503)
+    capabilities = resolved.spec.capabilities.model_dump(mode='json')
+    if not capabilities.get('image_input'):
+        capabilities.pop('image_input', None)  # Preserve identities of unchanged text-only models.
     return ModelIdentity(schema_version=1, kind='model', capability_id='model:' + resolved.spec.id,
         provider_id=resolved.provider.spec.id, registry_model_id=resolved.spec.id,
         upstream_model=resolved.upstream_model, configuration_release_digest=digest({
             'protocol': resolved.provider.spec.protocol,
-            'capabilities': resolved.spec.capabilities.model_dump(mode='json'),
+            'capabilities': capabilities,
             'request_params': resolved.spec.request_params,
             'route_revision': route_revision,
             'thinking_disabled': os.getenv('AGENT_DISABLE_THINKING', '').strip().lower() == 'true',

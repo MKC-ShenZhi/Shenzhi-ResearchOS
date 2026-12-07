@@ -1,10 +1,12 @@
 """Image response compatibility and tool caching with mock HTTP only."""
 import asyncio
 import json
+import io
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PIL import Image
 
 from agent_app.capabilities import chart_tools
 from agent_app.execution.tools import ToolOutput
@@ -48,14 +50,16 @@ def test_invalid_entries_are_ignored_without_losing_valid_images():
 def test_real_adapter_payload_and_tool_cache_with_mock_http(tmp_path, monkeypatch):
     monkeypatch.setenv('EXA_API_KEY', 'mock-key')
     requests = []
-    png = b'\x89PNG\r\n\x1a\nmock image bytes'
+    buffer = io.BytesIO()
+    Image.new('RGB', (32, 32), 'red').save(buffer, format='PNG')
+    png = buffer.getvalue()
 
     def handler(request):
         requests.append(request)
         if request.method == 'POST':
             payload = json.loads(request.content)
-            assert payload == {'query': 'diagram', 'type': 'neural', 'numResults': 2,
-                               'contents': {'extras': {'imageLinks': 2, 'richImageLinks': 2}}}
+            assert payload == {'query': 'diagram', 'type': 'neural', 'numResults': 5,
+                               'contents': {'extras': {'imageLinks': 5, 'richImageLinks': 5}}}
             return httpx.Response(200, json={'results': [{
                 'title': 'Diagram', 'url': 'https://example.test/source',
                 'extras': {'imageLinks': ['https://203.0.113.10/one.png', 'https://203.0.113.10/two.png']},
@@ -67,13 +71,17 @@ def test_real_adapter_payload_and_tool_cache_with_mock_http(tmp_path, monkeypatc
                                         transport=httpx.MockTransport(handler))
     call = ToolCall('images', 'image_search', {'query': 'diagram', 'limit': 2})
     output = asyncio.run(tool.execute(call, tool.spec.params_model.model_validate(call.arguments)))
-    body = json.loads(output)
+    body = json.loads(output.content)
+    assert output.blocks == ()
+    assert len(output.block_candidates) == 2
     assert len(body['images']) == 2
     assert len(requests) == 3
     assert len(list((tmp_path / 'images').iterdir())) == 2
     assert all(path.read_bytes() == png for path in (tmp_path / 'images').iterdir())
     assert all(image['source_url'] == 'https://example.test/source' for image in body['images'])
-    assert body['markdown'] == '\n\n'.join(image['markdown'] for image in body['images'])
+    assert 'markdown' not in body
+    assert all(candidate.data['media_type'] == 'image/png' for candidate in output.block_candidates)
+    assert all((tmp_path / candidate.data['resource_path']).read_bytes() == png for candidate in output.block_candidates)
 
 
 @pytest.mark.parametrize('images,reason', [([], 'no_image_links'), ([{

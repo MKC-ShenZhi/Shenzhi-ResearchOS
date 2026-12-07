@@ -29,7 +29,7 @@ from agent_app.execution.compaction import (
     estimate_context_chars, format_file_operations, plan_compaction,
     split_off_summary, summarize, wrap_summary,
 )
-from agent_app.execution.context import assemble
+from agent_app.execution.context import OUTPUT_RESERVE_CHARS, assemble
 from agent_app.execution.provider import (
     Finish, ModelProvider, ModelRequest, ReasoningDelta, TextDelta, ToolCallEvent,
 )
@@ -535,6 +535,17 @@ class AgentRuntime:
             tools_wire_chars=len(str(tools_wire)),
         )
         state.truncated = state.truncated or truncated
+        # Project trusted evidence only after the complete tool batch and text
+        # assembly. Keep media parts/base64 out of history and compaction.
+        if state.presentation.block_candidates.has_model_observations:
+            supports_images = getattr(self.provider, 'supports_image_input', lambda _model: False)(self.model)
+            observation_budget = max(0, self.max_context_chars - OUTPUT_RESERVE_CHARS
+                                     - len(json.dumps(wire, ensure_ascii=False))
+                                     - len(json.dumps(tools_wire, ensure_ascii=False)) - 256)
+            observations = await asyncio.to_thread(state.presentation.block_candidates.model_observations,
+                                                   supported=supports_images, max_chars=observation_budget)
+            if observations:
+                wire.append({'role': 'user', 'content': observations})
         request = ModelRequest(self.model, wire, tools_wire, self.temperature,
                                deadline_at=state.deadline_at)
         assistant = AssistantMessage()

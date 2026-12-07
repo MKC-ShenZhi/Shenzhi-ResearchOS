@@ -223,6 +223,9 @@ class OpenAICompatProvider:
         self.on_payload = on_payload
         self.on_response = on_response
 
+    def supports_image_input(self, model: str | None) -> bool:
+        return self.registry.resolve_model(model, 'agent').spec.capabilities.image_input
+
     async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
         if (current_meter.get() is not None and self.transport is not None
                 and not isinstance(self.transport, httpx.MockTransport)

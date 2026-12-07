@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import json
+from functools import partial
+from pathlib import Path
 
 from agent_contracts.block_candidates import BlockCandidate
-from agent_contracts.messages import AuthorData, FundingData, KnowledgeEntityBlock, PaperCard
+from agent_contracts.messages import AuthorData, FundingData, ImageBlock, KnowledgeEntityBlock, PaperCard
 
 from agent_app.execution.block_candidates import BlockAdapter, block_candidate
 from agent_app.execution.references import source_reference
+from agent_app.capabilities.image_resources import image_resource_path, image_observation, read_candidate_image
+from agent_app.capabilities.reference_adapters import image_reference
 
 
 def _name(item: dict) -> str | None:
@@ -119,3 +123,33 @@ def paper_block(item: dict, identifier: str) -> KnowledgeEntityBlock | None:
 
 
 PAPER_BLOCK_ADAPTER = BlockAdapter(kind='paper', collect=paper_candidates, build=paper_block)
+
+
+def image_candidates(content: str) -> tuple[BlockCandidate, ...]:
+    payload = json.loads(content)
+    if not isinstance(payload, dict):
+        return ()
+    candidates = []
+    for item in payload.get('images', []):
+        if not isinstance(item, dict):
+            continue
+        if all(isinstance(item.get(key), str) and item[key].strip()
+               for key in ('title', 'image_url', 'resource_path', 'media_type', 'sha256')):
+            # Original image identity, not page title (one page may supply many images).
+            key = json.dumps([item.get('source_url'), item['sha256']], ensure_ascii=False)
+            candidates.append(block_candidate(kind='image', key=key, title=item['title'], data=item))
+    return tuple(candidates)
+
+
+def image_block(root: Path | None, session_id: str | None, item: dict, identifier: str) -> ImageBlock:
+    if image_resource_path(item.get('image_url'), session_id) != item.get('resource_path'):
+        raise ValueError('image URL does not match cached resource')
+    read_candidate_image(root, item)
+    reference = image_reference(item)
+    return ImageBlock(id=identifier, url=item['image_url'], alt=item['title'], caption=item['title'],
+                      reference_ids=[reference.id] if reference else None)
+
+
+def image_block_adapter(root: Path | None, session_id: str | None = None) -> BlockAdapter:
+    return BlockAdapter(kind='image', collect=image_candidates, build=partial(image_block, root, session_id),
+                        observe=partial(image_observation, root, session_id=session_id))

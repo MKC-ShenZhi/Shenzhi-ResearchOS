@@ -96,6 +96,10 @@ uv run --env-file .env python scripts/openlux_probe.py deepseek-v4.1-flash qwen3
 
 ## 权益与计量
 
+Agent 图片输入使用显式 `capabilities.image_input`（缺省 false），当前仅对已通过两图视觉实测的四条 OpenLux Agent 路由开启，不外推其他渠道。`image_search` 沿用实体候选注册机制，Runtime 在完整工具结果之后为同一个模型临时附加图文观察；具体资源、预算和恢复规则见 [图片候选与同模型视觉筛选](../agent/message-blocks.md#图片候选与同模型视觉筛选)。未声明视觉能力时不发送图片、不切换到独立视觉模型。
+
+新增视觉声明的模型需重新导出、发布和分配授权能力；未开启视觉能力的模型身份保持兼容。完整图片请求继续走同一 Provider、发送授权和用量记录，Base64 不持久化到消息历史。
+
 注册、已配置、支持 Agent、正式 Policy 已授权是不同状态。Web/Admin/`export_capabilities.py` 继续使用同一服务端 Registry，未改 API 契约或前端名单。
 
 Model Identity 仍绑定 provider_id、registry_model_id、upstream_model、能力、request_params、route revision 和 Adapter 契约；密钥不进入 digest。仅将现有相同能力迁到 Catalog 不改变该模型身份。修改路由需管理员更新 `AGENT_MODEL_ROUTE_REVISION`；修改能力、参数、用途开放集合需用最终 Worker 配置重新导出并审核。

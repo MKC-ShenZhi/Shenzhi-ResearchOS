@@ -201,7 +201,8 @@
         "temperature": true,
         "chat_max_tokens": 4096,
         "agent_max_tokens": 4096,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "image_input": true
       }
     },
     {
@@ -218,7 +219,8 @@
         "temperature": true,
         "chat_max_tokens": 4096,
         "agent_max_tokens": 4096,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "image_input": true
       }
     },
     {
@@ -235,7 +237,8 @@
         "temperature": true,
         "chat_max_tokens": 4096,
         "agent_max_tokens": 4096,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "image_input": true
       }
     },
     {
@@ -252,7 +255,8 @@
         "temperature": true,
         "chat_max_tokens": 4096,
         "agent_max_tokens": 4096,
-        "max_output_tokens": 4096
+        "max_output_tokens": 4096,
+        "image_input": true
       }
     },
     {
