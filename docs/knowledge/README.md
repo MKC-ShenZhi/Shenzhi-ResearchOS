@@ -104,6 +104,7 @@ OPENREVIEW_PASSWORD=
 | 会议目录 | `GET /api/v1/knowledge/conferences` | `GET /api/papers/venues` |
 | 按会议和年份浏览论文 | `GET /api/v1/knowledge/papers?conference=...&year=...&limit=20&offset=0` | `GET /api/papers` |
 | 论文详情 | `GET /api/v1/knowledge/paper?paperId=...` | `GET /api/kg/paper?paperId=...` |
+| 发现页论文列表 | `GET /api/v1/discovery/papers?sort=latest\|popular\|collectors&limit=12&cursor=...` | 每日发现列表与平台统计快照 |
 | 论文图谱 | `GET /api/v1/knowledge/graph?paperId=...&depth=1\|2` | `GET /api/kg/graph?paperId=...&depth=1\|2` |
 | 学者搜索 | `GET /api/v1/knowledge/scholars/search?q=...&limit=20&offset=0` | `GET /api/retrieval/scholars/search?q=...&limit=20&offset=0` |
 | 学者详情 | `GET /api/v1/knowledge/scholars/{scholarId}` | `GET /api/retrieval/scholars/{scholar_id}` |
@@ -135,6 +136,15 @@ Subject 关联检索和旧 Funding 关联检索上游返回的都是 Paper Resul
 论文详情中的 `pdf_url` 只由 Knowledge Integration 读取和映射，公共 Detail Contract
 仅保留 `pdfUrl`。`GET /api/v1/knowledge/paper` 不调用 `paper_resource` Service，也不访问
 PDF 源站；因此 PDF 的超时、404 或格式异常不会阻塞详情与摘要。
+
+论文详情请求使用上游 `author_format=objects`，将作者姓名、可用的学者 ID 和头像地址映射为
+`authorProfiles`，并将上游机构映射为 `institutions`。发现页卡片按需读取论文详情，展示前几位作者
+及机构标识；缺少图片时用姓名或机构名称生成文字标识。头像是否能显示仍取决于上游是否为对应作者
+提供可匹配的学者档案和头像地址。
+
+发现页列表支持 `latest`（最新）、`popular`（热度）和 `collectors`（收藏数）排序。热度按点赞数
+与收藏数之和计算，收藏排序按收藏数计算；两者读取发现日期之前最近一次已完成的平台每日统计快照，
+并在同一快照列表中稳定分页，不代表实时统计。个性化推荐仍由既有推荐接口和推荐服务提供。
 
 用户首次打开 Paper 视图时，PDF.js 才请求 ShenZhi 同源的
 `GET /api/v1/paper-resource/pdf?paperId=...` 端点。该端点通过 `paperId` 再取可信详情，

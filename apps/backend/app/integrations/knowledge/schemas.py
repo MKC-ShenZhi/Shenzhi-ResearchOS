@@ -138,7 +138,8 @@ class UpstreamPaperResponse(TypedDict):
     paper_id: str
     title: str
     abstract: NotRequired[str | None]
-    authors: NotRequired[list[str] | str | None]
+    authors: NotRequired[list[str | dict[str, Any]] | str | None]
+    institutions: NotRequired[list[str | dict[str, Any]] | None]
     year: NotRequired[int | str | None]
     venue: NotRequired[str | None]
     conference: NotRequired[str | None]

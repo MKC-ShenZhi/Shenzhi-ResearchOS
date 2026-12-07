@@ -199,11 +199,25 @@ export interface KnowledgePaperHit {
 }
 
 /** 论文详情 */
+export interface KnowledgePaperAuthorProfile {
+  name: string;
+  scholarId: string | null;
+  avatarPath: string | null;
+}
+
+export interface KnowledgePaperInstitution {
+  id: string;
+  name: string;
+  path: string | null;
+}
+
 export interface KnowledgePaperDetail {
   id: string;
   title: string;
   abstract: string | null;
   authors: string[];
+  authorProfiles?: KnowledgePaperAuthorProfile[];
+  institutions?: KnowledgePaperInstitution[];
   year: number | null;
   venue: string | null;
 
