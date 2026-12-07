@@ -30,6 +30,10 @@ AuthorCard 提供七个场景：完整信息、英文与零值、头像加载失
 
 `assets/KnowledgeEntity/author-card.json` 是明确虚构的 Mock 学者，不是线上知识底座记录。其 entity_id 原样对应同一个 Mock 服务 `/api/v1/scholars/{scholar_id}` 返回的 scholar_id，不按姓名构造。Mock 同时提供学者详情、空论文分页和头像 SVG 资源，姓名与底部入口仍经现有 scholarHref、真实学者页面、Knowledge BFF/Backend/Adapter 导航，不调用线上知识库。首次 SSE 与刷新历史应一致；手动启动和重启继续使用上述同一套命令，本轮不运行端到端验收，也未接入 Agent 自动生成。
 
+FundingCard 提供八个场景：完整信息与分类去重、零篇论文与缺省分类、缺失论文数、null 论文数、仅标题兼容，以及未定义 data 字段、非法论文数、未定义来源字段三个拒绝场景。科研资助标签与标题同行、位于右上角；分类重复项只展示一次；0 正常显示，缺失或 null 不补 0；类型或分类无数据时隐藏。Funding 不定义 reference_ids，不显示来源角标，也不展示资助金额、项目周期或负责人。
+
+`assets/KnowledgeEntity/funding-card.json` 是明确虚构的 Mock 基金。entity_id/title 原样对应同一个 Mock `/api/retrieval/fundings/search` 返回的 funding_id/name，不按名称构造 ID；128 为预设的作者关系去重论文计数。标题和「查看基金详情」经现有 buildFundingUrl 打开真实基金页面，继续走 Knowledge BFF/Backend/Adapter。Mock 还提供 `/api/retrieval/search/by-funding` 的有限论文预览，该列表不是完整作者关系论文计数，不据此推算 paper_count。以上复用同一套启动和重启命令，不访问线上知识库；本轮未运行端到端验收，未接入 Agent 生成。
+
 `assets/FileBlock/blocks.json` 含全部五个必填字段（本协议没有可选字段），url 中的 session_id 在预置会话创建后替换为真实 Backend 会话 ID。任务/Run 的测试标识携带该 ID，避免同一场景多次创建会话后下载 URL 串到其他会话。文件不经公开静态目录提供，而由同一个 Mock 的 `/internal/v2/sessions/{id}/files` 返回白名单文件的 base64 字节，真实 Backend 会话归属校验、Gateway、BFF 和下载响应头全部沿用生产实现。Mock 内部接口也要求服务令牌、正确 owner 和已发布会话；任意路径不落到本地文件读取。
 
 原先所有报告都返回相同的 final_text，结构化数据被拒绝后因而只显示“Mock 回复已完成”。现每个非法场景在原 final_text 通道提供不同的预设说明，真实 Backend 仍负责拒绝非法 message 并透传旧正文；没有修改生产错误分类或用文案替代字段校验。有效消息的旧正文由预设 Markdown/论文标题组成，不含内部引用键。

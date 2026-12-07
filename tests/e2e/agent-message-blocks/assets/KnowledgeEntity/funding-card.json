@@ -1,0 +1,13 @@
+{
+  "id": "funding_mock",
+  "type": "knowledge_entity",
+  "entity_type": "funding",
+  "entity_id": "funding:mock-0001",
+  "title": "地区科学基金项目（Mock）",
+  "data": {
+    "funding_type": "基金项目",
+    "program_category": "研究项目系列",
+    "navigation_categories": ["研究项目系列", "环境条件项目系列", "环境条件项目系列"],
+    "paper_count": 128
+  }
+}

@@ -9,6 +9,8 @@ import { messageEvents, messageFixture, type MockMessageEvent } from "./message-
 import { filePresentation } from "../../features/agent-chat/components/blocks/file-presentation";
 import { authorPresentation } from "../../features/agent-chat/components/blocks/entities/author-presentation";
 import { scholarHref } from "../../lib/navigation/scholar";
+import { fundingPresentation } from "../../features/agent-chat/components/blocks/entities/funding-presentation";
+import { buildFundingUrl, readFundingUrlState } from "../../features/knowledge/funding/funding-url-state";
 
 function apply(state: AgentMessageState, event: MockMessageEvent): AgentMessageState {
   const parsed = parseAgentMessageEvent({ ...event, data: JSON.stringify(event.data) });
@@ -205,6 +207,61 @@ test("author presentation selects bilingual fields, first affiliation and valid 
   assert.deepEqual(sparse.topics, []);
   assert.equal(authorPresentation("Scholar").bio, null);
   assert.equal(authorPresentation("Scholar", { affiliations: [{}, { institution: "Second" }] }).affiliation, "");
+});
+
+test("funding preserves defined fields and missing/null/zero data through events and history", () => {
+  const message = messageFixture();
+  const card = { id: "f", type: "knowledge_entity", entity_type: "funding",
+    entity_id: "funding:opaque/%2F?x=1", title: "基金",
+    data: { funding_type: "原始类型", program_category: "研究项目系列",
+      navigation_categories: ["研究项目系列", "环境条件项目系列"], paper_count: 128 } };
+  const { data: fullData, ...base } = card;
+  for (const block of [base, ...[null, {}, fullData, { paper_count: 0 }, { paper_count: null },
+    { funding_type: "基金项目" }].map((data) => ({ ...base, data }))]) {
+    const snapshot = { ...message, blocks: [block], references: [] };
+    assert.deepEqual(parseAgentMessage(snapshot), snapshot);
+    let state = apply(initialMessageState(), messageEvents()[0]);
+    state = apply(state, { id: "1", event: "block_start", data: { message_id: message.id, block } });
+    const invalid = apply(state, { id: "2", event: "block_delta", data: { message_id: message.id, block_id: card.id, delta: "bad" } });
+    assert.equal(invalid.protocolError, "Text delta requires a Markdown block");
+    state = apply(state, { id: "3", event: "block_end", data: { message_id: message.id, block_id: card.id } });
+    state = apply(state, { id: "4", event: "message_end", data: { message: snapshot } });
+    assert.deepEqual(state.message, snapshot);
+    assert.equal(state.protocolError, null);
+    assert.deepEqual(reconcileMessage(initialMessageState(), snapshot).message, snapshot);
+  }
+  const href = buildFundingUrl(new URLSearchParams(), "", card.entity_id);
+  assert.equal(readFundingUrlState(new URL(href, "http://localhost").searchParams).fundingId, card.entity_id);
+});
+
+test("funding rejects unknown fields, cross-entity data and invalid counts in snapshots and events", () => {
+  const card = { id: "f", type: "knowledge_entity", entity_type: "funding", entity_id: "funding:opaque", title: "基金" };
+  for (const changes of [
+    ...[-1, 1.5, true, "12"].map((paper_count) => ({ data: { paper_count } })),
+    ...[{ amount: 1 }, { principal: "负责人" }, { period: "一年" }, { authors: [] }, { name_en: "Scholar" },
+      { funding_type: 1 }, { program_category: [] }, { navigation_categories: "分类" },
+      { navigation_categories: [null] }, { navigation_categories: [1] }, { reference_ids: [] }].map((data) => ({ data })),
+    ...[null, [], ["r2"]].map((reference_ids) => ({ reference_ids })),
+    { references_ids: [] }, { entity_id: " " }, { title: " " },
+  ]) {
+    const block = { ...card, ...changes };
+    assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [block] }), AgentMessageProtocolError);
+    assert.throws(() => parseAgentMessageEvent({ event: "block_start", data: JSON.stringify({ message_id: "m", block }) }), AgentMessageProtocolError);
+  }
+  for (const entity_type of ["paper", "author", "topic"]) {
+    assert.throws(() => parseAgentMessage({ ...messageFixture(), blocks: [{ ...card, entity_type, data: { paper_count: 0 } }] }), AgentMessageProtocolError);
+  }
+});
+
+test("funding presentation deduplicates categories and hides absent information without losing zero", () => {
+  assert.deepEqual(fundingPresentation({ funding_type: " 上游原始类型 ", program_category: "研究项目系列",
+    navigation_categories: ["研究项目系列", "环境条件项目系列", " 环境条件项目系列 ", " "], paper_count: 0 }),
+  { fundingType: " 上游原始类型 ", categories: ["研究项目系列", "环境条件项目系列"], paperCount: 0 });
+  for (const data of [undefined, null, {}, { funding_type: null, program_category: null, navigation_categories: null, paper_count: null },
+    { funding_type: " ", program_category: " ", navigation_categories: [] }]) {
+    assert.deepEqual(fundingPresentation(data), { fundingType: null, categories: [], paperCount: null });
+  }
+  assert.deepEqual(fundingPresentation({ navigation_categories: ["分类"] }).categories, ["分类"]);
 });
 
 test("malformed snapshots and duplicate IDs are rejected; unknown blocks stay opaque", () => {

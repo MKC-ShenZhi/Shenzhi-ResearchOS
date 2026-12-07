@@ -99,45 +99,52 @@ class AuthorData(MessageModel):
         return ImageBlock.valid_resource_url(value) if value is not None else None
 
 
+class FundingData(MessageModel):
+    funding_type: str | None = None
+    program_category: str | None = None
+    navigation_categories: list[str] | None = None
+    paper_count: int | None = Field(default=None, ge=0)
+
+
 class KnowledgeEntityBlock(MessageModel):
     id: str = Field(min_length=1, pattern=r'\S')
     type: Literal['knowledge_entity'] = 'knowledge_entity'
     entity_type: Literal['paper', 'author', 'funding', 'topic']
     entity_id: str = Field(min_length=1, pattern=r'\S')
     title: str = Field(min_length=1, pattern=r'\S')
-    data: PaperCard | AuthorData | None = None
+    data: PaperCard | AuthorData | FundingData | None = None
     reference_ids: list[Annotated[str, Field(min_length=1, pattern=r'^[A-Za-z0-9_.:-]+$')]] | None = None
 
     @model_validator(mode='wrap')
     @classmethod
-    def author_without_references(cls, value: Any, handler):
+    def entities_without_references(cls, value: Any, handler):
         # Revalidation of an existing model otherwise exposes its shared default
         # reference_ids=None as if the caller had supplied the forbidden field.
-        if isinstance(value, cls) and value.entity_type == 'author':
+        if isinstance(value, cls) and value.entity_type in {'author', 'funding'}:
             if value.reference_ids is not None:
-                raise ValueError('author entities do not define reference_ids')
+                raise ValueError(f'{value.entity_type} entities do not define reference_ids')
             value = value.model_dump()
-        if isinstance(value, dict) and value.get('entity_type') == 'author' and 'reference_ids' in value:
-            raise ValueError('author entities do not define reference_ids')
+        if isinstance(value, dict) and value.get('entity_type') in {'author', 'funding'} and 'reference_ids' in value:
+            raise ValueError(f"{value['entity_type']} entities do not define reference_ids")
         return handler(value)
 
     @model_serializer(mode='wrap')
     def serialize_entity(self, handler):
         value = handler(self)
-        if self.entity_type == 'author':
+        if self.entity_type in {'author', 'funding'}:
             value.pop('reference_ids', None)
         return value
 
     @field_validator('data', mode='before')
     @classmethod
-    def supported_data(cls, value: Any, info: ValidationInfo) -> PaperCard | AuthorData | None:
+    def supported_data(cls, value: Any, info: ValidationInfo) -> PaperCard | AuthorData | FundingData | None:
         if value is None:
             return None
         # Select by entity_type before parsing: even empty objects must use the
         # correct strict model, never whichever union branch happens to accept.
-        model = {'paper': PaperCard, 'author': AuthorData}.get(info.data.get('entity_type'))
+        model = {'paper': PaperCard, 'author': AuthorData, 'funding': FundingData}.get(info.data.get('entity_type'))
         if model is None:
-            raise ValueError('structured data is defined only for paper and author entities')
+            raise ValueError('structured data is defined only for paper, author and funding entities')
         return model.model_validate(value)
 
 

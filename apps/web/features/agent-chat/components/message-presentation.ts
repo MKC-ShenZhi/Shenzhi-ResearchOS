@@ -73,7 +73,7 @@ export function referenceAnchor(prefix: string, number: number): string {
 export function citedReferenceIds(blocks: AgentMessage["blocks"]): string[] {
   const ids = new Set<string>();
   for (const block of blocks) {
-    if (isImageBlock(block) || (isKnowledgeEntityBlock(block) && block.entity_type !== "author")) {
+    if (isImageBlock(block) || (isKnowledgeEntityBlock(block) && "reference_ids" in block)) {
       for (const id of block.reference_ids ?? []) ids.add(id);
     }
     if (!isMarkdownBlock(block)) continue;

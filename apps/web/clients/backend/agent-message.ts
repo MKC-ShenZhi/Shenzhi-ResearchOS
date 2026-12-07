@@ -86,6 +86,13 @@ export const authorDataSchema = z.object({
   metrics: authorMetricsSchema.nullable().optional(),
 }).strict();
 
+export const fundingDataSchema = z.object({
+  funding_type: z.string().nullable().optional(),
+  program_category: z.string().nullable().optional(),
+  navigation_categories: z.array(z.string()).nullable().optional(),
+  paper_count: z.number().int().nonnegative().nullable().optional(),
+}).strict();
+
 const knowledgeEntityFields = {
   id: nonBlank,
   type: z.literal("knowledge_entity"),
@@ -99,7 +106,7 @@ const referencedEntityFields = {
 export const knowledgeEntityBlockSchema = z.discriminatedUnion("entity_type", [
   z.object({ ...referencedEntityFields, entity_type: z.literal("paper"), data: paperCardSchema.nullable().optional() }).strict(),
   z.object({ ...knowledgeEntityFields, entity_type: z.literal("author"), data: authorDataSchema.nullable().optional() }).strict(),
-  z.object({ ...referencedEntityFields, entity_type: z.literal("funding"), data: z.null().optional() }).strict(),
+  z.object({ ...knowledgeEntityFields, entity_type: z.literal("funding"), data: fundingDataSchema.nullable().optional() }).strict(),
   z.object({ ...referencedEntityFields, entity_type: z.literal("topic"), data: z.null().optional() }).strict(),
 ]);
 
@@ -162,6 +169,7 @@ export type PaperCard = z.infer<typeof paperCardSchema>;
 export type AuthorData = z.infer<typeof authorDataSchema>;
 export type AuthorAffiliation = z.infer<typeof authorAffiliationSchema>;
 export type AuthorMetrics = z.infer<typeof authorMetricsSchema>;
+export type FundingData = z.infer<typeof fundingDataSchema>;
 export type ContentBlock = AgentMessage["blocks"][number];
 export type Reference = z.infer<typeof referenceSchema>;
 

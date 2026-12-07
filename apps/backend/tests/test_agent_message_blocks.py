@@ -175,6 +175,26 @@ class StructuredMessageTransportTests(unittest.IsolatedAsyncioTestCase):
         detail = await self.request('GET', f'/api/v2/agent/sessions/{session_id}')
         self.assertEqual(detail.json()['data']['turns'][0]['message'], original)
 
+    async def test_funding_card_sse_and_history_preserve_exact_payload(self):
+        base = {'id': 'funding', 'type': 'knowledge_entity', 'entity_type': 'funding',
+                'entity_id': 'funding:opaque/%2F?x=1', 'title': '地区科学基金项目'}
+        variants = [base, {**base, 'data': None}, {**base, 'data': {}},
+                    {**base, 'data': {'funding_type': '原始类型', 'program_category': '研究项目系列',
+                                     'navigation_categories': ['研究项目系列', '环境条件项目系列'], 'paper_count': 128}},
+                    {**base, 'data': {'paper_count': 0}}, {**base, 'data': {'paper_count': None}},
+                    {**base, 'data': {'funding_type': '基金项目'}}]
+        for card in variants:
+            with self.subTest(card=card):
+                original = {**make_message(), 'blocks': [card], 'references': []}
+                session_id, live = await self.start(self.gateway(original))
+                events = await self.drain(api.session_run_stream(live))
+                self.assertEqual(events[-1][2]['message'], original)
+                starts = [data['block'] for _, name, data in events if name == 'block_start']
+                self.assertEqual(starts, [card])
+                self.assertFalse(any(name == 'block_delta' for _, name, _ in events))
+                detail = await self.request('GET', f'/api/v2/agent/sessions/{session_id}')
+                self.assertEqual(detail.json()['data']['turns'][0]['message'], original)
+
     async def test_stateless_stream_and_terminal_statuses_preserve_the_snapshot(self):
         for status in ('done', 'failed', 'stopped', 'timeout', 'awaiting_input'):
             with self.subTest(status=status):
@@ -414,6 +434,27 @@ class ImageMessageValidationTests(unittest.TestCase):
 
 
 class KnowledgeEntityValidationTests(unittest.TestCase):
+    def test_backend_rejects_invalid_funding_at_block_start_and_final_snapshot(self):
+        from app.services.agent_sessions.messages import MessageCapture
+        card = {'id': 'funding', 'type': 'knowledge_entity', 'entity_type': 'funding',
+                'entity_id': 'funding:opaque', 'title': '基金'}
+        changes = [*({'data': {'paper_count': value}} for value in (-1, True, '12', 1.5)),
+                   {'data': {'funding_type': 12}}, {'data': {'navigation_categories': [12]}},
+                   {'data': {'amount': 10}}, {'data': {'name_en': 'Scholar'}},
+                   {'reference_ids': []}, {'reference_ids': None}, {'reference_ids': ['r2']},
+                   {'references_ids': []}, {'entity_id': ' '}, {'title': ' '}]
+        for change in changes:
+            invalid = {**card, **change}
+            snapshot = {**make_message(), 'blocks': [invalid]}
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                copy_message(snapshot)
+            for name, data in [('block_start', {'message_id': snapshot['id'], 'block': invalid}),
+                               ('message_end', {'message': snapshot})]:
+                capture = MessageCapture()
+                capture.event(name, data)
+                self.assertTrue(capture.invalid)
+                self.assertIsNone(capture.result({'message': snapshot}, status='done'))
+
     def test_backend_rejects_invalid_author_payload_at_events_and_snapshots(self):
         from app.services.agent_sessions.messages import MessageCapture
         card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',

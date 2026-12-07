@@ -20,6 +20,25 @@ from fastapi.responses import HTMLResponse
 OWNER = 'anon:00000000-0000-4000-8000-000000000088'
 TOKEN = 'e2e-message-blocks-service-only'
 SCENARIOS = {
+    'funding': {'title': 'Funding Card 完整信息与分类去重',
+                'prompt': '请介绍这个科研资助项目，并给出基金详情入口。'},
+    'funding_zero': {'title': 'Funding Card 零篇论文与缺省分类',
+                     'prompt': '关联论文数为零的基金如何展示？'},
+    'funding_missing_count': {'title': 'Funding Card 缺失论文数',
+                              'prompt': '请展示基金信息，未知的论文数不要补零。'},
+    'funding_null_count': {'title': 'Funding Card null 论文数',
+                           'prompt': '只有分类、没有类型和有效论文数时如何展示？'},
+    'funding_no_data': {'title': 'Funding Card 仅标题兼容',
+                        'prompt': '请给我基金详情入口。'},
+    'funding_invalid_data': {'title': 'Funding Card 未定义字段',
+                             'prompt': '请介绍这个基金项目。',
+                             'fallback': '**基金卡片暂不可用：附加信息包含未定义字段。**'},
+    'funding_invalid_count': {'title': 'Funding Card 非法论文数',
+                              'prompt': '请展示基金关联论文数。',
+                              'fallback': '**基金卡片暂不可用：关联论文数必须是非负整数或 null。**'},
+    'funding_invalid_field': {'title': 'Funding Card 未定义的来源字段',
+                              'prompt': '请提供基金详情入口。',
+                              'fallback': '**基金卡片暂不可用：实体包含未定义的来源字段。**'},
     'author': {'title': 'Author Card 完整信息',
                'prompt': '请介绍一位研究机器学习和计算机视觉的学者，给出机构、研究主题和学术统计。'},
     'author_sparse': {'title': 'Author Card 英文与零值',
@@ -97,6 +116,7 @@ ENTITY_ASSETS = ASSET.parent / 'KnowledgeEntity'
 PAPER_CARD = json.loads((ENTITY_ASSETS / 'paper-card.json').read_text(encoding='utf-8'))
 PAPER_DETAIL = json.loads((ENTITY_ASSETS / 'paper-detail.json').read_text(encoding='utf-8'))
 AUTHOR_CARD = json.loads((ENTITY_ASSETS / 'author-card.json').read_text(encoding='utf-8'))
+FUNDING_CARD = json.loads((ENTITY_ASSETS / 'funding-card.json').read_text(encoding='utf-8'))
 FILE_DIR = ASSET.parent / 'FileBlock'
 FILE_BLOCKS = json.loads((FILE_DIR / 'blocks.json').read_text(encoding='utf-8'))
 FILE_ASSETS = {
@@ -227,7 +247,34 @@ def author_fixture(case, origin):
                 references=[])
 
 
+def funding_fixture(case):
+    # Fictional Mock record; its stable ID/name are also returned by the mock
+    # funding candidate endpoint. No Agent inference or live knowledge query.
+    card = deepcopy(FUNDING_CARD)
+    if case == 'funding_zero':
+        card['data'] = {'paper_count': 0}
+    elif case == 'funding_missing_count':
+        card['data'].pop('paper_count')
+    elif case == 'funding_null_count':
+        card['data'] = {'funding_type': None, 'program_category': None,
+                        'navigation_categories': ['环境条件项目系列'], 'paper_count': None}
+    elif case == 'funding_no_data':
+        card.pop('data')
+    elif case == 'funding_invalid_data':
+        card['data']['amount'] = 100
+    elif case == 'funding_invalid_count':
+        card['data']['paper_count'] = -1
+    elif case == 'funding_invalid_field':
+        card['reference_ids'] = []
+    return dict(id='message_' + case, role='assistant', status='done', created_at=1796256000.0,
+                schema_version=1, metadata={'model': 'mock/no-llm', 'fixture': 'agent-message-blocks'},
+                blocks=[{'id': 'intro', 'type': 'markdown', 'content': '以下为虚构科研资助资料的 Mock 演示。'}, card],
+                references=[])
+
+
 def message_fixture(case='image', origin=None, session_id=None):
+    if case.startswith('funding'):
+        return funding_fixture(case)
     if case.startswith('author'):
         return author_fixture(case, origin or os.environ.get('E2E_AGENT_ORIGIN', 'http://127.0.0.1:18101'))
     if case == 'references':
@@ -425,6 +472,19 @@ def app_factory():
     @app.get('/__e2e__/assets/author-avatar.svg')
     def author_avatar():
         return FileResponse(ENTITY_ASSETS / 'author-avatar.svg', media_type='image/svg+xml')
+
+    @app.get('/api/retrieval/fundings/search')
+    def funding_candidates(q: str | None = None, limit: int = 20, offset: int = 0):
+        candidate = dict(funding_id=FUNDING_CARD['entity_id'], name=FUNDING_CARD['title'],
+                         **deepcopy(FUNDING_CARD['data']))
+        matches = [candidate] if not q or q in candidate['name'] or q == candidate['funding_id'] else []
+        return dict(results=matches[offset:offset + limit], query=q)
+
+    @app.get('/api/retrieval/search/by-funding')
+    def funding_papers(funding: str, top_k: int = 10):
+        # A controlled, limited paper preview, not the full author-linked count.
+        results = [deepcopy(PAPER_DETAIL)] if funding == FUNDING_CARD['title'] else []
+        return dict(results=results[:top_k], total=len(results))
 
     @app.get('/api/v1/scholars/{scholar_id}')
     def scholar_profile(scholar_id: str):

@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_contracts import AIMessage, ExecutionReportWire, PlatformEventWire, validate_history
-from agent_contracts.messages import AuthorData, FileBlock, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
+from agent_contracts.messages import AuthorData, FileBlock, FundingData, ImageBlock, KnowledgeEntityBlock, MarkdownBlock, PaperCard, Reference
 
 
 def message(**overrides):
@@ -134,9 +134,45 @@ def test_invalid_author_data_rejected(data):
         KnowledgeEntityBlock(id='a', entity_type='author', entity_id='scholar:opaque', title='Scholar', data=data)
 
 
+def test_funding_data_selection_nulls_zero_and_roundtrip():
+    base = dict(id='funding', entity_type='funding', entity_id='funding:opaque/%2F?x=1', title='基金')
+    for data in (None, {}, {'funding_type': '上游原始类型', 'program_category': None,
+                           'navigation_categories': ['分类', '分类'], 'paper_count': 0},
+                 {'paper_count': None}, {'funding_type': '基金项目'}):
+        block = KnowledgeEntityBlock(**base, data=data)
+        assert data is None or isinstance(block.data, FundingData)
+        assert 'reference_ids' not in block.model_dump()
+        assert block.model_dump(exclude_unset=True)['data'] == data
+        original = message(blocks=[block])
+        assert AIMessage.model_validate_json(original.model_dump_json()) == original
+    assert KnowledgeEntityBlock(**base).data is None
+    assert 'data' not in KnowledgeEntityBlock(**base).model_dump(exclude_unset=True)
+
+
+@pytest.mark.parametrize('reference_ids', [None, [], ['r1']])
+def test_funding_does_not_define_references(reference_ids):
+    with pytest.raises(ValidationError):
+        message(blocks=[dict(id='funding', type='knowledge_entity', entity_type='funding',
+                             entity_id='funding:opaque', title='基金', reference_ids=reference_ids)],
+                references=[Reference(id='r1', type='funding', title='基金')])
+
+
+@pytest.mark.parametrize('data', [
+    {'paper_count': -1}, {'paper_count': True}, {'paper_count': '12'}, {'paper_count': 1.5},
+    {'funding_type': 1}, {'program_category': []}, {'navigation_categories': '分类'},
+    {'navigation_categories': [None]}, {'navigation_categories': [12]},
+    {'amount': 10}, {'period': '2025-2026'}, {'principal': '负责人'}, {'reference_ids': []},
+    {'authors': []}, {'name_zh': '学者'},
+])
+def test_invalid_funding_data_rejected(data):
+    with pytest.raises(ValidationError):
+        KnowledgeEntityBlock(id='f', entity_type='funding', entity_id='funding:opaque', title='基金', data=data)
+
+
 def test_entity_data_cannot_cross_entity_types():
-    for kind, data in [('paper', {'name_en': 'Scholar'}), ('funding', {}), ('topic', {}),
-                       ('author', PaperCard()), ('paper', AuthorData())]:
+    for kind, data in [('paper', {'name_en': 'Scholar'}), ('funding', {'name_en': 'Scholar'}), ('topic', {}),
+                       ('author', PaperCard()), ('paper', AuthorData()), ('funding', PaperCard()),
+                       ('author', FundingData()), ('paper', FundingData())]:
         with pytest.raises(ValidationError):
             KnowledgeEntityBlock(id='entity', entity_type=kind, entity_id='opaque', title='Entity', data=data)
 

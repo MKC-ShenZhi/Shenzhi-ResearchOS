@@ -1,10 +1,10 @@
 # Agent 结构化消息 V1
 
-当前定义 Message Metadata、MarkdownBlock、ImageBlock、KnowledgeEntityBlock（PaperCard、AuthorCard）、FileBlock、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。Block 协议由 Backend 校验，Web 选择字段展示；Agent 的具体字段生成适配与这条消费者链路独立。
+当前定义 Message Metadata、MarkdownBlock、ImageBlock、KnowledgeEntityBlock（PaperCard、AuthorCard、FundingCard）、FileBlock、Reference，以及六类结构化消息事件。协议版本为 `schema_version=1`，与内部 API 的 v1/v2 版本独立。Block 协议由 Backend 校验，Web 选择字段展示；Agent 的具体字段生成适配与这条消费者链路独立。
 
 Backend 已接入消息传输、存储和历史读取；实现与部署迁移见 [会话持久化](session-persistence.md#结构化消息投影)。ImageBlock、KnowledgeEntityBlock 和 FileBlock 沿用同一 JSON 快照字段，无需新增数据库迁移。其余 Block 类型尚未定义。
 
-Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorCard/File 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
+Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorCard/FundingCard/File 和引用渲染已接入，深知 AI 与论文问答共用消息组件。
 
 ## 代码职责
 
@@ -26,9 +26,10 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `apps/web/features/agent-chat/components/blocks/markdown-block.tsx` | MarkdownBlock 协议到正文 Renderer 的适配 |
 | `apps/web/features/agent-chat/components/blocks/image-block.tsx` | 原始比例图片、说明、来源角标和失败占位 |
 | `apps/web/features/agent-chat/components/blocks/file-block.tsx` / `file-presentation.ts` | 文件卡片、MIME 图标及类型名称映射、受保护访问入口 |
-| `apps/web/features/agent-chat/components/blocks/knowledge-entity-block.tsx` | 实体类型分发，当前渲染 paper、author，其他实体安全占位 |
+| `apps/web/features/agent-chat/components/blocks/knowledge-entity-block.tsx` | 实体类型分发，当前渲染 paper、author、funding，其他实体安全占位 |
 | `apps/web/features/agent-chat/components/blocks/entities/paper-entity-card.tsx` | 论文卡片展示字段和 paperHref 导航 |
 | `apps/web/features/agent-chat/components/blocks/entities/author-entity-card.tsx` / `author-presentation.ts` | 学者卡片、展示字段选择、头像失败占位及 scholarHref 导航 |
+| `apps/web/features/agent-chat/components/blocks/entities/funding-entity-card.tsx` / `funding-presentation.ts` | 科研资助卡片、分类去重、保留零值及 buildFundingUrl 导航 |
 | `apps/web/features/agent-chat/components/reference-markers.tsx` | 图片及实体卡片共用来源角标 |
 | `apps/web/features/agent-chat/components/streamdown-renderer.tsx` | 流式 Markdown、公式、代码及引用角标渲染 |
 | `apps/web/features/agent-chat/components/references-renderer.tsx` | 消息底部来源汇总入口 |
@@ -65,7 +66,7 @@ ImageBlock 字段为必填 `id/type=image/url`，可选 `alt/caption/reference_i
 
 图片通过一次完整 block_start 加 block_end 传输，不使用 block_delta。Web 的已知 image 载荷无效时必须拒绝，不能绕过校验进入未知 Block 降级。未知的未来类型仍保留原有安全占位。
 
-KnowledgeEntityBlock 必填 `id/type=knowledge_entity/entity_type/entity_id/title`，ID 和标题必须含非空白字符，实体 ID 为不透明字符串。entity_type 预留 paper、author、funding、topic；paper 的 data 使用共享模型 PaperCard，author 使用 AuthorData；funding、topic 暂不接受非 null 的 data、不实现卡片。data 可省略、为 null 或空对象，保留基础实体卡片兼容；按 entity_type 选择严格模型，不允许不同实体混用字段或出现未知附加字段。PaperCard 可选 authors（每项非空白）、year（严格整数，1000 至 UTC 当前年份加 1，允许预发表）、venue（非空白）、abstract（字符串）；可选字段接受 null。字段校验不修改原始值。
+KnowledgeEntityBlock 必填 `id/type=knowledge_entity/entity_type/entity_id/title`，ID 和标题必须含非空白字符，实体 ID 为不透明字符串。entity_type 预留 paper、author、funding、topic；paper 的 data 使用共享模型 PaperCard，author 使用 AuthorData，funding 使用 FundingData；topic 暂不接受非 null 的 data、不实现卡片。已支持实体的 data 可省略、为 null 或空对象，保留基础实体卡片兼容；按 entity_type 选择严格模型，不允许不同实体混用字段或出现未知附加字段。PaperCard 可选 authors（每项非空白）、year（严格整数，1000 至 UTC 当前年份加 1，允许预发表）、venue（非空白）、abstract（字符串）；可选字段接受 null。字段校验不修改原始值。
 
 AuthorData 的以下字段均可省略或为 null；AuthorData、AuthorAffiliation、AuthorMetrics 均禁止未知字段：
 
@@ -80,7 +81,18 @@ AuthorData 的以下字段均可省略或为 null；AuthorData、AuthorAffiliati
 
 Author 生成方必须直接使用知识底座返回的稳定 `scholar_id` 作为 entity_id，不按姓名构造。title 优先 name_zh，否则 name_en；中英文姓名均缺失时不生成 Author 卡片。生成时保留机构返回顺序，并至多选择三个展示主题。这些来源真实性和生成选择规则不通过消息校验中的联网查询实现；无 data 的旧实体仍可使用已有 title 展示基础卡片。本轮未接入 Agent 的学者卡片生成适配。
 
-Author 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
+FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知字段：
+
+| 字段 | 类型及校验 |
+| --- | --- |
+| `funding_type` | 字符串，基金或科研项目的原始类型 |
+| `program_category` | 字符串，项目档案分类 |
+| `navigation_categories` | 字符串数组，导引分类列表 |
+| `paper_count` | 非负严格整数，拒绝布尔、字符串、浮点及负数，保留真实 0 |
+
+Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；本轮未接入 Agent 的基金卡片生成适配，需另行确认。
+
+Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -175,6 +187,8 @@ PaperCard 使用紧凑轻量布局，宽度不超过消息区域且最大 36rem�
 AuthorCard 沿用现有 BlockRenderer → KnowledgeEntityBlock 分发，宽度不超过消息区域且最大 36rem，右上角显示「学者」标签，与姓名同行，不独占一行。左侧为圆形头像，缺失或加载失败时复用现有学者姓名首字母规则（英文姓名优先，否则中文姓名，再退回 title）；失败状态按资源地址记录，地址变化后可以重试。title 加粗显示，中英文姓名同时存在时展示另一语言姓名，不显示来源角标。机构及职位只读 affiliations 第一项，不跳过空首项去猜主要机构；主题最多三项，简介优先非空中文、否则英文，以两行截断。缺失或空白的机构、主题、简介及第二姓名隐藏。
 
 统计按「收录作品」「总引用次数」「H 指数」「i10 指数」的顺序，仅展示有效数值，0 正常显示，null 或缺失不补 0，也不显示空占位；数字按 en-US 千位分隔。窄卡片两列，宽卡片四列。姓名和底部「查看学者详情」均调用 scholarHref(entity_id)，当前页导航并关闭预取。id、type、entity_id 和 data 容器不直接展示，不增加页面直连科研服务或独立下载/详情路由。
+
+FundingCard 沿用 BlockRenderer → KnowledgeEntityBlock 分发，最大宽度 36rem、内边距 12px，使用现有卡片配色和类型标签样式。「科研资助」标签位于卡片右上角、与加粗基金名称同行，不单占首行。左侧为科研资助图标，下方仅在已有非空信息时显示「资助类型：{value}」及分类标签。分类依次合并 program_category 与 navigation_categories，展示时去除首尾空白、过滤空项并去重，不改写协议载荷。底部同一行显示「关联论文」及数量、右侧「查看基金详情」；paper_count 缺失或 null 时隐藏统计，真实 0 正常显示，数字按 en-US 千位分隔。名称和详情入口均复用现有 buildFundingUrl 进入基金浏览页的对应基金详情状态，在当前页导航并关闭预取。id、type、entity_id、data 容器不直接展示，不显示金额、周期或负责人，不新增详情路由或科研服务直连。
 
 来源标题、整卡主入口及角标按以下优先级选择：`type=paper` 且有知识库 `entity_id` 时，复用 `paperHref(entity_id)` 进入站内论文详情页；否则使用无凭证的 HTTP(S) 来源 URL，再退回 doi.org 链接；均不可用时卡片仅显示文字。站内使用 Next Link 在当前页导航并关闭预取，外部链接在新标签打开，使用 noopener/noreferrer；DOI 仅作为缺少 URL 时的跳转兜底，不直接展示。
 
