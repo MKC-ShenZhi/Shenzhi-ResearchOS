@@ -88,6 +88,8 @@ test("作者头像与学者链接使用论文详情返回的数据", () => {
   assert.match(authors, /scholarHref\(/);
   assert.match(authors, /<Link[\s\S]*?href=\{scholarHref\(/);
   assert.match(authors, /scholarHref\(author\.scholarId\)/);
+  assert.match(authors, /author\.scholarId \? \(/);
+  assert.doesNotMatch(authors, /\/knowledge\/scholars\?q=/);
 });
 
 test("引用入口切换论文信息标签并定位到 DOI 与引用区", () => {
