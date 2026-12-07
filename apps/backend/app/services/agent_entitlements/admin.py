@@ -97,10 +97,24 @@ async def publish(db, body, principal, runtime):
     require(set(supplied)==set(PLANS), 'FORMAL_PLANS_REQUIRED', 422)
     first=supplied['basic']
     require(first.policy_revision.startswith('basic-v1-'), 'POLICY_REVISION_INVALID', 422)
+    skill_ids_in_export = [
+        e['identity']['capability_id']
+        for e in (body.capabilities.get('capabilities') or [])
+        if isinstance(e, dict) and isinstance(e.get('identity'), dict) and e['identity'].get('kind') == 'skill'
+    ]
+    supplied_skill_plans = {
+        skill_id: [
+            plan_id
+            for plan_id in PLANS
+            if any(c.capability_id == skill_id for c in supplied[plan_id].permission_snapshot.capabilities)
+        ]
+        for skill_id in skill_ids_in_export
+    }
     try:
         expected=build(body.capabilities, release=first.policy_revision[len('basic-v1-'):],
                        model_budgets={k:v.model_dump(mode='json') for k,v in first.model_budget_profiles.items()},
-                       risk_profile=first.model_risk_profile)
+                       risk_profile=first.model_risk_profile,
+                       skill_plans=supplied_skill_plans)
     except (ValueError, KeyError, TypeError):
         require(False, 'CAPABILITY_EXPORT_INVALID',422)
     expected={p['plan_id']:p for p in expected['policies']}

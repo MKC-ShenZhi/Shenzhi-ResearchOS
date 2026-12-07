@@ -79,6 +79,34 @@ async def list_users(db, *, page, page_size, search, plan_id):
                         window_type=window.window_type, duration_seconds=window.duration_seconds,
                         accounting_basis=window.accounting_basis))
         items.append(item)
+    owner_ids = [f"user:{item['user_id']}" for item in items]
+    unclosed_by_owner: dict[str, list[dict]] = {}
+    if owner_ids:
+        grant_rows = (await db.execute(
+            select(
+                SubmissionRow.owner_id,
+                GrantRootRow.grant_id,
+                GrantRootRow.bound_task_id,
+                GrantRootRow.status,
+                GrantRootRow.overage,
+                GrantRootRow.settlement_status,
+                SubmissionRow.created_at,
+            )
+            .join(SubmissionRow, SubmissionRow.submission_id == GrantRootRow.submission_id)
+            .where(SubmissionRow.owner_id.in_(owner_ids), GrantRootRow.status != 'closed')
+            .order_by(SubmissionRow.created_at.desc())
+        )).all()
+        for owner_id, grant_id, task_id, status, overage, settlement_status, created_at in grant_rows:
+            unclosed_by_owner.setdefault(owner_id, []).append(dict(
+                grant_id=grant_id,
+                task_id=task_id,
+                status=status,
+                overage=overage,
+                settlement_status=settlement_status,
+                created_at=created_at,
+            ))
+    for item in items:
+        item['unclosed_grants'] = unclosed_by_owner.get(f"user:{item['user_id']}", [])
     plans = (await db.execute(text('SELECT DISTINCT plan_id FROM agent_owner_entitlements ORDER BY plan_id'))).scalars().all()
     return dict(items=items, total=total, page=page, page_size=page_size, stats=dict(stats), plans=sorted(set(plans) | {'basic', 'pro', 'research'}),
                 updated_at=now, usage_status='near_realtime', usage_note='已入账实测值（Partial 为已知下界）与未释放预留分列；未结算/未知用量保留预留，不代表零消耗。')
