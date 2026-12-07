@@ -11,3 +11,5 @@ uv run --no-project --with Pillow python tools/topic-cover/generate.py --all --s
 `--all` 从当前启用的主题目录获取 ID。用 `--topic openalex:topic:T10028` 可单独生成一张。默认输出到 `apps/web/public/topic-covers/`，完整 ID 中的 `openalex:topic:` 前缀去掉后得到文件名，如 `T10028.webp`。尺寸为 1440 × 400 px。命令行会列出各条带使用的论文和图片 ID，以及生成、跳过和失败数量。
 
 默认尝试收集 32 张候选，最多扫描 12 页。可用 `--candidates`、`--max-pages` 调整。用 `--origin` 指定 Web 入口，用 `--cache` 指定原图缓存目录，用 `--output-dir` 指定输出目录。批量运行时可用 `--jobs` 调整并发主题数。
+
+地图目录使用 `--curated`，例如本地预览可运行 `uv run --no-project --with Pillow python tools/topic-cover/generate.py --origin http://localhost:3100 --curated --skip-existing`。脚本按主题 ID 去重，跳过未启用匹配或已知论文不足 8 篇的主题。地图文件名为 `map-` 加完整 ID 的 UTF-8 十六进制编码和 `.webp`，兼容中文和 Windows 文件名。缺图时页面沿用备用封面。重新运行可补齐缺图。

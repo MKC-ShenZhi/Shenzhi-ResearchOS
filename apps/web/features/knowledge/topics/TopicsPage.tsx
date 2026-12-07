@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { Map } from "lucide-react";
+import { TopicMap } from "./TopicMap";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { getKnowledgeClient } from "@/clients/knowledge";
@@ -15,6 +18,11 @@ import { selectFeaturedTopics, TOPICS_QUERY_KEY } from "./topic-metadata";
 import { knowledgeQueryRetry } from "../retry";
 
 export function TopicsPage() {
+  const params = useSearchParams();
+  return params.get("map") === "1" ? <TopicMap /> : <Catalogue />;
+}
+
+function Catalogue() {
   const router = useRouter();
   const clearRestoration = useClearSearchRestoration("/knowledge/topics");
   const pathname = usePathname();
@@ -46,7 +54,12 @@ export function TopicsPage() {
     <main className="min-h-screen bg-background px-4 py-7 sm:px-6 lg:px-8">
       <div className="mx-auto max-w-[1180px]">
         <header className="mb-7">
-          <div className="mb-4"><TopicSearch value={state.query} onSearch={(query) => updateState({ query })} /></div>
+          <div className="mb-4 flex items-center gap-3"><div className="min-w-0 flex-1"><TopicSearch value={state.query} onSearch={(query) => updateState({ query })} /></div>
+            <Link className="inline-flex items-center gap-2 rounded-full border border-line px-4 py-2 text-sm text-ink hover:bg-chip"
+              href={pathname + "?" + new URLSearchParams([...searchParams.entries(), ["map", "1"]])}>
+              <Map size={18}/>主题地图
+            </Link>
+          </div>
           <TopicCategoryTabs categories={data?.categories ?? []} value={state.category} onChange={(category) => updateState({ category })} />
         </header>
         {isPending ? <TopicLoadingState /> : isError ? <TopicErrorState onRetry={() => void refetch()} /> : visibleTopics.length === 0 ? <TopicEmptyState onReset={() => updateState({ query: "", category: "" })} /> : state.category || state.query ? (

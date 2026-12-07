@@ -1,6 +1,8 @@
 # Topic V2 稳定性与维护约定
 
-## 目录和详情
+## OpenAlex 广场目录和详情
+
+人工整理的 [主题地图](topic-map.md) 使用独立目录，共用详情、论文分页和关注接口。以下默认树规则仅适用于 OpenAlex。
 
 - 广场通过 Knowledge Client 和 Next.js BFF 请求 ShenZhi FastAPI。FastAPI 通过现有 Knowledge Base Client 使用 `KNOWLEDGE_BASE_API_URL`，读取 `GET /api/v1/topics/tree` 的默认响应。
 - 默认 Tree 是广场、详情和新增关注的可见性依据。仅收录启用的 Topic 叶节点，按嵌套关系归入 Subfield。每个分类的 ID、标题和数量来自当前树。标题优先使用底座中文名，缺失时使用底座英文名。
@@ -25,7 +27,7 @@
 
 ## 关注
 
-- `topic_follows` 按 `(user_id, topic_id)` 持久化。新增关注要求登录并校验 OpenAlex Topic 是否在默认目录，重复写入保持幂等。
+- `topic_follows` 按 `(user_id, topic_id)` 持久化。新增关注要求登录。OpenAlex 主题须在默认目录中，地图主题须在启用的 curated 目录中。重复写入保持幂等。
 - 历史关注以原 ID 保存。旧记录可在个人列表中显示为下架主题并取消关注。两套 ID 各自统计，未进行名称匹配或数据迁移。
 - 卡片和详情使用 `TopicFollowButton` 与 `TopicFollowerCount` 读取平台互动数据。微批查询、账号隔离、鉴权和写后缓存失效规则见 [收藏人数、论文点赞与主题关注](INTERACTIONS-AND-STATS.md)。
 

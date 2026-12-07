@@ -14,7 +14,7 @@ from urllib.parse import quote
 from pydantic import ValidationError
 
 from app.integrations.knowledge.client import KnowledgeBaseClient, SCHOLAR_AVATAR_PATH
-from app.schemas.topic import KnowledgeTopicCategory, OpenAlexTopic, OpenAlexTopicListResponse
+from app.schemas.topic import CuratedTopic, KnowledgeTopicCategory, OpenAlexTopic, OpenAlexTopicListResponse
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.schemas import UpstreamSearchPayload
 from app.schemas.knowledge import (
@@ -956,6 +956,26 @@ class KnowledgeAdapter:
             raise KnowledgeIntegrationError.contract_violation()
         return detail
 
+    async def curated_catalog(self):
+        roots = await self.client.curated_tree()
+        positions: set[str] = set()
+        topics: dict[str, OpenAlexTopic] = {}
+        pending = [(node, '', '') for node in roots]
+        while pending:
+            node, parent, label = pending.pop()
+            if not isinstance(node, dict) or not isinstance(node.get('children', []), list):
+                raise KnowledgeIntegrationError.contract_violation()
+            key = _required_string(node, 'occurrenceId')
+            identifier = _required_string(node, 'id')
+            if key in positions or node.get('enabled') is not True or node.get('taxonomy') != 'curated':
+                raise KnowledgeIntegrationError.contract_violation()
+            positions.add(key)
+            name = _first_optional_string(node, 'nameZh', 'nameEn') or identifier
+            if node.get('level') == 'topic' and identifier not in topics:
+                topics[identifier] = _map_topic(node, parent or identifier, label or name)
+            pending.extend((child, identifier, name) for child in node.get('children', []))
+        return roots, topics
+
     async def topic_catalog(self) -> OpenAlexTopicListResponse:
         tree = await self.client.topic_tree()
         items: list[OpenAlexTopic] = []
@@ -991,7 +1011,14 @@ class KnowledgeAdapter:
             raise KnowledgeIntegrationError.contract_violation()
         if node.get('enabled') is not True:
             raise KnowledgeIntegrationError.not_found()
-        return _map_topic(node, catalog_topic.category, catalog_topic.category_name)
+        mapped = _map_topic(node, catalog_topic.category, catalog_topic.category_name)
+        if not is_openalex_topic_id(catalog_topic.id):
+            if node.get('taxonomy') != 'curated':
+                raise KnowledgeIntegrationError.contract_violation()
+            return _contract_model(lambda: CuratedTopic(
+                **mapped.model_dump(), matching_enabled=node.get('matchingEnabled'),
+            ))
+        return mapped
 
     async def topic_papers(self, topic_id: str, *, limit: int, offset: int) -> PaperBrowseResponse:
         body = await self.client.topic_papers(topic_id, limit=limit, offset=offset)
