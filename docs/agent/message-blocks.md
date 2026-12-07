@@ -19,7 +19,7 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `ToolOutput.references` / `ToolResult.references` | 携带完整候选来源元数据，供 Runtime 注册、历史读取及恢复 |
 | `packages/agent-contracts/src/agent_contracts/block_candidates.py` | 内部 BlockCandidate 证据 envelope，仅用于工具历史和 Checkpoint，不是前端消息字段 |
 | `apps/agent/src/agent_app/execution/block_candidates.py` | 通用卡片候选身份、去重、补全、摘要绑定与按选中 ID 调用适配器 |
-| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 学者、科研资助原始结果到候选的收集，以及实际选中时到 Author/Funding Block 的纯映射 |
+| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 论文、学者、科研资助原始结果到候选的收集，以及实际选中时到 Paper/Author/Funding Block 的纯映射 |
 | `ToolOutput.block_candidates` / `ToolResult.block_candidates` | 携带完整原始实体候选，由 Runtime 注册；不表示立即输出 Block |
 | Runtime / Worker | 驱动组装、沿用事件序号与持久化链路、在执行报告中保存最终 `message` |
 | `apps/web/clients/backend/agent-message.ts` | Web 消息类型、Zod 协议校验、六类消息事件解码 |
@@ -97,7 +97,7 @@ FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知
 
 Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；Agent 经 funding_search 的候选注册和 LLM 选择接入基金卡片生成。
 
-Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 接入 Author、Funding 的可选生成，Paper 的候选生成适配尚未启用。
+Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 接入 Paper、Author、Funding 的可选生成。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -150,6 +150,10 @@ Scholar Tool 仍只调用 Backend 内部知识接口。`scholar_search` 在裁�
 
 `funding_search` 复用同一条链路收集完整原始科研资助候选，以 Backend 返回的 funding_id/name 为身份和标题；缺少可用 ID 或名称时不注册。`funding_papers` 只返回论文预览，不从查询文本构造基金身份，也不以预览条数推算论文总数。
 
+`paper_search`、`paper_detail` 同样保留完整原始论文候选，使用 Backend 返回的稳定 id/title；旧工具简报以 paper_id/title 恢复。两者共享候选身份，不按标题、DOI 或 URL 构造知识库实体 ID。只在实际选中时映射 PaperCard 的 authors/year/venue/abstract，作者不受简报的八人限制，摘要不受 300 字简报限制；空白作者、venue 沿用现有清理规则，不输出 DOI、PDF URL、引用计数等未定义 data 字段。
+
+Paper 的 reference_ids 使用现有来源身份生成方法，发布时沿用 ReferenceRegistry 的别名解析和去重；不采纳原始数据中的 citation_id/reference_ids。检索简报因长度预算省略的论文仍保留完整卡片候选和对应内部来源；未选卡片且未在正文引用时，不发布来源。只有选中卡片时才通过现有 Block 发布逻辑在 block_start 前发送所需 reference_upsert，卡片和 Markdown 使用同一套首次引用编号。其他论文列表工具本阶段保持原行为，不新增卡片候选。
+
 内部 `BlockCandidate` 包含 `id/kind/key/title/data`：id 由程序按候选类型和稳定实体 key 计算，姓名相同不合并，姓名变化不改变身份；data 是未经卡片字段投影的完整原始结果。`execution/tools.py` 只校验和传递通用 envelope。工具通过 `ToolSpec.block_adapter` 声明 `BlockAdapter(kind, collect, build)`：collect 收集候选，也可用于旧工具历史恢复；build 仅在候选被实际选中时调用。实体字段与正式协议映射都留在 capabilities，不在 tools/runtime 增加 scholar/paper/funding 字段分支。
 
 Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、零值和机构数组顺序。给模型的工具结果增加精简 `block_candidates: [{id, kind, title}]` 清单，保留原有检索简报；完整原始候选只存在内部注册表、ToolResultMessage 的持久证据和 Checkpoint 中，不通过该清单送进模型。失败工具不注册。候选注册不发布卡片事件，模型可以不选、选一个或多个，不能默认全展示。
@@ -166,7 +170,7 @@ Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机�
 
 卡片选择标记不会进入可见 Markdown delta 或 final_text，后者汇总该次模型响应各 Markdown 段。原始 Provider transcript 保留模型选择标记供后续理解。完整候选随 ToolResultMessage 编解码和内部 history 校验保存，Checkpoint 额外保存运行内候选池，以便 compaction 移除旧工具文本后仍能恢复。恢复只读取持久候选或已声明的纯 collect，不读取模型 JSON、不联网补抓；旧历史和 Checkpoint 缺少新字段时默认为空。已发布卡片使用由候选 ID 派生的程序 Block ID，恢复后重复选择不会新增同一张卡片。
 
-`ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。扩展 PaperCard、FundingCard 时增加能力适配器并在对应 ToolSpec 声明即可；本阶段不注册这两类候选，也不改变 References 的候选、编号、来源发布或补全规则。
+`ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。新增实体类型时增加能力适配器并在对应 ToolSpec 声明即可；Paper、Author、Funding 共用候选注册和流式输出机制，References 继续沿用原来的身份、编号、来源发布和补全规则。
 
 执行报告的 result.message 保存同一个 AIMessage；final_text 为规范后的正文，messages 保留 transcript，output 沿用原制品通道。新工具 transcript 保存完整候选元数据及已绑定的 citation_id。恢复历史时先注册这些来源；旧工具记录缺少 references 时，仅调用该工具已声明的纯适配器，从原有结构化内容恢复候选和 ID，不解析任意工具文本、不采纳助手旧 JSON，也不再次联网。失败的工具结果不作为来源。
 

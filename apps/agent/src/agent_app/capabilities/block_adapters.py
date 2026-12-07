@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 
 from agent_contracts.block_candidates import BlockCandidate
-from agent_contracts.messages import AuthorData, FundingData, KnowledgeEntityBlock
+from agent_contracts.messages import AuthorData, FundingData, KnowledgeEntityBlock, PaperCard
 
 from agent_app.execution.block_candidates import BlockAdapter, block_candidate
+from agent_app.execution.references import source_reference
 
 
 def _name(item: dict) -> str | None:
@@ -83,3 +84,38 @@ def funding_block(item: dict, identifier: str) -> KnowledgeEntityBlock | None:
 
 
 FUNDING_BLOCK_ADAPTER = BlockAdapter(kind='funding', collect=funding_candidates, build=funding_block)
+
+
+def paper_candidates(content: str) -> tuple[BlockCandidate, ...]:
+    payload = json.loads(content)
+    if not isinstance(payload, dict):
+        return ()
+    items = payload.get('results', [payload])
+    candidates = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        # Backend uses id; the existing model-visible/legacy brief uses paper_id.
+        key, title = item.get('id', item.get('paper_id')), item.get('title')
+        if isinstance(key, str) and key.strip() and isinstance(title, str) and title.strip():
+            candidates.append(block_candidate(kind='paper', key=key, title=title, data=item))
+    return tuple(candidates)
+
+
+def paper_block(item: dict, identifier: str) -> KnowledgeEntityBlock | None:
+    entity_id, title = item.get('id', item.get('paper_id')), item.get('title')
+    if not isinstance(entity_id, str) or not entity_id.strip() or not isinstance(title, str) or not title.strip():
+        return None
+    data = {key: item[key] for key in ('authors', 'year', 'venue', 'abstract') if key in item}
+    # Match the existing brief's blank-author/venue handling, without its author
+    # limit or abstract truncation. Keep the original candidate untouched.
+    if isinstance(data.get('authors'), list):
+        data['authors'] = [author.strip() for author in data['authors'] if isinstance(author, str) and author.strip()]
+    if isinstance(data.get('venue'), str):
+        data['venue'] = data['venue'].strip() or None
+    reference = source_reference(type='paper', entity_id=entity_id, title=title)
+    return KnowledgeEntityBlock(id=identifier, entity_type='paper', entity_id=entity_id,
+                                title=title, data=PaperCard.model_validate(data), reference_ids=[reference.id])
+
+
+PAPER_BLOCK_ADAPTER = BlockAdapter(kind='paper', collect=paper_candidates, build=paper_block)

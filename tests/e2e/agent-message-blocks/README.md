@@ -81,6 +81,8 @@ FileBlock 验证包含：完整字段经 Backend/SSE/历史保持不变、不同
 
 PaperCard 额外覆盖：完整/空 data 经真实 Backend 校验、SSE 和历史读取保持原样；未知 data 字段、非法年份、缺失引用拒绝；浏览器卡片与 Markdown 共用首次引用编号、摘要三行截断、刷新恢复、标题及底部入口进入实际论文详情页。缺省 data 的协议支持继续由单元测试覆盖，不再提供重复的手动预览场景。
 
+真实 Agent 的 `paper_search`、`paper_detail` 已复用可选候选注册、LLM 选择和流式插卡；离线测试复用现有 `assets/KnowledgeEntity/paper-card.json` 核对正式 Block，并覆盖卡片与正文共用 References、简报省略项的选择和历史/断点恢复。这些离线测试不启动 E2E 栈，也不调用真实模型或知识库。
+
 `assets/KnowledgeEntity/paper-card.json` 使用真实知识库 ID `paper:nt4lmgz7v9_openreview:35ddb0778768`，标题为 Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings（CoRL 2025）。2026-12-03 已通过现有知识库检索及 `/api/kg/paper?paperId=...` 详情接口确认 200；展示字段取自详情响应，不把 arXiv 编号猜作知识库 ID。Attention Is All You Need 仅是视觉示例，本 fixture 选用已确认可访问的记录。
 
 详情数据在 `paper-detail.json` 保存为最小快照。同一个 Mock 服务额外回放上游 `/api/kg/paper`，fixture 的 KNOWLEDGE_BASE_API_URL 仅指向这个本机服务；真实论文页面继续调用原 Knowledge BFF、Backend 路由与 Adapter。不访问线上知识库、外部 PDF 或真实数据库；这是详情导航及消费者集成测试，不代表测试时重新验证线上知识库可用性。需要线上复验时，在正常开发环境用相同实体 ID 打开详情即可。不为此增加独立服务或生产 API。
