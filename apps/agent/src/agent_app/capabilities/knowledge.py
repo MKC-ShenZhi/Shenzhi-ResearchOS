@@ -10,6 +10,7 @@ from agent_app.errors import BusinessError
 from agent_app.execution.tools import Tool, ToolOutput, tool
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
 from agent_app.capabilities.reference_adapters import paper_search_references, paper_detail_references
+from agent_app.capabilities.block_adapters import AUTHOR_BLOCK_ADAPTER, scholar_candidates
 
 ABSTRACT_CHARS = 300
 MAX_SEARCH_LIMIT = 20
@@ -193,8 +194,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='scholar_search',
           description='按姓名、机构或研究方向检索学者知识库，返回学者稳定 scholar_id、单位、主题和学术指标。',
-          params=ScholarSearchArgs, timeout_s=90.0)
-    async def scholar_search(args: ScholarSearchArgs) -> str:
+          params=ScholarSearchArgs, timeout_s=90.0, block_adapter=AUTHOR_BLOCK_ADAPTER)
+    async def scholar_search(args: ScholarSearchArgs) -> ToolOutput:
         clamped_limit = max(1, min(args.limit, MAX_SEARCH_LIMIT))
         clamped_offset = max(0, args.offset)
         response = await knowledge.search_scholars(args.query, limit=clamped_limit, offset=clamped_offset)
@@ -205,17 +206,19 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             'has_more': bool(response.get('has_more', False)),
             'total': response.get('total'),
         }
-        return _cap_results_json(output, results)
+        return ToolOutput(content=_cap_results_json(output, results),
+                          block_candidates=scholar_candidates(json.dumps(response, ensure_ascii=False)))
 
     @tool(name='scholar_detail',
           description='按 scholar_id 获取学者完整档案，包括中英文姓名、头像路径、全部单位任职、研究主题、简介与学术指标。',
-          params=ScholarArgs, timeout_s=90.0)
-    async def scholar_detail(args: ScholarArgs) -> str:
+          params=ScholarArgs, timeout_s=90.0, block_adapter=AUTHOR_BLOCK_ADAPTER)
+    async def scholar_detail(args: ScholarArgs) -> ToolOutput:
         try:
             detail = await knowledge.get_scholar(args.scholar_id)
         except Exception as exc:
             raise BusinessError(20004, f'知识库无 {args.scholar_id} 的学者详情；可换姓名/机构关键词重查或搜索公开页面') from exc
-        return json.dumps(_project_scholar(detail, truncate_bio=False), ensure_ascii=False)
+        return ToolOutput(content=json.dumps(_project_scholar(detail, truncate_bio=False), ensure_ascii=False),
+                          block_candidates=scholar_candidates(json.dumps(detail, ensure_ascii=False)))
 
     @tool(name='scholar_papers',
           description='按 scholar_id 分页获取学者的论文列表，支持 limit 与 offset 分页。',

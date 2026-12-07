@@ -145,9 +145,12 @@ class ScholarKnowledgeToolsTests(unittest.IsolatedAsyncioTestCase):
             ToolCall('sc1', 'scholar_search', {}),
             search.spec.params_model(query='Ada', limit=50, offset=-5),
         )
-        self.assertLessEqual(len(output), 7500)
+        self.assertIsInstance(output, ToolOutput)
+        self.assertLessEqual(len(output.content), 7500)
+        self.assertEqual(len(output.block_candidates), 20)
+        self.assertGreater(len(output.block_candidates[0].data['bio_zh']), 301)
         self.assertEqual(service.calls[0], ('Ada', 20, 0))
-        body = json.loads(output)
+        body = json.loads(output.content)
         self.assertFalse(body['sparse'])
         self.assertTrue(body['has_more'])
         self.assertGreater(body.get('omitted', 0), 0)
@@ -186,10 +189,12 @@ class ScholarKnowledgeToolsTests(unittest.IsolatedAsyncioTestCase):
 
         tools = {item.spec.name: item for item in knowledge_tools(FakeScholarService())}
         detail_tool = tools['scholar_detail']
-        detail_json = json.loads(await detail_tool.execute(
+        detail_output = await detail_tool.execute(
             ToolCall('sd1', 'scholar_detail', {}),
             detail_tool.spec.params_model(scholar_id='scholar:0'),
-        ))
+        )
+        detail_json = json.loads(detail_output.content)
+        self.assertEqual(detail_output.block_candidates[0].data['topics'], ['T1', 'T2', 'T3', 'T4'])
         self.assertEqual(detail_json['topics'], ['T1', 'T2', 'T3', 'T4'])
         self.assertEqual(len(detail_json['bio_zh']), 400)
         self.assertNotIn('extra', detail_json['metrics'])

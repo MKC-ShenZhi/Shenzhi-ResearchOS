@@ -240,3 +240,17 @@ def test_structured_events_and_reports_validated_without_rejecting_legacy_data()
     with pytest.raises(ValidationError):
         validate_history([{'kind': 'tool', 'call_id': 'c1', 'name': 'echo', 'content': 'new',
                            'references': [{'title': 'invalid'}]}])
+
+
+def test_internal_block_candidates_are_optional_strict_history_evidence():
+    from agent_contracts.block_candidates import BlockCandidate
+    candidate = BlockCandidate(id='candidate_example', kind='author', key='scholar:opaque', title='学者',
+                               data={'scholar_id': 'scholar:opaque', 'bio_zh': None, 'metrics': {'h_index': 0}})
+    payload = {'kind': 'tool', 'call_id': 's', 'name': 'scholar_search', 'content': 'summary',
+               'block_candidates': [candidate.model_dump()]}
+    assert validate_history([payload]) == [payload]
+    assert BlockCandidate.model_validate_json(candidate.model_dump_json()) == candidate
+    for invalid in (None, {}, [{'id': 'missing_fields'}], [{**candidate.model_dump(), 'unexpected': 1}],
+                    [{**candidate.model_dump(), 'data': 'not an object'}]):
+        with pytest.raises(ValueError):
+            validate_history([{**payload, 'block_candidates': invalid}])

@@ -9,7 +9,6 @@ import re
 from dataclasses import dataclass
 
 CITATION = re.compile(r'\[\[cite:([^\[\]\r\n]*)\]\]')
-_OPEN = '[[cite:'
 
 
 @dataclass(frozen=True)
@@ -17,10 +16,15 @@ class CitationPart:
     text: str
     reference_id: str | None = None
     incomplete: bool = False
+    marker_type: str = 'cite'
 
 
 class CitationScanner:
-    def __init__(self) -> None:
+    def __init__(self, *, markers: tuple[str, ...] = ('cite',)) -> None:
+        # Optional selection tokens share the same code/math/escape state. The
+        # default remains citation-only for all existing message validators.
+        self._markers = {name: (f'[[{name}:', re.compile(r'\[\[' + re.escape(name) + r':([^\[\]\r\n]*)\]\]'))
+                         for name in markers}
         self._pending = ''
         self._line = ''
         self._fence = ''
@@ -127,22 +131,25 @@ class CitationScanner:
                 continue
             if character == '[':
                 remaining = data[index:]
-                if not final and _OPEN.startswith(remaining):
+                if not final and any(opening.startswith(remaining) for opening, _pattern in self._markers.values()):
                     break
-                if remaining.startswith(_OPEN):
-                    end = data.find(']]', index + len(_OPEN))
+                marker_type = next((name for name, (opening, _pattern) in self._markers.items()
+                                    if remaining.startswith(opening)), None)
+                if marker_type is not None:
+                    opening, pattern = self._markers[marker_type]
+                    end = data.find(']]', index + len(opening))
                     if end < 0:
                         if not final:
                             break
                         flush()
-                        parts.append(CitationPart(remaining, incomplete=True))
+                        parts.append(CitationPart(remaining, incomplete=True, marker_type=marker_type))
                         index = len(data)
                         continue
                     marker = data[index:end + 2]
-                    match = CITATION.fullmatch(marker)
+                    match = pattern.fullmatch(marker)
                     if match:
                         flush()
-                        parts.append(CitationPart(marker, reference_id=match[1]))
+                        parts.append(CitationPart(marker, reference_id=match[1], marker_type=marker_type))
                         self._line += marker
                         index = end + 2
                         continue

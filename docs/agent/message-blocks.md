@@ -17,6 +17,10 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `apps/agent/src/agent_app/execution/message_stream.py` | 预注册候选、流式发布实际引用、消息生命周期及最终快照组装 |
 | `apps/agent/src/agent_app/execution/references.py` | 按来源身份去重、补全、绑定稳定 ID，保留原始知识库 ID 和 URL |
 | `ToolOutput.references` / `ToolResult.references` | 携带完整候选来源元数据，供 Runtime 注册、历史读取及恢复 |
+| `packages/agent-contracts/src/agent_contracts/block_candidates.py` | 内部 BlockCandidate 证据 envelope，仅用于工具历史和 Checkpoint，不是前端消息字段 |
+| `apps/agent/src/agent_app/execution/block_candidates.py` | 通用卡片候选身份、去重、补全、摘要绑定与按选中 ID 调用适配器 |
+| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 学者原始结果到候选的收集，以及实际选中时到 Author Block 的纯映射 |
+| `ToolOutput.block_candidates` / `ToolResult.block_candidates` | 携带完整原始实体候选，由 Runtime 注册；不表示立即输出 Block |
 | Runtime / Worker | 驱动组装、沿用事件序号与持久化链路、在执行报告中保存最终 `message` |
 | `apps/web/clients/backend/agent-message.ts` | Web 消息类型、Zod 协议校验、六类消息事件解码 |
 | `apps/web/features/agent-chat/message-state.ts` | 无 React 依赖的 Block/Reference 组装、事件去重和最终快照校准 |
@@ -37,7 +41,7 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `apps/web/features/agent-chat/components/reference-workspace.tsx` | 会话内共享来源面板、桌面停靠与窄屏抽屉 |
 | `apps/web/features/agent-chat/components/citation-markers.ts` / `message-presentation.ts` | 引用 AST 转换、编号、展示字段与安全链接规则 |
 
-Provider 的 `AssistantMessage` 是模型上下文与工具往返 transcript；`AIMessage` 是面向展示的完整消息。模型只输出 Markdown，引用资料时复制工具结果中已经注册的来源 ID，不生成 references JSON。正式消息/Block/Reference ID、状态、时间戳、版本和来源元数据均由程序管理。
+Provider 的 `AssistantMessage` 是模型上下文与工具往返 transcript；`AIMessage` 是面向展示的完整消息。模型输出 Markdown，引用资料时复制已注册来源 ID，需要实体卡片时复制已注册 Block 候选 ID，不生成 references JSON 或卡片 JSON。正式消息/Block/Reference ID、状态、时间戳、版本和来源元数据均由程序管理。
 
 `AIMessage` 的字段为 `id`、`role=assistant`、`status`、`created_at`（Unix 秒）、`schema_version`、可选 `metadata`、`blocks` 和 `references`。状态复用 Runtime 的 `running`、`done`、`failed`、`stopped`、`timeout`、`awaiting_input`，不使用 Control 的另一套 RunStatus。`metadata` 当前记录模型、耗时；遇到无效引用时另记录诊断 ID。
 
@@ -79,7 +83,7 @@ AuthorData 的以下字段均可省略或为 null；AuthorData、AuthorAffiliati
 | `bio_zh`、`bio_en` | 字符串，中英文简介 |
 | `metrics` | AuthorMetrics：可选 `source_work_count`、`citation_count`、`h_index`、`i10_index`，每项仅接受非负严格整数或 null；拒绝布尔、字符串、浮点及负数，保留真实 0 |
 
-Author 生成方必须直接使用知识底座返回的稳定 `scholar_id` 作为 entity_id，不按姓名构造。title 优先 name_zh，否则 name_en；中英文姓名均缺失时不生成 Author 卡片。生成时保留机构返回顺序，并至多选择三个展示主题。这些来源真实性和生成选择规则不通过消息校验中的联网查询实现；无 data 的旧实体仍可使用已有 title 展示基础卡片。本轮未接入 Agent 的学者卡片生成适配。
+Author 生成方必须直接使用知识底座返回的稳定 `scholar_id` 作为 entity_id，不按姓名构造。title 优先 name_zh，否则 name_en；中英文姓名均缺失时不生成 Author 卡片。生成时保留机构返回顺序，并至多选择三个展示主题。这些来源真实性和生成选择规则不通过消息校验中的联网查询实现；无 data 的旧实体仍可使用已有 title 展示基础卡片。Agent 已通过以下候选选择链路接入 Author 生成。
 
 FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知字段：
 
@@ -92,7 +96,7 @@ FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知
 
 Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；本轮未接入 Agent 的基金卡片生成适配，需另行确认。
 
-Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；本轮只实现消费者契约及 Mock，未增加 Agent 生成策略。
+Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 仅接入 Author 的可选生成，Paper、Funding 的候选生成适配尚未启用。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -138,6 +142,28 @@ PDF 保留已有正文分页、截断和 URL 行为。对于可识别的官方 a
 书目信息缓存（含摘要）仅在当前 `read_paper` 工具实例内复用，最多保存 64 篇，不缓存正文；缓存是请求优化，不替代持久候选注册器。候选池继续负责跨历史/断点恢复的来源合并、稳定 ID 和首次引用编号。完整知识库元数据优先，已有摘要不会被空值覆盖，知识库摘要不会被外部来源覆盖，已知标题不会被后续 URL 兜底覆盖。补全超时、HTTP 错误、超限或被安全网关拒绝时保留成功读取的 PDF 正文和原来源，缺失标题最后才使用 URL。不会仅为补摘要增加 arXiv 请求，没有新工具或额外 LLM 调用，不改变 Agent loop 的选择和调度。
 
 ## 历史与扩展
+
+### 可选实体卡片候选与位置选择
+
+Scholar Tool 仍只调用 Backend 内部知识接口。`scholar_search` 在裁剪模型可见的结果和简介之前，将完整原始学者结果经纯候选收集函数放入 `ToolOutput.block_candidates`；`scholar_detail` 使用同一机制。两者都不构造正式 Block，不为了卡片追加详情查询。`scholar_papers` 暂不生成卡片候选。
+
+内部 `BlockCandidate` 包含 `id/kind/key/title/data`：id 由程序按候选类型和稳定实体 key 计算，姓名相同不合并，姓名变化不改变身份；data 是未经卡片字段投影的完整原始结果。`execution/tools.py` 只校验和传递通用 envelope。工具通过 `ToolSpec.block_adapter` 声明 `BlockAdapter(kind, collect, build)`：collect 收集候选，也可用于旧工具历史恢复；build 仅在候选被实际选中时调用。实体字段与正式协议映射都留在 capabilities，不在 tools/runtime 增加 scholar/paper/funding 字段分支。
+
+Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、零值和机构数组顺序。给模型的工具结果增加精简 `block_candidates: [{id, kind, title}]` 清单，保留原有检索简报；完整原始候选只存在内部注册表、ToolResultMessage 的持久证据和 Checkpoint 中，不通过该清单送进模型。失败工具不注册。候选注册不发布卡片事件，模型可以不选、选一个或多个，不能默认全展示。
+
+```text
+模型正文：这位学者的方向比较接近你的需求。
+[[block:candidate_由程序提供的ID]]
+建议进一步比较其近期论文。
+```
+
+`[[block:...]]` 是选择标记，和 `[[cite:...]]` 的来源 ID 空间独立。MessageStream 使用同一个 CitationScanner 的扩展标记模式处理两者，默认引用扫描行为保持不变。标记可跨任意增量边界；代码、数学和转义示例保持字面文本。遇到合法选中标记时，先闭合已有 MarkdownBlock，再用能力适配器映射原始数据、校验正式 Block，并发送完整 block_start/block_end；后续 Markdown 创建新块。同一候选在一条消息中只在首次选中位置展示，未选择的候选不做正式 Block 映射。
+
+Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机构顺序、完整简介和有效 0，主题最多前三项，不生成 reference_ids。未知 ID、缺少可用适配器或选中数据无法通过正式契约时显示「卡片不可用」，未闭合完整选择前缀显示「卡片选择不完整」；原始候选 ID 不泄漏到这些占位文字中，诊断写入 metadata.invalid_block_candidates。非标记正文、既有引用和其他 Block 保留。
+
+卡片选择标记不会进入可见 Markdown delta 或 final_text，后者汇总该次模型响应各 Markdown 段。原始 Provider transcript 保留模型选择标记供后续理解。完整候选随 ToolResultMessage 编解码和内部 history 校验保存，Checkpoint 额外保存运行内候选池，以便 compaction 移除旧工具文本后仍能恢复。恢复只读取持久候选或已声明的纯 collect，不读取模型 JSON、不联网补抓；旧历史和 Checkpoint 缺少新字段时默认为空。已发布卡片使用由候选 ID 派生的程序 Block ID，恢复后重复选择不会新增同一张卡片。
+
+`ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。扩展 PaperCard、FundingCard 时增加能力适配器并在对应 ToolSpec 声明即可；本阶段不注册这两类候选，也不改变 References 的候选、编号、来源发布或补全规则。
 
 执行报告的 result.message 保存同一个 AIMessage；final_text 为规范后的正文，messages 保留 transcript，output 沿用原制品通道。新工具 transcript 保存完整候选元数据及已绑定的 citation_id。恢复历史时先注册这些来源；旧工具记录缺少 references 时，仅调用该工具已声明的纯适配器，从原有结构化内容恢复候选和 ID，不解析任意工具文本、不采纳助手旧 JSON，也不再次联网。失败的工具结果不作为来源。
 
@@ -201,6 +227,8 @@ FundingCard 沿用 BlockRenderer → KnowledgeEntityBlock 分发，最大宽度 
 在 `apps/agent` 执行 `uv run --locked python -m pytest tests -q`；共享契约在 `packages/agent-contracts` 执行 `uv run --group dev python -m pytest tests -q`。
 
 `test_reference_candidates.py` 使用脚本化 Provider、MockTransport 和内存 Checkpoint 验证预注册 ID 与工具资料绑定、未引用候选过滤、来源详情/URL 去重、外部获取、旧历史恢复、失效来源隔离、断点候选池恢复及代码示例分片。`test_message_blocks.py` 验证事件重建/去重、终态校准、停止/异常保留、反问及 Worker 报告；`test_model_output.py` 保留旧 JSON 拦截的兼容性用例。上述用例不调用真实模型或真实检索服务。`test_worker_takeover.py` 的 SQLite 测试不代表生产 PostgreSQL 并发验收。
+
+`test_block_candidates.py` 验证零/单/多候选选择、只映射选中项、完整原始候选与模型简报分离、与引用混合时的任意增量边界、代码/公式示例、重复及无效选择、工具历史恢复、Checkpoint 压缩后恢复、取消保留、Worker 报告和旧 ToolOutput.blocks 兼容；均使用脚本化 Provider 和内存状态，不运行端到端服务。
 
 `test_external_reference_metadata.py` 使用 MockTransport、模拟 DNS 和脚本化 Provider 验证 HTML 书目提取、摘要页/PDF 元数据复用、arXiv 按需补全、知识库信息优先、失败保留正文、已有来源不降级及最终 AIMessage 引用组装；不访问真实网页或模型。
 

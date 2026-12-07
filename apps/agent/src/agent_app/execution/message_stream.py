@@ -15,9 +15,11 @@ from agent_contracts.messages import (
     MESSAGE_EVENT_MODELS, MessageStatus, Reference,
 )
 from agent_contracts.citations import CitationScanner, citation_ids
+from agent_contracts.block_candidates import BlockCandidate
 
 from agent_app.execution.references import ReferenceRegistry
 from agent_app.execution.model_output import ModelOutput
+from agent_app.execution.block_candidates import BlockAdapter, BlockCandidateRegistry
 
 OUTPUT_INSTRUCTIONS = '''消息输出格式（适用于直接回复，不改变工作区文件的格式）：
 仅生成 Markdown 正文，不要生成 references JSON、<references_json>、消息 JSON 或参考文献列表。
@@ -32,10 +34,19 @@ OUTPUT_INSTRUCTIONS = '''消息输出格式（适用于直接回复，不改变�
 消息/Block/Reference ID、时间、状态和版本均由程序生成，无需你重复提交来源元数据。
 工具仍按问题需要选择和调用，不为凑引用额外检索；资料不足时如实说明。'''
 
+OUTPUT_INSTRUCTIONS += '''
+工具结果可能另含 block_candidates 清单（id、kind、title），这是可选的实体卡片候选，不是引用来源。
+根据用户需求选择是否展示卡片，可以不选、选一个或多个，不要默认展示全部候选。
+需要展示时，在正文希望插入卡片的位置独立一行写 [[block:清单中已有的id]]，标记前后正常书写 Markdown。
+只复制已注册候选 ID，不要使用 scholar_id/paper_id/entity_id 替代，不编造候选或卡片 JSON。
+同一候选只需选择一次；引用仍使用 [[cite:已有citation_id]]，两种 ID 不可混用。
+卡片标记只用于直接回复，不写进工作区文件；代码、公式中的标记示例按原文展示。'''
+
 
 class MessageStream:
     def __init__(self, emit: Callable[[str, dict], None], *, model: str,
-                 snapshot: AIMessage | None = None, candidates: Iterable[Reference] = ()) -> None:
+                 snapshot: AIMessage | None = None, candidates: Iterable[Reference] = (),
+                 block_adapters: Iterable[BlockAdapter] = (), block_candidates: Iterable[BlockCandidate] = ()) -> None:
         self.emit = emit
         self.message = snapshot or AIMessage(
             id=f'msg_{uuid.uuid4().hex}', created_at=time.time(), metadata={'model': model},
@@ -44,13 +55,16 @@ class MessageStream:
         self.sources = ReferenceRegistry(self.message.references)
         for source in candidates:
             self.sources.upsert(source)
+        self.block_candidates = BlockCandidateRegistry(block_adapters, block_candidates)
         self._block: MarkdownBlock | None = None
         self._parts: list[str] = []
-        self._scanner = CitationScanner()
+        self._scanner = CitationScanner(markers=('cite', 'block'))
+        self._response_parts: list[str] = []
         self._output = ModelOutput()
         self._used = dict.fromkeys(self._block_reference_ids())
         self._invalid_citations: set[str] = set()
         self._reference_errors: set[str] = set()
+        self._invalid_blocks: set[str] = set()
         self.last_text = ''
 
     def _emit(self, name: str, **data: Any) -> None:
@@ -64,6 +78,8 @@ class MessageStream:
             details['invalid_citations'] = sorted(self._invalid_citations)
         if self._reference_errors:
             details['reference_errors'] = sorted(self._reference_errors)
+        if self._invalid_blocks:
+            details['invalid_block_candidates'] = sorted(self._invalid_blocks)
         ordered = dict.fromkeys(self._block_reference_ids())
         return AIMessage(**{
             **self.message.model_dump(), 'status': status, 'blocks': self.blocks,
@@ -83,6 +99,10 @@ class MessageStream:
     def emit_block(self, block: ContentBlock, *, references: Iterable[Reference] = ()) -> ContentBlock:
         if self._output.received or self._block is not None:
             self.end_block()
+        return self._publish_block(block, references=references)
+
+    def _publish_block(self, block: ContentBlock, *, references: Iterable[Reference] = ()) -> ContentBlock:
+        self._close_markdown()
         existing_ids = {item.id for item in self.blocks}
         if block.id in existing_ids:
             block = block.model_copy(update={'id': f'block_{uuid.uuid4().hex}'})
@@ -113,6 +133,7 @@ class MessageStream:
 
     def begin_response(self) -> None:
         self.end_block()
+        self._response_parts = []
         self.last_text = ''
 
     def register_candidates(self, sources: Iterable[Reference]) -> tuple[Reference, ...]:
@@ -136,23 +157,58 @@ class MessageStream:
 
     def _append_markdown(self, text: str, *, final: bool = False) -> str:
         pieces = []
+        visible = []
+
+        def flush() -> None:
+            ready = ''.join(pieces)
+            pieces.clear()
+            if ready:
+                visible.append(self._write_markdown(ready))
+
         for part in self._scanner.feed(text, final=final):
-            if part.incomplete:
+            if part.marker_type == 'block' and (part.incomplete or part.reference_id is not None):
+                if part.incomplete:
+                    self._invalid_blocks.add(part.text)
+                    pieces.append('[卡片选择不完整]')
+                    continue
+                identifier = part.reference_id
+                if any(block.id == self.block_candidates.block_id(identifier) for block in self.blocks):
+                    continue
+                try:
+                    block = self.block_candidates.build(identifier)
+                except (ValueError, TypeError):
+                    block = None
+                if block is None:
+                    self._invalid_blocks.add(identifier)
+                    pieces.append('[卡片不可用]')
+                else:
+                    flush()
+                    self._publish_block(block)
+            elif part.incomplete:
                 self._invalid_citations.add(part.text)
                 pieces.append('[引用不完整]')
             elif part.reference_id is not None:
                 pieces.append(self._safe_citation(part.reference_id))
             else:
                 pieces.append(part.text)
-        ready = ''.join(pieces)
-        if not ready:
-            return ''
+        flush()
+        return ''.join(visible)
+
+    def _write_markdown(self, ready: str) -> str:
         if self._block is None:
             self._block = MarkdownBlock(id=f'block_{uuid.uuid4().hex}')
             self._emit('block_start', message_id=self.message.id, block=self._block)
         self._parts.append(ready)
+        self._response_parts.append(ready)
         self._emit('block_delta', message_id=self.message.id, block_id=self._block.id, delta=ready)
         return ready
+
+    def _close_markdown(self) -> None:
+        if self._block is not None:
+            self.blocks.append(MarkdownBlock(id=self._block.id, content=''.join(self._parts)))
+            self._emit('block_end', message_id=self.message.id, block_id=self._block.id)
+        self._block = None
+        self._parts = []
 
     def append(self, text: str) -> str:
         return self._append_markdown(self._output.append(text))
@@ -167,13 +223,10 @@ class MessageStream:
         if self._output.has_references:
             self._reference_errors.add('unexpected_reference_sidecar')
         flushed = self._append_markdown(tail, final=True)
-        self.last_text = ''.join(self._parts)
-        if self._block is not None:
-            self.blocks.append(MarkdownBlock(id=self._block.id, content=self.last_text))
-            self._emit('block_end', message_id=self.message.id, block_id=self._block.id)
-        self._block = None
-        self._parts = []
-        self._scanner = CitationScanner()
+        self.last_text = ''.join(self._response_parts)
+        self._response_parts = []
+        self._close_markdown()
+        self._scanner = CitationScanner(markers=('cite', 'block'))
         self._output = ModelOutput()
         return flushed
 

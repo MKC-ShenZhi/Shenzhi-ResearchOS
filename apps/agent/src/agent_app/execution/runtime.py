@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_contracts.messages import AIMessage, Reference
+from agent_contracts.block_candidates import BlockCandidate
 from agent_app.execution.message_stream import MessageStream, OUTPUT_INSTRUCTIONS
 from agent_app.errors import BusinessError
 from agent_app.application.policies import MAX_EXECUTION_TURNS
@@ -101,6 +102,7 @@ class _RunState:
         self.presentation: MessageStream | None = None
         self.presentation_snapshot: AIMessage | None = None
         self.reference_candidates: list[Reference] = []
+        self.block_candidates: list[BlockCandidate] = []
 
     def event(self, turn: int, name: str, data: dict) -> AgentEvent:
         self.seq += 1
@@ -278,6 +280,7 @@ class AgentRuntime:
         if checkpoint.presentation is not None:
             state.presentation_snapshot = AIMessage.model_validate(checkpoint.presentation)
         state.reference_candidates = [Reference.model_validate(item) for item in checkpoint.reference_candidates]
+        state.block_candidates = [BlockCandidate.model_validate(item) for item in checkpoint.block_candidates]
         state.turn = checkpoint.turn
         state.messages = checkpoint.decoded_messages()
         # pi agent-loop:71-77/128-134：续跑前校验 transcript 形状，违规直接报错——
@@ -338,9 +341,11 @@ class AgentRuntime:
             lambda name, data: emit(state.turn, name, data), model=self.model,
             snapshot=state.presentation_snapshot,
             candidates=state.reference_candidates,
+            block_adapters=self.registry.block_adapters, block_candidates=state.block_candidates,
         )
         state.presentation.start()
         self._restore_reference_sources(state)
+        self._restore_block_candidates(state)
         logger.info('agent.run.start run_id=%s model=%s resumed=%s tools=%s',
                     state.run_id, self.model, resumed, list(self.registry.enabled))
         started = time.monotonic()
@@ -498,7 +503,8 @@ class AgentRuntime:
             executed_tools=state.executed_tools,
             presentation=state.presentation.snapshot().model_dump(mode='json'),
             event_seq=state.seq,
-            reference_candidates=[ref.model_dump(mode='json') for ref in state.presentation.sources.references.values()])
+            reference_candidates=[ref.model_dump(mode='json') for ref in state.presentation.sources.references.values()],
+            block_candidates=[item.model_dump(mode='json') for item in state.presentation.block_candidates.candidates.values()])
 
     async def _run_turn(self, state: _RunState, emit: Callable, stop_requested: Callable,
                         pending_steering: Callable[[], list[UserMessage]]) -> StopReason | None:
@@ -808,9 +814,11 @@ class AgentRuntime:
         references = (state.presentation.register_candidates(result.references)
                       if not result.is_error else ())
         content = state.presentation.sources.bind(result.content, result.references) if references else result.content
+        candidates = state.presentation.block_candidates.register(result.block_candidates) if not result.is_error else ()
+        content = state.presentation.block_candidates.bind(content, candidates)
         state.messages.append(ToolResultMessage(result.call_id, result.name,
                                                 content, result.is_error, result.pinned,
-                                                references))
+                                                references, candidates))
         if not result.is_error and result.blocks and state.presentation is not None:
             for block in result.blocks:
                 state.presentation.emit_block(block, references=result.references)
@@ -834,7 +842,24 @@ class AgentRuntime:
             if references:
                 state.messages[index] = ToolResultMessage(
                     message.call_id, message.name, state.presentation.sources.bind(content, sources),
-                    message.is_error, message.pinned, references)
+                    message.is_error, message.pinned, references, message.block_candidates)
+
+    def _restore_block_candidates(self, state: _RunState) -> None:
+        """Restore only declared tool evidence, never model-authored card fields."""
+        for index, message in enumerate(state.messages):
+            if not isinstance(message, ToolResultMessage) or message.is_error:
+                continue
+            candidates = message.block_candidates
+            if not candidates:
+                try:
+                    candidates = self.registry.adapt_block_candidates(message.name, message.content)
+                except (ValueError, TypeError, AttributeError):
+                    continue
+            registered = state.presentation.block_candidates.register(candidates)
+            if registered:
+                state.messages[index] = ToolResultMessage(
+                    message.call_id, message.name, state.presentation.block_candidates.bind(message.content, registered),
+                    message.is_error, message.pinned, message.references, registered)
 
     @staticmethod
     def _finalize_terminal(state: _RunState, output: Any) -> StopReason:

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .runs import RunStatus
 from .messages import AIMessage, MESSAGE_EVENT_MODELS, Reference
+from .block_candidates import BlockCandidate
 
 
 class WireModel(BaseModel):
@@ -175,6 +176,11 @@ def validate_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 raise ValueError(f'history[{index}].references must be a list')
             for reference in references:
                 Reference.model_validate(reference)
+            candidates = message.get('block_candidates', [])
+            if not isinstance(candidates, list):
+                raise ValueError(f'history[{index}].block_candidates must be a list')
+            for candidate in candidates:
+                BlockCandidate.model_validate(candidate)
         else:
             raise ValueError(f'history[{index}].kind is invalid')
     return history
