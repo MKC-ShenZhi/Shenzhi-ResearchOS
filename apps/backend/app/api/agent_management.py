@@ -1,12 +1,19 @@
-"""Same-origin read-only Agent Registry catalog, protected by existing Admin auth."""
-from fastapi import APIRouter, Depends, Request
+"""Same-origin read-only Agent Registry catalog & usage summary, protected by existing Admin auth."""
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ValidationError
 from agent_contracts.management import CatalogQuery, Document, Key, Model, Page, Provider, Skill, Tool
 from app.core.admin_auth import PATH, require_admin
+from app.core.database import session_scope
 from app.core.errors import BusinessError
 from app.core.responses import ok
 from app.integrations import agent_management as agent
-from app.services.model_metadata import get_model_metadata
+from app.services import agent_usage
+from app.services.model_metadata import (
+    get_model_metadata,
+    get_model_metadata_catalog,
+)
 
 router = APIRouter(prefix=PATH + '/agent', tags=['agent-catalog'], dependencies=[Depends(require_admin)])
 
@@ -17,9 +24,76 @@ def response(data):
     return result
 
 
+@router.get('/model-metadata')
+async def list_model_metadata():
+    return response(get_model_metadata_catalog())
+
+
 @router.get('/model-metadata/{model_id:path}')
 async def model_metadata(model_id: Key):
     return response(get_model_metadata(model_id))
+
+
+@router.get('/usage/summary')
+async def usage_summary(
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    provider_id: str | None = Query(None, max_length=100),
+    model_id: str | None = Query(None, max_length=255),
+    purpose: str | None = Query(None, max_length=32),
+):
+    agent_usage.validate_usage_params(
+        from_at=from_at,
+        to_at=to_at,
+        purpose=purpose,
+    )
+    async with session_scope() as db:
+        data = await agent_usage.usage_summary(
+            db,
+            from_at=from_at,
+            to_at=to_at,
+            provider_id=provider_id,
+            model_id=model_id,
+            purpose=purpose,
+        )
+    return response(data)
+
+
+@router.get('/usage/users')
+async def usage_users(
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+    provider_id: str | None = Query(None, max_length=100),
+    model_id: str | None = Query(None, max_length=255),
+    purpose: str | None = Query(None, max_length=32),
+    search: str = Query('', max_length=255),
+    sort_by: str = Query('total_tokens', max_length=40),
+    order: str = Query('desc', max_length=10),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+):
+    agent_usage.validate_usage_params(
+        from_at=from_at,
+        to_at=to_at,
+        purpose=purpose,
+        sort_by=sort_by,
+        order=order,
+    )
+    async with session_scope() as db:
+        data = await agent_usage.usage_users(
+            db,
+            from_at=from_at,
+            to_at=to_at,
+            provider_id=provider_id,
+            model_id=model_id,
+            purpose=purpose,
+            search=search,
+            sort_by=sort_by,
+            order=order,
+            page=page,
+            page_size=page_size,
+        )
+    return response(data)
 
 
 class SkillDocument(BaseModel):

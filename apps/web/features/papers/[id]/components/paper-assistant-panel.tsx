@@ -7,6 +7,8 @@ import { ErrorBubble } from "./error-bubble";
 import { MarkdownContent } from "./markdown-content";
 import { usePaperAgent } from "../use-paper-agent";
 import { MessageRenderer } from "../../../agent-chat/components/message-renderer";
+import { ReferenceWorkspace } from "../../../agent-chat/components/reference-workspace";
+
 import type { PaperSelectionContext } from "../paper-agent";
 import type { PaperTranslationResult, TranslationStatus } from "../paper-translation";
 
@@ -54,7 +56,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <ReferenceWorkspace key={paper.id} mode="overlay" className="h-full flex-col">
       <div ref={threadRef} onScroll={(event) => {
         const node = event.currentTarget;
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80;
@@ -133,6 +135,6 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
           Assistant 可读取当前论文 PDF 并根据正文回答问题；扫描件、图表和图片中的内容可能无法识别。
         </p>
       </form>
-    </div>
+    </ReferenceWorkspace>
   );
 }

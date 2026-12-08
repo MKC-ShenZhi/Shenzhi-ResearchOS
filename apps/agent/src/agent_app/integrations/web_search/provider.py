@@ -1,4 +1,5 @@
-"""Tavily -> SearXNG fallback; errors are warnings, never fabricated sources."""
+"""Tavily -> SearXNG -> Exa fallback; errors are warnings, never fabricated sources."""
+import asyncio
 import logging
 import os
 import re
@@ -38,19 +39,39 @@ def normalize_results(body: dict, engine: str, limit: int) -> list[dict]:
         if urlparse(url).scheme not in ('http', 'https') or url in seen:
             continue
         seen.add(url)
+        highlights = item.get('highlights')
+        snippet = (
+            item.get('content')
+            or (' ... '.join(str(h) for h in highlights if h) if isinstance(highlights, list) else '')
+            or item.get('text')
+            or ''
+        )
         items.append({'title': str(item.get('title') or '未命名结果')[:500], 'url': url,
-                      'snippet': str(item.get('content') or '')[:3000],
+                      'snippet': str(snippet)[:3000],
                       'engine': str(item.get('engine') or engine),
-                      'published_date': normalize_date(item.get('published_date'))})
+                      'published_date': normalize_date(item.get('published_date') or item.get('publishedDate'))})
         if len(items) >= limit:
             break
     return items
 
 
+_TRANSIENT_ERRORS = (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError)
+
+
+async def _with_retry(coro_factory, *, attempts: int = 2):
+    for attempt in range(attempts):
+        try:
+            return await coro_factory()
+        except _TRANSIENT_ERRORS:
+            if attempt + 1 >= attempts:
+                raise
+            await asyncio.sleep(0.3)
+
+
 async def web_search(query: str, max_results: int = 6, *, transport=None) -> tuple[list[dict], list[str]]:
     limit = min(max(max_results, 1), 8)
     warnings = []
-    async with httpx.AsyncClient(timeout=10, transport=transport) as client:
+    async with httpx.AsyncClient(timeout=20, transport=transport) as client:
         key = os.getenv('TAVILY_API_KEY', '')
         if key:
             started_at = perf_counter()
@@ -106,5 +127,42 @@ async def web_search(query: str, max_results: int = 6, *, transport=None) -> tup
                     'error_type': type(error).__name__,
                 })
                 warnings.append('SearXNG 暂不可用')
+        exa_key = os.getenv('EXA_API_KEY', '').strip()
+        if exa_key:
+            started_at = perf_counter()
+            try:
+                response = await _with_retry(
+                    lambda: client.post(
+                        'https://api.exa.ai/search',
+                        headers={'x-api-key': exa_key},
+                        json={
+                            'query': query,
+                            'numResults': limit,
+                            'contents': {'highlights': {'maxCharacters': 600}},
+                        },
+                    ),
+                    attempts=3,
+                )
+                response.raise_for_status()
+                items = normalize_results(response.json(), 'exa', limit)
+                log_event(logger, logging.INFO, 'web_search.completed', {
+                    'provider': 'exa',
+                    'operation': 'search',
+                    'status_code': response.status_code,
+                    'duration_ms': round((perf_counter() - started_at) * 1000),
+                })
+                if items:
+                    return items, warnings
+                warnings.append('Exa 未找到结果')
+            except (httpx.HTTPError, ValueError, AttributeError) as error:
+                log_event(logger, logging.ERROR, 'web_search.provider_failed', {
+                    'provider': 'exa',
+                    'operation': 'search',
+                    'duration_ms': round((perf_counter() - started_at) * 1000),
+                    'error_type': type(error).__name__,
+                })
+                warnings.append('Exa 暂不可用')
+    if not (os.getenv('TAVILY_API_KEY', '').strip() or os.getenv('SEARXNG_BASE_URL', '').strip() or os.getenv('EXA_API_KEY', '').strip()):
+        warnings.append('当前环境未配置联网搜索服务，请勿重复调用 web_search')
     warnings.append('联网搜索未获得结果；回答未使用互联网实时资料')
     return [], warnings

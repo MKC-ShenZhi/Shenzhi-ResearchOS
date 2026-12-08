@@ -29,6 +29,7 @@ import { UserPrompt } from "./components/user-prompt";
 import { quotedPromptParts, withQuote } from "./quoted-prompt";
 import { StreamdownRenderer } from "./components/streamdown-renderer";
 import { MessageRenderer } from "./components/message-renderer";
+import { ReferenceWorkspace } from "./components/reference-workspace";
 import { MessageActions } from "./components/message-actions";
 import { MessageCopyButton } from "./components/message-copy-button";
 import { SelectionQuoteAction, type QuoteDraft } from "./components/selection-quote-action";
@@ -470,7 +471,7 @@ export function ShenzhiAiPage() {
   const toggleSkill = useCallback((name: string) => {
     setSelectedSkills((previous) => previous.some((skill) => skill.name === name)
       ? previous.filter((skill) => skill.name !== name)
-      : [...previous, ...agentConfig.skills.filter((skill) => skill.name === name)]);
+      : [...previous, ...agentConfig.skills.filter((skill) => skill.name === name && skill.available !== false)]);
   }, [agentConfig]);
 
   /** All normal sends and the home-page launch use this exact persisted run path. */
@@ -566,6 +567,10 @@ export function ShenzhiAiPage() {
       const skill = agentConfig.skills.find((item) => item.name === "deep-research");
       if (!skill) {
         setRunError("深度研究技能尚未安装，请直接提问或使用基础检索工具");
+        return;
+      }
+      if (skill.available === false) {
+        setRunError(skill.unavailable_reason ?? "当前套餐暂未开放深度研究技能");
         return;
       }
       const topic = prompt.slice("/research ".length).trim();
@@ -665,7 +670,7 @@ export function ShenzhiAiPage() {
 
 
   return <AppShell>
-    <div className="app-workspace-height flex min-h-0">
+    <ReferenceWorkspace key={sessionId} className="app-workspace-height">
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-6">
           <h1 className="max-w-[45%] truncate text-base font-semibold">{sessionTitle}</h1>
@@ -852,7 +857,7 @@ export function ShenzhiAiPage() {
           </div>
         </div>
       </div>
-    </div>
+    </ReferenceWorkspace>
     <ReportDialog
       open={openReport !== null}
       onClose={() => setOpenReport(null)}

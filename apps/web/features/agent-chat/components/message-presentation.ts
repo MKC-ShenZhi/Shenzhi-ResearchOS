@@ -1,5 +1,7 @@
-import { isMarkdownBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
+import { isImageBlock, isKnowledgeEntityBlock, type AgentMessage, type Reference } from "../../../clients/backend/agent-message";
 import { paperHref } from "../../../lib/navigation/paper";
+import { markdownCitations } from "../../../clients/backend/message-citations";
+import { messageDocument } from "./message-document";
 import type { CitationTarget } from "./citation-markers";
 
 export const MESSAGE_STATUS: Record<AgentMessage["status"], string> = {
@@ -50,36 +52,34 @@ export function referenceDetails(reference: Reference): string {
   return [authorText || hostname, publication].filter(Boolean).join(" · ");
 }
 
+export function referenceCardDetails(reference: Reference): string {
+  if (reference.type !== "paper") return "";
+  const authors = reference.authors?.filter((author) => author.trim()) ?? [];
+  const authorText = authors.length > 2 ? `${authors[0]} et al.` : authors.join("、");
+  return [reference.venue?.trim(), reference.year, authorText]
+    .filter((value) => value !== null && value !== undefined && value !== "").join(" · ");
+}
+
+export function referenceSummary(references: readonly Reference[]): string {
+  if (references.every((reference) => reference.type === "paper")) return `${references.length} 篇论文`;
+  if (references.every((reference) => reference.type === "webpage")) return `${references.length} 个网页`;
+  return `${references.length} 个来源`;
+}
+
 export function referenceAnchor(prefix: string, number: number): string {
   return `${prefix}-reference-${number}`;
 }
 
 /** Read citation positions without counting literal code/math/link examples. */
 export function citedReferenceIds(blocks: AgentMessage["blocks"]): string[] {
-  const ids = new Set<string>();
-  for (const block of blocks) {
-    if (!isMarkdownBlock(block)) continue;
-    let fence: string | null = null;
-    let inList = false;
-    const lines: string[] = [];
-    for (const line of block.content.split("\n")) {
-      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (match) {
-        if (!fence) fence = match[1];
-        else if (match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = null;
-        continue;
-      }
-      if (/^ {0,3}(?:[-+*]|\d+[.)])\s/.test(line)) inList = true;
-      else if (/^\S/.test(line)) inList = false;
-      if (!fence && (inList || !/^(?: {4}|\t)/.test(line))) lines.push(line);
+  const document = messageDocument(blocks);
+  const entries = markdownCitations(document.markdown).map((citation) => ({ ...citation, order: document.slots.length }));
+  for (const [order, { block, offset }] of document.slots.entries()) {
+    if (isImageBlock(block) || (isKnowledgeEntityBlock(block) && "reference_ids" in block)) {
+      for (const id of block.reference_ids ?? []) entries.push({ id, offset, order });
     }
-    const text = lines.join("\n")
-      .replace(/(`+)[\s\S]*?\1/g, "")
-      .replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$[^$\n]*\$/g, "")
-      .replace(/!?\[(?:[^\[\]]|\[\[cite:[^\]]*\]\])*\]\([^)]*\)/g, "");
-    for (const match of text.matchAll(/\[\[cite:([^\[\]\r\n]+)\]\]/g)) ids.add(match[1]);
   }
-  return [...ids];
+  return [...new Set(entries.sort((a, b) => a.offset - b.offset || a.order - b.order).map((entry) => entry.id))];
 }
 
 export function citationTargets(references: readonly Reference[], prefix: string,
@@ -89,6 +89,6 @@ export function citationTargets(references: readonly Reference[], prefix: string
     const source = sources.get(id);
     if (!source && !allowPending) return [];
     return [{ id, number: index + 1, href: `#${referenceAnchor(prefix, index + 1)}`,
-      title: source?.title ?? "正在整理参考来源", pending: !source }];
+      title: source?.title ?? "正在整理参考来源", pending: !source, reference: source }];
   });
 }

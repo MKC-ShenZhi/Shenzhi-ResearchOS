@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
-from agent_contracts.messages import Reference
+from agent_contracts.messages import ContentBlock, Reference
+from agent_contracts.block_candidates import BlockCandidate
+from agent_app.execution.block_candidates import BlockAdapter
 
 from agent_app.execution.metering import actual_call, tool_identity, current_meter
 from agent_contracts.canonical import request_digest_v1
@@ -34,6 +36,8 @@ class ToolOutput:
     terminal: Any = None
     added_tool_names: tuple[str, ...] = ()
     references: tuple[Reference, ...] = ()
+    blocks: tuple[ContentBlock, ...] = ()
+    block_candidates: tuple[BlockCandidate, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -52,14 +56,19 @@ class ToolSpec:
     # 交付类工具：预算/时间撞墙后的交付窗口内仍然可用（把已有证据写成交付物）。
     # 取证类工具在窗口内被收起，否则模型会一遍遍重复被拒的调用，已收集的证据永远交不出去。
     delivery: bool = False
+    # Pure output adaptation, also used to recover references from old tool history.
+    reference_adapter: Callable[[str], ToolOutput] | None = field(default=None, compare=False, repr=False)
+    block_adapter: BlockAdapter | None = field(default=None, compare=False, repr=False)
 
 
 def _spec(name: str, description: str, params: type[BaseModel] | None, timeout_s: float,
           snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-          execution_mode: str | None = None, delivery: bool = False) -> ToolSpec:
+          execution_mode: str | None = None, delivery: bool = False,
+          reference_adapter: Callable[[str], ToolOutput] | None = None,
+          block_adapter: BlockAdapter | None = None) -> ToolSpec:
     schema = params.model_json_schema() if params is not None else {'type': 'object', 'properties': {}}
     return ToolSpec(name, description, schema, timeout_s, params, snippet, prompt_guidelines,
-                    execution_mode, delivery)
+                    execution_mode, delivery, reference_adapter, block_adapter)
 
 
 class Tool(Protocol):
@@ -75,9 +84,11 @@ class FunctionTool:
     def __init__(self, name: str, description: str, func: Callable,
                  params: type[BaseModel] | None = None, *, timeout_s: float = 180.0,
                  snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-                 execution_mode: str | None = None, delivery: bool = False):
+                 execution_mode: str | None = None, delivery: bool = False,
+                 reference_adapter: Callable[[str], ToolOutput] | None = None,
+                 block_adapter: BlockAdapter | None = None):
         self.spec = _spec(name, description, params, timeout_s, snippet, prompt_guidelines,
-                          execution_mode, delivery)
+                          execution_mode, delivery, reference_adapter, block_adapter)
         self._func = func
 
     async def execute(self, call: ToolCall, args: Any) -> str | ToolOutput:
@@ -91,13 +102,16 @@ class FunctionTool:
 
 def tool(*, name: str, description: str, params: type[BaseModel] | None = None,
          timeout_s: float = 180.0, snippet: str = '', prompt_guidelines: tuple[str, ...] = (),
-         execution_mode: str | None = None, delivery: bool = False) -> Callable[[Callable], FunctionTool]:
+         execution_mode: str | None = None, delivery: bool = False,
+         reference_adapter: Callable[[str], ToolOutput] | None = None,
+         block_adapter: BlockAdapter | None = None) -> Callable[[Callable], FunctionTool]:
     """装饰器：把 async 函数定义为基座 Tool；snippet/prompt_guidelines 进系统提示。"""
 
     def register(func: Callable) -> FunctionTool:
         return FunctionTool(name, description, func, params, timeout_s=timeout_s,
                             snippet=snippet, prompt_guidelines=prompt_guidelines,
-                            execution_mode=execution_mode, delivery=delivery)
+                            execution_mode=execution_mode, delivery=delivery, reference_adapter=reference_adapter,
+                            block_adapter=block_adapter)
 
     return register
 
@@ -134,6 +148,28 @@ class PreparedCall:
 
 
 class ToolRegistry:
+    def adapt_block_candidates(self, name: str, content: str) -> tuple[BlockCandidate, ...]:
+        target = self.tools.get(name)
+        adapter = getattr(target.spec, 'block_adapter', None) if target else None
+        return adapter.collect(content) if adapter else ()
+
+    @property
+    def block_adapters(self) -> tuple[BlockAdapter, ...]:
+        adapters = {}
+        for target in self.tools.values():
+            adapter = getattr(target.spec, 'block_adapter', None)
+            if adapter is None:
+                continue
+            if adapter.kind in adapters and adapters[adapter.kind] != adapter:
+                raise ValueError(f'同一候选类型不能注册不同的 Block Adapter: {adapter.kind}')
+            adapters[adapter.kind] = adapter
+        return tuple(adapters.values())
+
+    def adapt_references(self, name: str, content: str) -> ToolOutput:
+        target = self.tools.get(name)
+        adapter = getattr(target.spec, 'reference_adapter', None) if target else None
+        return adapter(content) if adapter else ToolOutput(content=content)
+
     def __init__(self, tools: Iterable[Tool], *, latent: Iterable[str] = ()):
         """latent：注册但未启用的工具名（不出现在 wire 与系统提示），由工具结果的
         added_tool_names 按需启用（pi addedToolNames 语义）。"""
@@ -173,8 +209,9 @@ class ToolRegistry:
         """校验 + before 钩子（pi prepareToolCall：validate → before）。
         返回 ToolResult 表示立即结果（未知工具/校验失败/钩子阻断），PreparedCall 待执行。"""
         target = self.tools.get(call.name)
-        if target is None:
-            # pi agent-loop.ts:618 原句
+        if target is None or call.name in self.latent:
+            # pi agent-loop.ts:618 原句；未启用的 latent 工具对外同样视为不可调用，
+            # 防止模型凭多轮历史记忆绕过 wire 隐藏强行触发执行。
             return ToolResult(call.call_id, call.name, f'Tool {call.name} not found', is_error=True)
         # 参数已是对象（provider 在 AI 层解析）；这里做的是"执行前校验"，
         # 模型给的对象仍然不被信任——过不了 pydantic 就 is_error 回喂。
@@ -213,14 +250,21 @@ class ToolRegistry:
             return ToolResult(call.call_id, call.name, exc.message, is_error=True)
         except Exception as exc:
             return ToolResult(call.call_id, call.name, f'工具执行失败: {exc}', is_error=True)
+        if isinstance(output, str):
+            try:
+                output = self.adapt_references(call.name, output)
+            except (ValueError, TypeError, AttributeError) as exc:
+                return ToolResult(call.call_id, call.name, f'工具来源适配失败: {exc}', is_error=True)
         if isinstance(output, ToolOutput):
             try:
                 references = tuple(Reference.model_validate(ref) for ref in output.references)
-            except (ValidationError, TypeError) as exc:
-                return ToolResult(call.call_id, call.name, f'工具来源校验失败: {exc}', is_error=True)
+                candidates = tuple(BlockCandidate.model_validate(candidate) for candidate in (
+                    output.block_candidates or self.adapt_block_candidates(call.name, output.content)))
+            except (ValueError, TypeError) as exc:
+                return ToolResult(call.call_id, call.name, f'工具候选校验失败: {exc}', is_error=True)
             result = ToolResult(call.call_id, call.name, output.content,
                                 terminal=output.terminal, added_tool_names=output.added_tool_names,
-                                references=references)
+                                references=references, blocks=output.blocks, block_candidates=candidates)
         else:
             result = ToolResult(call.call_id, call.name, str(output))
         if after is not None:

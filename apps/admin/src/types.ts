@@ -4,11 +4,16 @@ export type UsageWindow = {
   window_start: string | null; window_end: string | null;
   window_type: string; duration_seconds: number | null; accounting_basis: string;
 };
+export type UnclosedGrant = {
+  grant_id: string; task_id: string | null; status: string;
+  overage: boolean; settlement_status: string; created_at: string | null;
+};
 export type AdminUser = {
   user_id: string; name: string | null; email: string; created_at: string;
   plan_id: string | null; policy_revision: string | null;
   expires_at: string | null; source: string | null;
   entitlement_enabled: boolean | null; entitlement_status: string; model_calls_enabled: boolean; usage_windows: UsageWindow[];
+  unclosed_grants?: UnclosedGrant[];
 };
 export type AdminUsers = {
   items: AdminUser[]; total: number; page: number; page_size: number; plans: string[];

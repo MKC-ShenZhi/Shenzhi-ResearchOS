@@ -18,9 +18,10 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from agent_contracts.messages import AIMessage
+from agent_contracts.messages import AIMessage, Reference
+from agent_contracts.block_candidates import BlockCandidate
 from agent_app.execution.message_stream import MessageStream, OUTPUT_INSTRUCTIONS
 from agent_app.errors import BusinessError
 from agent_app.application.policies import MAX_EXECUTION_TURNS
@@ -28,7 +29,7 @@ from agent_app.execution.compaction import (
     estimate_context_chars, format_file_operations, plan_compaction,
     split_off_summary, summarize, wrap_summary,
 )
-from agent_app.execution.context import assemble
+from agent_app.execution.context import OUTPUT_RESERVE_CHARS, assemble
 from agent_app.execution.provider import (
     Finish, ModelProvider, ModelRequest, ReasoningDelta, TextDelta, ToolCallEvent,
 )
@@ -41,9 +42,6 @@ from agent_app.execution.types import (
     RUN_END, RUN_START, RunChannel, RunResult, StopReason, TURN_START, message_to_dict,
     TOOL_CALL, TOOL_END, ToolCall, ToolResult, ToolResultMessage, TURN_END, UserMessage,
 )
-
-if TYPE_CHECKING:  # 能力层只在类型检查期出现：运行期内核不 import skills（依赖方向可验证）
-    from agent_app.extensions.skills import Skill, SkillStore
 
 logger = logging.getLogger('app.agent')
 
@@ -103,6 +101,8 @@ class _RunState:
         self.modified_files: list[str] = []
         self.presentation: MessageStream | None = None
         self.presentation_snapshot: AIMessage | None = None
+        self.reference_candidates: list[Reference] = []
+        self.block_candidates: list[BlockCandidate] = []
 
     def event(self, turn: int, name: str, data: dict) -> AgentEvent:
         self.seq += 1
@@ -193,7 +193,8 @@ class AgentRuntime:
                  # 单条工具结果上限。**这里刻意不用 ×3**：安全上限放大只会让预算更早被撑爆
                  # （实测 24k×20 次检索 = 480k，直接越过 360k 预算），收紧反而更稳。
                  max_tool_result_chars: int = 8_000,
-                 skills: SkillStore | None = None,
+                 tool_policy: ToolPolicy | None = None,
+                 system_suffix: str = '',
                  max_pinned_chars: int | None = None,
                  checkpoint_store: CheckpointStore | None = None,
                  compaction: bool = False,
@@ -203,7 +204,6 @@ class AgentRuntime:
                  max_summary_tokens: int | None = None,
                  tool_execution: str = 'parallel',  # pi 默认 parallel（types.ts:267 "Default: parallel"）
                  latent_tools: Sequence[str] = (),
-                 ask_user: bool = False,
                  before_tool_call: BeforeToolCall | None = None,
                  after_tool_call: AfterToolCall | None = None):
         if provider is None:
@@ -221,37 +221,18 @@ class AgentRuntime:
         reserve_chars = (1.0 - compaction_at) * max_context_chars
         self.max_summary_tokens = max_summary_tokens or max(256, int(reserve_chars * 0.8 / 4))
 
-        # pinned 预算与上下文预算同源：技能正文是常驻内容，能吃多少由 max_context_chars
-        # 决定，不设第二个魔数（此前写死 40k，而技能正文总量已 91k——装载第三个技能被拒）。
+        # pinned 预算与上下文预算同源：常驻内容能吃多少由 max_context_chars 决定，
+        # 具体技能/工具装配与策略注入统一由 application/composition.py 完成，内核保持零业务依赖。
         self.max_pinned_chars = (max_pinned_chars if max_pinned_chars is not None
                                  else int(max_context_chars * PINNED_CONTEXT_RATIO))
-        all_tools: list[Tool] = list(tools)
-        tool_policy: ToolPolicy | None = None
-        # 技能库为空时不注册 read_skill，也不装配策略：否则会向模型宣称一个没有内容的工具
-        # （"不宣称不存在的工具"）。技能非空时按 skills 层默认实现装配（惰性导入，
-        # 内核运行期不 import 能力层，依赖方向可验证）。
-        if skills is not None and skills.names():
-            from agent_app.extensions.skills import SkillPolicy, read_skill_tool
-            all_tools.extend(skills.tools())
-            all_tools.append(read_skill_tool(skills))
-            tool_policy = SkillPolicy(skills, self.max_pinned_chars)
         self.tool_policy: ToolPolicy | None = tool_policy
-        if ask_user:
-            # 提问能力由组合根显式开启：纯离线批处理 runtime 不该带它（与 pi 把 question
-            # 放在 extension 而非内核同一取舍）。
-            from agent_app.capabilities.ask_user import ask_user_tool
-            all_tools.append(ask_user_tool())
-        self.registry = ToolRegistry(all_tools, latent=latent_tools)
-        # system 可为工厂：拿最终注册的工具清单生成系统提示（工具列表与 registry 恒同步，
-        # pi coding-agent buildSystemPrompt 的 visibleTools 同机制）
-        self.system = (system([tool.spec for tool in self.registry.tools.values()])
+        self.registry = ToolRegistry(list(tools), latent=latent_tools)
+        # system 可为工厂：仅传入当前已启用的工具清单（latent 工具不出现在 wire 与系统提示）
+        self.system = (system([self.registry.tools[name].spec for name in self.registry.enabled])
                        if callable(system) else system)
         self.system = f'{self.system}\n\n{OUTPUT_INSTRUCTIONS}'
-        # system 装配：业务 system → 技能清单（pi 两级注入；技能正文按需经 read_skill 装载）
-        if skills is not None and skills.names():
-            listing = skills.listing_prompt()
-            if listing:
-                self.system = f'{self.system}\n\n{listing}' if self.system else listing
+        if system_suffix:
+            self.system = f'{self.system}\n\n{system_suffix}' if self.system else system_suffix
         self.temperature = temperature
         self.max_turns = max_turns
         self.deadline_s = deadline_s
@@ -298,6 +279,8 @@ class AgentRuntime:
         state.seq = checkpoint.event_seq
         if checkpoint.presentation is not None:
             state.presentation_snapshot = AIMessage.model_validate(checkpoint.presentation)
+        state.reference_candidates = [Reference.model_validate(item) for item in checkpoint.reference_candidates]
+        state.block_candidates = [BlockCandidate.model_validate(item) for item in checkpoint.block_candidates]
         state.turn = checkpoint.turn
         state.messages = checkpoint.decoded_messages()
         # pi agent-loop:71-77/128-134：续跑前校验 transcript 形状，违规直接报错——
@@ -357,8 +340,12 @@ class AgentRuntime:
         state.presentation = MessageStream(
             lambda name, data: emit(state.turn, name, data), model=self.model,
             snapshot=state.presentation_snapshot,
+            candidates=state.reference_candidates,
+            block_adapters=self.registry.block_adapters, block_candidates=state.block_candidates,
         )
         state.presentation.start()
+        self._restore_reference_sources(state)
+        self._restore_block_candidates(state)
         logger.info('agent.run.start run_id=%s model=%s resumed=%s tools=%s',
                     state.run_id, self.model, resumed, list(self.registry.enabled))
         started = time.monotonic()
@@ -515,7 +502,9 @@ class AgentRuntime:
             pinned_chars=state.pinned_chars,
             executed_tools=state.executed_tools,
             presentation=state.presentation.snapshot().model_dump(mode='json'),
-            event_seq=state.seq)
+            event_seq=state.seq,
+            reference_candidates=[ref.model_dump(mode='json') for ref in state.presentation.sources.references.values()],
+            block_candidates=[item.model_dump(mode='json') for item in state.presentation.block_candidates.candidates.values()])
 
     async def _run_turn(self, state: _RunState, emit: Callable, stop_requested: Callable,
                         pending_steering: Callable[[], list[UserMessage]]) -> StopReason | None:
@@ -546,6 +535,17 @@ class AgentRuntime:
             tools_wire_chars=len(str(tools_wire)),
         )
         state.truncated = state.truncated or truncated
+        # Project trusted evidence only after the complete tool batch and text
+        # assembly. Keep media parts/base64 out of history and compaction.
+        if state.presentation.block_candidates.has_model_observations:
+            supports_images = getattr(self.provider, 'supports_image_input', lambda _model: False)(self.model)
+            observation_budget = max(0, self.max_context_chars - OUTPUT_RESERVE_CHARS
+                                     - len(json.dumps(wire, ensure_ascii=False))
+                                     - len(json.dumps(tools_wire, ensure_ascii=False)) - 256)
+            observations = await asyncio.to_thread(state.presentation.block_candidates.model_observations,
+                                                   supported=supports_images, max_chars=observation_budget)
+            if observations:
+                wire.append({'role': 'user', 'content': observations})
         request = ModelRequest(self.model, wire, tools_wire, self.temperature,
                                deadline_at=state.deadline_at)
         assistant = AssistantMessage()
@@ -822,12 +822,55 @@ class AgentRuntime:
 
     def _record_tool_result(self, state: _RunState, emit: Callable, call: ToolCall,
                             result: ToolResult, duration_ms: int) -> None:
+        references = (state.presentation.register_candidates(result.references)
+                      if not result.is_error else ())
+        content = state.presentation.sources.bind(result.content, result.references) if references else result.content
+        candidates = state.presentation.block_candidates.register(result.block_candidates) if not result.is_error else ()
+        content = state.presentation.block_candidates.bind(content, candidates)
         state.messages.append(ToolResultMessage(result.call_id, result.name,
-                                                result.content, result.is_error, result.pinned,
-                                                result.references))
+                                                content, result.is_error, result.pinned,
+                                                references, candidates))
+        if not result.is_error and result.blocks and state.presentation is not None:
+            for block in result.blocks:
+                state.presentation.emit_block(block, references=result.references)
         emit(state.turn, TOOL_END, {'tool_call_id': result.call_id, 'name': result.name,
                                     'is_error': result.is_error, 'duration_ms': duration_ms,
                                     'summary': result.content[:200]})
+
+    def _restore_reference_sources(self, state: _RunState) -> None:
+        """Recover trusted tool evidence, without extra tool/model calls."""
+        for index, message in enumerate(state.messages):
+            if not isinstance(message, ToolResultMessage) or message.is_error:
+                continue
+            content, sources = message.content, message.references
+            if not sources:
+                try:
+                    adapted = self.registry.adapt_references(message.name, content)
+                    content, sources = adapted.content, adapted.references
+                except (ValueError, TypeError, AttributeError):
+                    continue  # Incomplete legacy tool text remains readable.
+            references = state.presentation.register_candidates(sources)
+            if references:
+                state.messages[index] = ToolResultMessage(
+                    message.call_id, message.name, state.presentation.sources.bind(content, sources),
+                    message.is_error, message.pinned, references, message.block_candidates)
+
+    def _restore_block_candidates(self, state: _RunState) -> None:
+        """Restore only declared tool evidence, never model-authored card fields."""
+        for index, message in enumerate(state.messages):
+            if not isinstance(message, ToolResultMessage) or message.is_error:
+                continue
+            candidates = message.block_candidates
+            if not candidates:
+                try:
+                    candidates = self.registry.adapt_block_candidates(message.name, message.content)
+                except (ValueError, TypeError, AttributeError):
+                    continue
+            registered = state.presentation.block_candidates.register(candidates)
+            if registered:
+                state.messages[index] = ToolResultMessage(
+                    message.call_id, message.name, state.presentation.block_candidates.bind(message.content, registered),
+                    message.is_error, message.pinned, message.references, registered)
 
     @staticmethod
     def _finalize_terminal(state: _RunState, output: Any) -> StopReason:

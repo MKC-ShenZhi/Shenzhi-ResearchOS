@@ -36,8 +36,8 @@ def make_message(*, identifier='msg_fixture', status='done'):
         ],
         'references': [
             {'id': 'r2', 'type': 'paper', 'title': '测试论文', 'url': None, 'entity_id': 'paper:1',
-             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture'},
-            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part'},
+             'authors': ['乙', '甲'], 'year': 2026, 'venue': 'Fixture', 'doi': '10.0/fixture', 'abstract': '论文摘要，保持原始字段。'},
+            {'id': 'r1', 'type': 'webpage', 'title': '测试网页', 'url': 'https://example.test/?q=a%20b#part', 'abstract': '网页摘要。'},
         ],
     }
 
@@ -51,9 +51,10 @@ def message_events(message):
         }})
     for block in message['blocks']:
         events.append({'name': 'block_start', 'data': {
-            'message_id': message['id'], 'block': {**block, 'content': ''},
+            'message_id': message['id'], 'block': {**block, 'content': ''} if block['type'] == 'markdown' else deepcopy(block),
         }})
-        for chunk in (block['content'][:17], block['content'][17:31], block['content'][31:]):
+        content = block.get('content', '')
+        for chunk in (content[:17], content[17:31], content[31:]) if block['type'] == 'markdown' else ():
             events.append({'name': 'block_delta', 'data': {
                 'message_id': message['id'], 'block_id': block['id'], 'delta': chunk,
             }})
@@ -155,6 +156,44 @@ class StructuredMessageTransportTests(unittest.IsolatedAsyncioTestCase):
         response = await self.request('POST', f'/api/v2/agent/sessions/{session.id}/run', json={'prompt': 'q'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(parse_sse(response.text)[-1][1]['message'], original)
+
+    async def test_author_card_sse_and_history_preserve_exact_payload(self):
+        original = make_message()
+        card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',
+                'entity_id': 'scholar:opaque/%2F?x=1', 'title': '林知远',
+                'data': {'name_zh': '林知远', 'name_en': None, 'avatar_path': '/portraits/a.png',
+                         'affiliations': [{'institution': '第一机构', 'position': None}, {'institution': '第二机构'}],
+                         'topics': ['机器学习'], 'bio_en': None,
+                         'metrics': {'source_work_count': 0, 'citation_count': None, 'h_index': 12}}}
+        original['blocks'].insert(1, card)
+        gateway = self.gateway(original)
+        session_id, live = await self.start(gateway)
+        events = await self.drain(api.session_run_stream(live))
+        self.assertEqual(events[-1][2]['message'], original)
+        starts = [data['block'] for _, name, data in events if name == 'block_start']
+        self.assertIn(card, starts)
+        detail = await self.request('GET', f'/api/v2/agent/sessions/{session_id}')
+        self.assertEqual(detail.json()['data']['turns'][0]['message'], original)
+
+    async def test_funding_card_sse_and_history_preserve_exact_payload(self):
+        base = {'id': 'funding', 'type': 'knowledge_entity', 'entity_type': 'funding',
+                'entity_id': 'funding:opaque/%2F?x=1', 'title': '地区科学基金项目'}
+        variants = [base, {**base, 'data': None}, {**base, 'data': {}},
+                    {**base, 'data': {'funding_type': '原始类型', 'program_category': '研究项目系列',
+                                     'navigation_categories': ['研究项目系列', '环境条件项目系列'], 'paper_count': 128}},
+                    {**base, 'data': {'paper_count': 0}}, {**base, 'data': {'paper_count': None}},
+                    {**base, 'data': {'funding_type': '基金项目'}}]
+        for card in variants:
+            with self.subTest(card=card):
+                original = {**make_message(), 'blocks': [card], 'references': []}
+                session_id, live = await self.start(self.gateway(original))
+                events = await self.drain(api.session_run_stream(live))
+                self.assertEqual(events[-1][2]['message'], original)
+                starts = [data['block'] for _, name, data in events if name == 'block_start']
+                self.assertEqual(starts, [card])
+                self.assertFalse(any(name == 'block_delta' for _, name, _ in events))
+                detail = await self.request('GET', f'/api/v2/agent/sessions/{session_id}')
+                self.assertEqual(detail.json()['data']['turns'][0]['message'], original)
 
     async def test_stateless_stream_and_terminal_statuses_preserve_the_snapshot(self):
         for status in ('done', 'failed', 'stopped', 'timeout', 'awaiting_input'):
@@ -373,3 +412,87 @@ class MessageExportTests(unittest.TestCase):
         self.assertNotIn('duplicate legacy', rendered)
         self.assertIn('old format', rendered)
         self.assertIn('&lt;user&gt;', rendered)
+
+
+class ImageMessageValidationTests(unittest.TestCase):
+    def test_backend_copy_preserves_full_image_payload(self):
+        message = make_message()
+        image = {'id': 'figure', 'type': 'image', 'url': '/api/v2/agent/assets/session/images/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        message['blocks'].append(image)
+        self.assertEqual(copy_message(message), message)
+
+    def test_backend_rejects_invalid_image_fields_duplicates_and_unresolved_references(self):
+        image = {'id': 'figure', 'type': 'image', 'url': 'https://example.test/figure.png',
+                 'alt': 'Architecture', 'caption': 'Figure 1', 'reference_ids': ['r2']}
+        for updates in ({'url': 'javascript:alert(1)'}, {'url': '//example.test/a.png'},
+                        {'alt': 12}, {'reference_ids': ['missing']}, {'id': '   '}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**make_message(), 'blocks': [{**image, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**make_message(), 'blocks': [image, image]})
+
+
+class KnowledgeEntityValidationTests(unittest.TestCase):
+    def test_backend_rejects_invalid_funding_at_block_start_and_final_snapshot(self):
+        from app.services.agent_sessions.messages import MessageCapture
+        card = {'id': 'funding', 'type': 'knowledge_entity', 'entity_type': 'funding',
+                'entity_id': 'funding:opaque', 'title': '基金'}
+        changes = [*({'data': {'paper_count': value}} for value in (-1, True, '12', 1.5)),
+                   {'data': {'funding_type': 12}}, {'data': {'navigation_categories': [12]}},
+                   {'data': {'amount': 10}}, {'data': {'name_en': 'Scholar'}},
+                   {'reference_ids': []}, {'reference_ids': None}, {'reference_ids': ['r2']},
+                   {'references_ids': []}, {'entity_id': ' '}, {'title': ' '}]
+        for change in changes:
+            invalid = {**card, **change}
+            snapshot = {**make_message(), 'blocks': [invalid]}
+            with self.subTest(change=change), self.assertRaises(ValidationError):
+                copy_message(snapshot)
+            for name, data in [('block_start', {'message_id': snapshot['id'], 'block': invalid}),
+                               ('message_end', {'message': snapshot})]:
+                capture = MessageCapture()
+                capture.event(name, data)
+                self.assertTrue(capture.invalid)
+                self.assertIsNone(capture.result({'message': snapshot}, status='done'))
+
+    def test_backend_rejects_invalid_author_payload_at_events_and_snapshots(self):
+        from app.services.agent_sessions.messages import MessageCapture
+        card = {'id': 'author', 'type': 'knowledge_entity', 'entity_type': 'author',
+                'entity_id': 'scholar:opaque', 'title': 'Scholar', 'data': {'name_en': 'Scholar'}}
+        for changes in ({'data': {'metrics': {'h_index': True}}},
+                        {'data': {'metrics': {'citation_count': -1}}},
+                        {'data': {'affiliations': [{'unknown': 1}]}},
+                        {'data': {'avatar_path': 'file:///srv/a.png'}},
+                        {'data': {'unknown': 1}}, {'reference_ids': ['r2']}, {'reference_ids': []}, {'reference_ids': None}):
+            invalid = {**make_message(), 'blocks': [{**card, **changes}]}
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                copy_message(invalid)
+            capture = MessageCapture()
+            capture.event('message_end', {'message': invalid})
+            self.assertIsNone(capture.result({'message': invalid}, status='done'))
+
+    def test_backend_shared_contract_preserves_paper_card(self):
+        card = {'id': 'paper', 'type': 'knowledge_entity', 'entity_type': 'paper',
+                'entity_id': 'paper:opaque/%2F?x=1', 'title': 'Paper',
+                'data': {'authors': ['Author'], 'year': 2025, 'venue': 'CoRL', 'abstract': 'Summary'},
+                'reference_ids': ['r2']}
+        message = {**make_message(), 'blocks': [card]}
+        self.assertEqual(copy_message(message), message)
+        for updates in ({'entity_id': 3}, {'title': ' '}, {'data': {'unknown': 1}},
+                        {'data': {'year': 9999}}, {'reference_ids': ['missing']}):
+            with self.subTest(updates=updates), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**card, **updates}]})
+        with self.assertRaises(ValidationError):
+            copy_message({**message, 'blocks': [card, card]})
+
+
+class FileBlockValidationTests(unittest.TestCase):
+    def test_shared_file_contract_preserves_fields_and_rejects_unsafe_payloads(self):
+        block = {'id': 'file', 'type': 'file', 'filename': '研究笔记.csv', 'mime_type': 'text/csv',
+                 'url': '/api/v2/agent/session/ses_example/file?path=notes.csv&download=true'}
+        message = {**make_message(), 'blocks': [block]}
+        self.assertEqual(copy_message(message), message)
+        for changes in ({'url': 'file:///srv/secret'}, {'url': 'https://example.org/file.csv'},
+                        {'mime_type': 'csv'}, {'filename': '../notes.csv'}, {'size': 123}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                copy_message({**message, 'blocks': [{**block, **changes}]})

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from agent_app.errors import BusinessError
 from agent_app.integrations.web_search.provider import web_search
 from agent_app.execution.tools import Tool, tool
+from agent_app.capabilities.reference_adapters import web_search_references
 
 
 class WebSearchArgs(BaseModel):
@@ -20,7 +21,7 @@ def web_search_tool() -> Tool:
     @tool(name='web_search',
           description='联网搜索实时信息（新闻、文档、近期进展、时间敏感事实）。返回标题、URL 与摘要列表；'
                       '学术文献优先用知识库技能。',
-          params=WebSearchArgs, timeout_s=90)
+          params=WebSearchArgs, timeout_s=90, reference_adapter=web_search_references)
     async def search(args: WebSearchArgs) -> str:
         items, warnings = await web_search(args.query)
         if not items:

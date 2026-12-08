@@ -83,7 +83,7 @@ Backend 默认 `AGENT_V2_ADMISSION=disabled`。A1 明确设置 observation_only 
 
 ## V1 正式套餐与 Admin
 
-正式套餐为 basic/pro/research，上海自然日 Token 额度分别 200000/1000000/3000000，prompt_plus_completion。Basic 永久免费，Pro/Research 使用 Billing 集中配置的测试价格。邮箱及 OAuth 首次注册通过已有通知入口调用 `initialize_free`，仅在没有权益记录、正式 Basic 已发布时初始化永久 Basic；已有权益（包括停用及异常记录）不覆盖。Backend 或发布暂不可用时记录问题，不阻止注册。历史用户通过 Admin 按截止时间预览、确认 `initialize_only` 批量补齐 Basic。历史 Free Policy、Grant 与用量记录保留，不作为新注册默认值。
+正式套餐为 basic/pro/research，上海自然日 Token 额度分别 2000000/5000000/10000000，prompt_plus_completion。Basic 永久免费，Pro/Research 使用 Billing 集中配置的测试价格。邮箱及 OAuth 首次注册通过已有通知入口调用 `initialize_free`，仅在没有权益记录、正式 Basic 已发布时初始化永久 Basic；已有权益（包括停用及异常记录）不覆盖。Backend 或发布暂不可用时记录问题，不阻止注册。历史用户通过 Admin 按截止时间预览、确认 `initialize_only` 批量补齐 Basic。历史 Free Policy、Grant 与用量记录保留，不作为新注册默认值。
 
 Admin 发布三档不可变 Policy，固定 daily quota_pool 跨 plan/revision，共享同日使用和预留。旧的上海日 daily-tokens 余额也纳入统一检查，不把多规则限额相加。发布指针位于迁移028新增的 agent_plan_releases；改变指针不改变既有 Assignment。
 
@@ -107,7 +107,7 @@ Deep Research 由正式 snapshot 中精确 skill:deep-research identity/digest �
 
 ## 部署时的能力同步与资源默认值
 
-新生成的正式套餐 Grant/Permit/启动窗口为7200/120/30秒；已签历史 Grant 和旧 Policy 不修改。启动期限只限制实际发送前的开始动作，不是已开始模型调用的执行超时。快速模式运行300秒、工具预算20次；Deep/Idea/Doubt运行1800秒、工具预算150次；最大执行轮数60，已有上下文压缩不变。套餐每日额度仍为20万/100万/300万。
+新生成的正式套餐 Grant/Permit/启动窗口为7200/120/30秒；已签历史 Grant 和旧 Policy 不修改。启动期限只限制实际发送前的开始动作，不是已开始模型调用的执行超时。快速模式运行300秒、工具预算20次；Deep/Idea/Doubt运行1800秒、工具预算150次；最大执行轮数60，已有上下文压缩不变。套餐每日额度为200万/500万/1000万。
 
 从旧的全源码身份首次升级，必须同步一次新的模型/工具摘要；不能仅按能力名称接受任意旧版本，因为历史签名只含摘要，无法证明配置兼容。技能身份算法不变，无需单独重注册。后续普通实现修改不会改变模型/工具授权；参数 Schema、路由、安全契约、技能内容等授权相关变更仍需同步。
 

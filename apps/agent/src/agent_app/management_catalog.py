@@ -1,23 +1,20 @@
 """Read-only projections of the Agent API process configuration."""
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from agent_contracts.canonical import digest, request_digest_v1
 from agent_contracts.management import Document, Evidence, Model, Provider, Resource, Skill, States, Tool
 
-from agent_app.capabilities.ask_user import ask_user_tool
-from agent_app.capabilities.chart_tools import chart_tool, image_search_tool
-from agent_app.capabilities.fetch_url import fetch_url_tool
-from agent_app.capabilities.knowledge import knowledge_tools
-from agent_app.capabilities.read_paper import read_paper_tool
-from agent_app.capabilities.web_search import web_search_tool
+from agent_app.application.tool_registry import iter_catalog_builtin_tools
 from agent_app.control.metering import GateDenied, now_utc
 from agent_app.errors import BusinessError
 from agent_app.execution.metering import controlled_resource_digest, model_identity, tool_identity
-from agent_app.extensions.skills import default_store, read_skill_tool
-from agent_app.extensions.skills import _parse_frontmatter
-from agent_app.extensions.workspace import WORKSPACE_ROOT, Workspace, build_workspace_tools
+from agent_app.extensions.skills import (
+    _parse_frontmatter,
+    default_store,
+    inspect_skill_tool_specs,
+    read_skill_tool,
+)
 from agent_app.integrations.llm.registry import ResolvedModel
 from agent_app.integrations.llm.resolver import load_registry
 
@@ -71,75 +68,173 @@ def llm_catalog():
     return providers, models
 
 
-def tool_catalog():
+def _skill_frontmatter(skill):
+    try:
+        integrity = 'yes' if controlled_resource_digest(skill.root) == skill.resource_content_digest else 'no'
+        if integrity != 'yes':
+            return integrity, None
+        metadata, _ = _parse_frontmatter(skill.path.read_text(encoding='utf-8'))
+        return integrity, metadata if isinstance(metadata, dict) else None
+    except (OSError, ValueError):
+        return 'no', None
+
+
+def _extract_dep_list(metadata, key: str = 'dependencies'):
+    if not isinstance(metadata, dict) or key not in metadata or metadata[key] is None:
+        return None, None
+    raw = metadata[key]
+    if isinstance(raw, list) and all(isinstance(item, str) and item.strip() for item in raw):
+        return [item.strip() for item in raw], None
+    return None, f'{key} 格式无效：必须为非空字符串列表（如 tool:paper_search）'
+
+
+def _registered_tools(store):
     # Factories define ToolSpecs without running tools or creating a Runtime.
-    groups = [
-        ('core', [], [web_search_tool(), read_paper_tool(), fetch_url_tool()]),
-        ('knowledge', [], knowledge_tools()),
-        ('core', ['non_fast'], [ask_user_tool()]),
-        ('workspace', ['non_fast', 'workspace_or_session'],
-         [chart_tool(workspace_root=None), image_search_tool(workspace_root=None)]),
-    ]
-    store = default_store()
-    if store.names():
-        groups.append(('skill', ['nonempty_skill_store'], [*store.tools(), read_skill_tool(store)]))
     # Inspect the existing factory without creating a session or workspace.
-    # The fallback is only captured by closures; tools are never executed here.
-    factory_root = WORKSPACE_ROOT if WORKSPACE_ROOT.is_dir() else Path(__file__).parent
-    groups.append(('workspace', ['workspace_or_session'],
-                   build_workspace_tools(Workspace(factory_root), allow_shell=False)))
+    entries = list(iter_catalog_builtin_tools())
+    if store.names():
+        entries.append(('skill', 'platform', ['nonempty_skill_store'], read_skill_tool(store)))
     tools = {}
-    for source, conditions, specs in groups:
-        for tool in specs:
-            spec = tool.spec
-            tool_id = 'tool:' + spec.name
-            required = conditions or (['non_fast'] if spec.name == 'citation_graph' else [])
-            try:
-                version = digest(tool_identity(tool).model_dump(mode='json'))
-            except BusinessError:
-                version = None
+    for source, layer, required, tool in entries:
+        spec = tool.spec
+        tool_id = 'tool:' + spec.name
+        try:
+            version = digest(tool_identity(tool).model_dump(mode='json'))
+        except BusinessError:
+            version = None
+        tools[tool_id] = Tool(
+            tool_id=tool_id, name=spec.name, description=spec.description, source=source,
+            layer=layer, owner_skill=None, used_by_skills=[],
+            parameters_schema=spec.parameters, schema_digest=request_digest_v1(spec.parameters),
+            capability_version=version, conditions=required,
+            registration='conditional' if required else 'base',
+            states=States(registered=observed('yes', 'api_tool_factory')),
+        )
+    tool_owners: dict[str, str] = {tool_id: 'builtin' for tool_id in tools}
+    owned_by_skill: dict[str, list[str]] = {}
+    inspection_by_skill: dict[str, str] = {}
+    conflict_errors: dict[str, str] = {}
+    for skill_name in store.names():
+        skill = store.get(skill_name)
+        if skill is None:
+            continue
+        if not skill.executable:
+            inspection_by_skill[skill_name] = 'not_applicable'
+            continue
+        static_specs, status = inspect_skill_tool_specs(skill)
+        inspection_by_skill[skill_name] = status
+        owned: list[str] = []
+        conflicts: list[str] = []
+        for tool_name, description in static_specs:
+            tool_id = 'tool:' + tool_name
+            if tool_id in tool_owners:
+                conflicts.append(f'{tool_id}（与 {tool_owners[tool_id]} 冲突）')
+                continue
+            tool_owners[tool_id] = 'skill:' + skill_name
+            owned.append(tool_id)
             tools[tool_id] = Tool(
-                tool_id=tool_id, name=spec.name, description=spec.description, source=source,
-                parameters_schema=spec.parameters, schema_digest=request_digest_v1(spec.parameters),
-                capability_version=version, conditions=required,
-                registration='conditional' if required else 'base',
-                states=States(registered=observed('yes', 'api_tool_factory')),
+                tool_id=tool_id, name=tool_name, description=description,
+                source='skill:' + skill_name, layer='skill_local', owner_skill=skill_name,
+                used_by_skills=[], parameters_schema=None, schema_digest=None,
+                capability_version=None, conditions=['skill:' + skill_name],
+                registration='conditional',
+                states=States(registered=observed('yes', 'api_skill_tool_static')),
             )
+        if conflicts:
+            inspection_by_skill[skill_name] = 'failed'
+            conflict_errors[skill_name] = '专属工具命名冲突：' + '；'.join(conflicts)
+        elif owned:
+            owned_by_skill[skill_name] = sorted(owned)
+    return tools, owned_by_skill, inspection_by_skill, conflict_errors
+
+
+def tool_catalog():
+    store = default_store()
+    tools, _, _, _ = _registered_tools(store)
+    used_by: dict[str, set[str]] = {}
+    for skill_name in store.names():
+        skill = store.get(skill_name)
+        if skill is None:
+            continue
+        _, metadata = _skill_frontmatter(skill)
+        deps, _ = _extract_dep_list(metadata, 'dependencies')
+        opt_deps, _ = _extract_dep_list(metadata, 'optional_dependencies')
+        for dep in [*(deps or ()), *(opt_deps or ())]:
+            if dep in tools:
+                used_by.setdefault(dep, set()).add(skill_name)
+    for tool_id, entry in tools.items():
+        if tool_id in used_by:
+            entry.used_by_skills = sorted(used_by[tool_id])
     return tools
 
 
 def skill_catalog():
     store = default_store()
-    return {name: skill_summary(store.get(name)) for name in store.names()}
+    tools, owned_by_skill, inspection_by_skill, conflict_errors = _registered_tools(store)
+    registered_ids = set(tools)
+    return {
+        name: skill_summary(
+            store.get(name),
+            registered_tool_ids=registered_ids,
+            owned_tools=owned_by_skill.get(name, []),
+            tool_inspection_status=inspection_by_skill.get(name, 'not_applicable'),
+            conflict_error=conflict_errors.get(name),
+        )
+        for name in store.names()
+    }
 
 
-def skill_summary(skill):
+def skill_summary(skill, *, registered_tool_ids=None, owned_tools=None, tool_inspection_status=None, conflict_error=None):
     resources = []
-    metadata = None
-    integrity = 'unknown'
-    try:
-        integrity = 'yes' if controlled_resource_digest(skill.root) == skill.resource_content_digest else 'no'
-        if integrity == 'yes':
-            metadata, _ = _parse_frontmatter(skill.path.read_text(encoding='utf-8'))
+    integrity, metadata = _skill_frontmatter(skill)
+    if integrity == 'yes':
+        try:
             for folder, kind in [('references', 'reference'), ('scripts', 'script')]:
                 for path in sorted((skill.root / folder).rglob('*')):
                     if path.is_file() and len(resources) < 100:
                         resources.append(Resource(name=path.relative_to(skill.root).as_posix(),
                                                   kind=kind, size=path.stat().st_size))
-    except (OSError, ValueError):
-        integrity = 'no'
+        except (OSError, ValueError):
+            integrity = 'no'
+            metadata = None
+    dependencies, dependency_error = _extract_dep_list(metadata, 'dependencies')
+    optional_deps, _ = _extract_dep_list(metadata, 'optional_dependencies')
+    if owned_tools is not None and tool_inspection_status is not None:
+        owned = sorted(owned_tools)
+        inspection_status = tool_inspection_status
+    else:
+        static_specs, inspection_status = inspect_skill_tool_specs(skill)
+        owned = sorted('tool:' + name for name, _ in static_specs)
+    missing_dependencies: list[str] = []
+    if integrity != 'yes':
+        dependency_healthy = 'unknown'
+        dependency_error = None
+    elif conflict_error is not None:
+        dependency_healthy = 'no'
+        dependency_error = f'{dependency_error}；{conflict_error}' if dependency_error else conflict_error
+    elif dependency_error is not None:
+        dependency_healthy = 'no'
+    elif not dependencies:
+        dependency_healthy = 'not_applicable'
+    else:
+        known = registered_tool_ids if registered_tool_ids is not None else set(_registered_tools(default_store())[0])
+        missing_dependencies = [dep for dep in dependencies if dep not in known]
+        dependency_healthy = 'no' if missing_dependencies else 'yes'
     return Skill(
         name=skill.name, description=skill.description[:1024],
         source='builtin' if skill.executable else 'vendor',
         configuration_source='skill_store',
         resource_digest=skill.resource_content_digest, integrity=integrity,
         discovered='yes', activated='unknown', executable='yes' if skill.executable else 'no',
-        dependency_healthy='unknown', resources=resources,
-        metadata={key: metadata[key] for key in ('name', 'description', 'references', 'scripts', 'dependencies')
+        dependency_healthy=dependency_healthy, resources=resources,
+        metadata={key: metadata[key] for key in ('name', 'label', 'description', 'references', 'scripts', 'dependencies', 'optional_dependencies')
                   if key in metadata} if isinstance(metadata, dict) else None,
-        dependencies=metadata.get('dependencies') if isinstance(metadata, dict) and
-            isinstance(metadata.get('dependencies'), list) and
-            all(isinstance(item, str) for item in metadata['dependencies']) else None,
+        dependencies=dependencies,
+        optional_dependencies=optional_deps or [],
+        owned_tools=owned,
+        missing_dependencies=missing_dependencies,
+        dependency_error=dependency_error,
+        tool_inspection_status=inspection_status,
         states=States(registered=observed('yes', 'api_skill_store'), loaded=observed('yes', 'api_skill_store')),
     )
 

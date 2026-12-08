@@ -36,6 +36,8 @@ class Checkpoint:
     created_at: float = field(default_factory=time.time)
     presentation: dict | None = None
     event_seq: int = 0
+    reference_candidates: list[dict] = field(default_factory=list)
+    block_candidates: list[dict] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps({
@@ -46,6 +48,8 @@ class Checkpoint:
             'pinned_chars': self.pinned_chars, 'executed_tools': self.executed_tools,
             'created_at': self.created_at,
             'presentation': self.presentation, 'event_seq': self.event_seq,
+            'reference_candidates': self.reference_candidates,
+            'block_candidates': self.block_candidates,
         }, ensure_ascii=False)
 
     @classmethod
@@ -62,7 +66,9 @@ class Checkpoint:
                    pinned_chars=int(data.get('pinned_chars', 0)),
                    executed_tools=int(data.get('executed_tools', 0)),
                    created_at=float(data.get('created_at', time.time())),
-                   presentation=data.get('presentation'), event_seq=int(data.get('event_seq', 0)))
+                   presentation=data.get('presentation'), event_seq=int(data.get('event_seq', 0)),
+                   reference_candidates=list(data.get('reference_candidates', [])),
+                   block_candidates=list(data.get('block_candidates', [])))
 
     def decoded_messages(self) -> list[AgentMessage]:
         return [message_from_dict(item) for item in self.messages]

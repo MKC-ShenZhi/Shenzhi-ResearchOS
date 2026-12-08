@@ -21,6 +21,15 @@ class AdminUsageWindow(BaseModel):
     accounting_basis: str
 
 
+class AdminUnclosedGrant(BaseModel):
+    grant_id: str
+    task_id: str | None = None
+    status: str
+    overage: bool
+    settlement_status: str
+    created_at: datetime | None = None
+
+
 class AdminUser(BaseModel):
     user_id: str
     name: str | None
@@ -34,6 +43,7 @@ class AdminUser(BaseModel):
     entitlement_status: Literal['ready', 'abnormal', 'pending_initialization', 'expired', 'expiry_pending']
     model_calls_enabled: bool
     usage_windows: list[AdminUsageWindow]
+    unclosed_grants: list[AdminUnclosedGrant] = Field(default_factory=list)
 
 
 class AdminUserStats(BaseModel):

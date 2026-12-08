@@ -6,6 +6,7 @@
   含中文时由 `cjkFont` 指定可用字体（否则图上中文是方框）。产物写入工作区，
   返回 markdown 图片行（指向图床端点），供报告直接引用。
 - **image_search**：走 Exa（`EXA_API_KEY`）找图，取回后**缓存进工作区**再以图床 URL 返回——
+  完整资源记录通过候选通道传递，同一个 Agent 模型看图筛选后才插入 ImageBlock。
   直接引用外链会因防盗链/失效而碎图。单张取不到不影响其余结果。
 
 两个工具都需要工作区根（产物落盘 + 图床路径）；工作区未挂载时不注册（不宣称做不到的能力）。
@@ -13,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import uuid
@@ -23,10 +25,16 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel, Field
 
+from agent_contracts.messages import ImageBlock
+
 from agent_app.errors import BusinessError
 from agent_app.integrations.public_web.security import BlockedUrlError
 from agent_app.integrations.web_search.exa_images import ExaImageSearchError, fetch_image, search_images
 from agent_app.execution.tools import Tool, ToolOutput, tool
+from agent_app.capabilities.block_adapters import image_block_adapter, image_candidates
+from agent_app.capabilities.image_resources import image_mime
+from agent_app.capabilities.reference_adapters import image_reference
+from agent_app.extensions.workspace import Workspace
 
 IMAGE_DIR = 'images'                    # 工作区内的图目录
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -122,8 +130,9 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
     """工厂：产物落进工作区；未挂工作区时由组合根不注册本工具。"""
 
     @tool(name='draw_chart',
-          description='用**调用方给定的**数字渲染柱/折线/饼图并返回图片 markdown。'
-                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。',
+          description='用**调用方给定的**数字渲染柱/折线/饼图并自动展示图片块给用户。'
+                      '数字必须逐字来自被引来源，不得推算、估计或补全；至少 2 个可比数据点。'
+                      '标题与坐标轴标签优先用简洁英文（容器默认无中文字体，中文会显示方框）。',
           params=ChartArgs, timeout_s=180.0)
     async def draw_chart(args: ChartArgs) -> str | ToolOutput:
         import json as _json
@@ -137,14 +146,23 @@ def chart_tool(*, workspace_root: Path | None, session_id: str | None = None,
         (target_dir / name).write_bytes(png)
         url = _asset_url(session_id, name)
         caption = args.title or args.series_name or '图表'
-        return json.dumps({
-            'path': f'{IMAGE_DIR}/{name}',
-            'url': url,
-            'markdown': f'![{caption}]({url})',
-            'caption': caption,
-            'data_points': len(args.values),
-            'note': '图上的数字逐字来自给定 values；请在被引来源旁标注 [n]。',
-        }, ensure_ascii=False)
+        block = ImageBlock(
+            id=f'block_{uuid.uuid4().hex}',
+            url=url,
+            alt=caption,
+            caption=caption,
+        )
+        return ToolOutput(
+            content=json.dumps({
+                'path': f'{IMAGE_DIR}/{name}',
+                'url': url,
+                'markdown': f'![{caption}]({url})',
+                'caption': caption,
+                'data_points': len(args.values),
+                'note': '图上的数字逐字来自给定 values；图表已通过图片块直接展示给用户，对话正文中请勿重复写 ![...](...)，仅在写入工作区 .md 文件时使用 markdown 字段。',
+            }, ensure_ascii=False),
+            blocks=(block,),
+        )
 
     return draw_chart
 
@@ -159,9 +177,10 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
     """工厂：Exa 找图 → 取回缓存进工作区 → 返回图床 URL（外链会碎图，所以必须落盘）。"""
 
     @tool(name='image_search',
-          description='按关键词找权威配图（Exa 检索），取回后缓存并返回图片 markdown。'
+          description='按关键词找权威配图（Exa 检索），下载缓存后返回候选，供视觉筛选并按需插入正文。'
                       '优先政府/国际组织/学术机构/官方数据库的原始图。',
-          params=ImageSearchArgs, timeout_s=180.0)
+          params=ImageSearchArgs, timeout_s=180.0,
+          block_adapter=image_block_adapter(workspace_root, session_id))
     async def image_search(args: ImageSearchArgs) -> str | ToolOutput:
         if workspace_root is None:
             raise BusinessError(20004, '未挂载工作区，无法缓存图片')
@@ -170,33 +189,43 @@ def image_search_tool(*, workspace_root: Path | None, session_id: str | None = N
             images = await search_images(args.query, limit, transport=transport)
         except ExaImageSearchError as exc:
             raise BusinessError(20004, str(exc)) from exc
-        target_dir = Path(workspace_root) / IMAGE_DIR
+        target_dir = Workspace(workspace_root).resolve(IMAGE_DIR)
         target_dir.mkdir(parents=True, exist_ok=True)
         cached: list[dict[str, str]] = []
-        for item in images[:limit]:
+        for item in images:
+            if len(cached) >= limit:
+                break
             saved = await asyncio.to_thread(
                 _cache_image, target_dir, item, session_id, transport)
             if saved:
                 cached.append(saved)
         if not cached:
-            # 渠道有响应但拿不到图（当前 Exa /search 不返回图片字段，只抽文本）：
-            # 这是**能力不可用**而不是查询错误——如实声明，让技能退回 draw_chart。
+            # Keep missing search links distinct from download/cache failures.
             return ToolOutput(
                 content=json.dumps({
                     'provider': 'Exa',
+                    'query': args.query,
                     'images': [],
+                    'markdown': '',
                     'unavailable': 'image_search',
-                    'note': '当前图片检索渠道没有返回任何可用图片（Exa /search 只抽文本内容，'
-                            '不提供图片链接）。改用 draw_chart 用来源里的数字自行渲图，'
-                            '或不要配图。',
+                    'reason': 'image_download_or_cache_failed' if images else 'no_image_links',
+                    'candidate_count': len(images),
+                    'note': ('Exa 返回了图片链接，但尝试的图片均未能下载并缓存。'
+                             if images else '本次 Exa 搜索结果没有可用图片链接。')
+                            + '可根据已有证据使用 draw_chart 绘图，或不配图。',
                 }, ensure_ascii=False))
-        return json.dumps({
-            'provider': 'Exa',
-            'query': args.query,
-            'images': cached,
-            'markdown': '\n\n'.join(item['markdown'] for item in cached),
-            'note': '图片已缓存到工作区；报告里请在图注中标明来源页。',
-        }, ensure_ascii=False)
+        return ToolOutput(
+            content=json.dumps({
+                'provider': 'Exa',
+                'query': args.query,
+                'images': [{key: item[key] for key in ('title', 'image_url', 'source_url')} for item in cached],
+                'note': '图片为候选，尚未展示。结合随后附带的视觉资料筛选，'
+                        '用 [[block:候选ID]] 在对应正文位置插入选中图片，不重复写图片 Markdown。'
+                        '未附图候选不可选择；可以不选、选一张或多张。报告中标明来源页。',
+            }, ensure_ascii=False),
+            block_candidates=image_candidates(json.dumps({'images': cached}, ensure_ascii=False)),
+            references=tuple(ref for item in cached if (ref := image_reference(item)) is not None),
+        )
 
     return image_search
 
@@ -209,11 +238,16 @@ def _cache_image(target_dir: Path, item: dict[str, str], session_id: str | None,
         if fetched is None:
             return None
         data, extension = fetched
-        name = f'image-{uuid.uuid4().hex[:12]}.{extension}'
+        extension = image_mime(data)
+        ext = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}.get(
+            extension, extension.split('/')[-1]
+        )
+        name = f'image-{uuid.uuid4().hex[:12]}.{ext}'
         (target_dir / name).write_bytes(data)
         url = _asset_url(session_id, name)
         caption = item.get('title') or urlparse(item['imageUrl']).netloc
         return {'title': caption, 'image_url': url, 'source_url': item.get('sourceUrl', ''),
-                'markdown': f'![{caption}]({url})'}
+                'resource_path': f'{IMAGE_DIR}/{name}', 'media_type': extension,
+                'sha256': hashlib.sha256(data).hexdigest()}
     except (BlockedUrlError, ValueError, OSError):
         return None

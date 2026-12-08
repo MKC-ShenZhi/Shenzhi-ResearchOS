@@ -3,7 +3,21 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+
+
+def arxiv_abstract_url(url: str) -> str | None:
+    """Canonical metadata identity for official arXiv abs/PDF URLs, including old IDs."""
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme not in {'http', 'https'}
+                or parts.hostname not in {'arxiv.org', 'www.arxiv.org', 'export.arxiv.org'}
+                or parts.username or parts.password or parts.port not in {None, 80, 443}):
+            return None
+    except ValueError:
+        return None
+    match = re.fullmatch(r'/(?:abs|pdf)/((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?(?:\.pdf)?/?', parts.path)
+    return f'https://arxiv.org/abs/{match[1]}' if match else None
 
 
 def pdf_candidates(url: str) -> list[str]:

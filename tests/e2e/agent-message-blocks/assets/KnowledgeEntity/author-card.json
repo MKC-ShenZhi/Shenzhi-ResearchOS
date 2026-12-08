@@ -1,0 +1,20 @@
+{
+  "id": "author_mock",
+  "type": "knowledge_entity",
+  "entity_type": "author",
+  "entity_id": "scholar:mock-0001",
+  "title": "林知远",
+  "data": {
+    "name_zh": "林知远",
+    "name_en": "Zhi-Yuan Lin",
+    "avatar_path": "/__e2e__/assets/author-avatar.svg",
+    "affiliations": [
+      { "institution": "示例大学", "position": "教授" },
+      { "institution": "示例研究院", "position": "访问研究员" }
+    ],
+    "topics": ["机器学习", "计算机视觉", "表征学习"],
+    "bio_zh": "主要研究机器学习与计算机视觉，关注视觉表征学习及其在复杂场景中的应用。这份资料为虚构学者的演示快照，用于检查较长简介的两行截断效果。研究主题涉及多模态理解、视觉表征迁移与鲁棒学习，关注数据分布变化下的模型可靠性以及实际应用中的评估方法。",
+    "bio_en": "A fictional scholar profile for the AuthorCard preview.",
+    "metrics": { "source_work_count": 128, "citation_count": 8420, "h_index": 31, "i10_index": 76 }
+  }
+}

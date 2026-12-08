@@ -542,10 +542,24 @@ components/renderers/ # 跨 Feature 正文渲染组件
 Agent 专用的 `StreamdownRenderer` 位于 `features/agent-chat/components/`，用于会话正文和思考文本，
 `isStreaming` 控制是否补全未闭合的 Markdown。`MessageRenderer` 组织时间、状态、内容块和参考来源，
 `BlockRenderer` 按类型分发，`blocks/markdown-block.tsx` 适配协议后调用 `StreamdownRenderer`。
+`blocks/image-block.tsx` 负责 ImageBlock 的图片、说明和来源角标；共享契约及 Backend 校验字段和引用关联，
+图片按完整块传输。Agent 的字段生成适配与消费者链路独立，根目录 tests/e2e/agent-message-blocks
+通过独立 Agent HTTP Mock 驱动真实 Backend、BFF 和 Web 消息组件，不依赖 LLM。
+`blocks/knowledge-entity-block.tsx` 按实体类型分发，当前仅 `entities/paper-entity-card.tsx` 展示论文；
+共享契约严格校验 PaperCard data，论文详情导航复用 paperHref，图片和实体共用来源角标组件及消息编号。
+Mock 在同一服务回放已验证真实论文 ID 的详情快照，详情读取仍经过真实 Knowledge BFF/Backend/Adapter。
+`blocks/file-block.tsx` 展示文件名称和 MIME 映射的类型/图标，FileBlock 复用共享校验和既有 owner-checked 会话文件入口，
+不新增文件服务或 Tool。Mock 通过原内部会话文件 HTTP 接口回放实际文件字节，真实 Backend/BFF 完成授权边界和下载响应。
 引用通过 Markdown AST 转为角标，底层通用 Markdown、数学与 LaTeX 工具仍留在全局层。
-Agent 输出的 Markdown 与 references JSON 由 Agent Service 拆分，系统字段由程序生成。
-Web 在整条消息范围内统一按正文首次引用编号，来源晚到时保留待补全角标；
-工具检索结果不直接决定参考列表，具体约定见 [结构化消息](../agent/message-blocks.md)。
+`ReferenceCitation` 负责角标悬停预览和直接访问来源，`ReferenceCard` 共用于预览及详情列表；
+`ReferencesRenderer` 只显示底部来源汇总，`ReferenceWorkspace` 在会话内管理一个来源面板，
+桌面停靠、窄屏及论文助手使用抽屉。状态留在 agent-chat Feature，不修改全局 AppShell。
+Agent 通过工具声明的纯来源适配器预注册候选资料，模型只在 Markdown 中引用已有 citation_id，
+不再生成 references JSON。Agent Service 只组装正文实际引用的来源，Web 按首次引用顺序统一编号。
+Reference.abstract 为 paper/webpage 的可选字段，经原工具来源通道、共享校验及 Backend 原样传递；
+知识库使用已有完整摘要，外部使用 HTML Meta/正文或 PDF 中实际提取的摘要，不新增 LLM 调用。
+预注册、历史恢复和输出适配复用现有工具结果通道，不改变 Agent loop 的核心调度与终止策略；
+具体约定见 [结构化消息](../agent/message-blocks.md)。
 
 搜索导航恢复、搜索草稿与 AppShell 响应式布局属于 Web 框架级能力，分别位于
 `lib/navigation/` 与 `components/common/layout/`，维护说明见

@@ -1,7 +1,27 @@
 ---
 name: deep-research
+label: 深度研究
 description: 论文深度研究总控（含检索、分层批读、全文精读、证据评估、成稿与交付审计全部工序）。
   判断问题性质与所需深度，调度知识库与开放网络取证，核实、对账，交付带引用标记的答案。
+dependencies:
+  - tool:paper_search
+  - tool:paper_detail
+  - tool:citation_graph
+  - tool:scholar_search
+  - tool:scholar_detail
+  - tool:scholar_papers
+  - tool:funding_search
+  - tool:funding_papers
+  - tool:web_search
+  - tool:read_paper
+  - tool:fetch_url
+  - tool:ask_user
+optional_dependencies:
+  - tool:draw_chart
+  - tool:image_search
+  - tool:read_file
+  - tool:write_file
+  - tool:edit_file
 ---
 
 # Deep Research
@@ -23,6 +43,11 @@ description: 论文深度研究总控（含检索、分层批读、全文精读�
 - `paper_search`：论文知识库检索（混合检索：精确 + 模糊 + 语义）。`limit` 单次最高 **20**，扩大覆盖靠换角度/换措辞多次检索。返回 `sparse`（本次返回少于所请求数量，需结合查询判断覆盖）。可按年份区间 / venue / keyword 过滤。
 - `paper_detail`：按 paper_id 核对元数据、补摘要、取 doi / pdf_url。检索行作者通常为空；要核实作者就调详情。
 - `citation_graph`：引用邻域，按 `backward`（它引的）/ `forward`（引它的）/ `topics` 分组。`citations_available:false` 表示该次结果没有 CITES 边——**对同一种子反复重试无意义**，改用 `paper_search` 追后续与批评工作。
+- `scholar_search`：按姓名、机构或研究方向检索学者知识库，返回稳定 `scholar_id`、中英文姓名、单位职位、前 3 个研究主题、截断简介与学术指标（`source_work_count` / `citation_count` / `h_index` / `i10_index`）。
+- `scholar_detail`：按 `scholar_id` 获取学者完整档案（完整中英文简介、全部单位任职、完整研究主题与学术指标）；不得按姓名自行拼接 `scholar_id`。
+- `scholar_papers`：按 `scholar_id` 分页获取学者论文列表（支持 `limit` 与 `offset`），用于核查学者代表作与近期研究脉络。
+- `funding_search`：按基金名称、批准号或资助机构关键词检索科研资助候选实体，返回稳定 `funding_id`、`name`、`funding_type`、`program_category`、`navigation_categories` 与 `paper_count`（缺失时为 `null`，不伪造金额/周期/负责人）。
+- `funding_papers`：按基金名称或编号检索受该基金资助的关联论文列表。
 - `web_search`：开放网络检索。非学术事实起手就找它；搜索渠道由工具处理，不依赖特定服务商。
 - `read_paper`：读 PDF 全文，返回带 `--- p.N ---` 页标记的文本；该页无 PDF 可达时退回网页正文（此时 `pdf:false`，属页面级证据）。
 - `fetch_url`：抓单个网页正文（去脚本/样式/导航）。
@@ -61,7 +86,7 @@ description: 论文深度研究总控（含检索、分层批读、全文精读�
 
 以下全是条件规则，不是先后顺序；满足条件即行动：
 
-- **学术性主张**（论文、方法、模型、实验、作者、机构、年份、领域共识）→ 知识库优先：`paper_search` 起手；拿到 paperId 后 `paper_detail` 核对元数据、`citation_graph` 扩邻域（批评性引用常藏在这里）。
+- **学术性主张**（论文、方法、模型、实验、作者、机构、年份、领域共识）→ 知识库优先：论文用 `paper_search` 起手，拿到 paperId 后 `paper_detail` 核对元数据、`citation_graph` 扩邻域（批评性引用常藏在这里）；涉及学者背景、代表作、机构任职或学术指标时，用 `scholar_search` 定位稳定 `scholar_id`，再用 `scholar_detail` 与 `scholar_papers` 核实（真实 `0` 与缺失 `null` 必须区分，不把 `null` 当作 `0`）；涉及科研基金资助脉络时，用 `funding_search` / `funding_papers`（绝不编造资助金额、周期或负责人）。
 - **跨域视角**。查方法 X 时，也查相邻领域（统计、系统、认知科学侧）对同一思想的检验或批评——奠基思想往往跨域，批评也是。
 - **非学术事实**（时事、产品状态、政策、官方文档）→ `web_search` 直接起手，不绕知识库。
 - **混合问题** → 先立学术证据，再补时新部分；补充不得丢弃已有的学术结果。

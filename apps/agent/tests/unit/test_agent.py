@@ -1367,6 +1367,58 @@ class RunControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('hidden ok', [m.content for m in result.messages
                                     if isinstance(m, ToolResultMessage)])
 
+    async def test_latent_tool_blocked_before_enable_and_hidden_from_system(self):
+        executed = []
+        seen_specs = []
+
+        @tool(name='unlock', description='解锁工具', params=EchoParams)
+        async def unlock(args):
+            return ToolOutput(content='已解锁', added_tool_names=('hidden',))
+
+        @tool(name='hidden', description='隐藏工具')
+        async def hidden():
+            executed.append(True)
+            return 'hidden ok'
+
+        def build_system(specs):
+            seen_specs.extend(spec.name for spec in specs)
+            return 'sys'
+
+        provider = FakeProvider([
+            [ToolCallEvent(ToolCall('c0', 'hidden', {})), Finish(StopReason.TOOL_CALLS)],
+            [ToolCallEvent(ToolCall('c1', 'unlock', {'value': 'x'})), Finish(StopReason.TOOL_CALLS)],
+            [ToolCallEvent(ToolCall('c2', 'hidden', {})), Finish(StopReason.TOOL_CALLS)],
+            [TextDelta('done'), Finish(StopReason.STOP)]])
+        runtime = AgentRuntime(
+            provider=provider,
+            tools=[unlock, hidden],
+            latent_tools=('hidden',),
+            system=build_system,
+        )
+        self.assertEqual(seen_specs, ['unlock'])
+        result = await runtime.run('q')
+        self.assertEqual(result.status, 'done')
+        tool_results = [m for m in result.messages if isinstance(m, ToolResultMessage)]
+        self.assertTrue(tool_results[0].is_error)
+        self.assertIn('not found', tool_results[0].content)
+        self.assertEqual(len(executed), 1)
+        self.assertFalse(tool_results[2].is_error)
+        self.assertEqual(tool_results[2].content, 'hidden ok')
+
+    def test_runtime_kernel_has_no_capability_or_skill_imports(self):
+        import ast
+        from pathlib import Path
+        runtime_path = Path(__file__).resolve().parents[2] / 'src' / 'agent_app' / 'execution' / 'runtime.py'
+        tree = ast.parse(runtime_path.read_text(encoding='utf-8'))
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+        forbidden = [name for name in imported if name.startswith(('agent_app.extensions', 'agent_app.capabilities'))]
+        self.assertEqual(forbidden, [])
+
 
 class ProviderObservabilityTests(unittest.IsolatedAsyncioTestCase):
     """重试退避与 wire 层观测钩子（pi maxRetryDelayMs / onPayload / onResponse）。"""

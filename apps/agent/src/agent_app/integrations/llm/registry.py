@@ -25,6 +25,7 @@ class Capabilities(Definition):
     chat: bool = True
     streaming: bool = True
     tool_calling: bool = False
+    image_input: bool = False
     reasoning: bool = False
     temperature: bool = True
     thinking: Literal['none', 'enable_thinking', 'thinking'] = 'none'

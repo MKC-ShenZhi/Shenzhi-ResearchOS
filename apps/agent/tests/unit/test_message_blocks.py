@@ -10,6 +10,7 @@ from agent_app import (
     ToolCallEvent, ToolOutput, ToolResultMessage, message_from_dict, message_to_dict, tool,
 )
 from agent_app.capabilities.web_search import web_search_tool
+from agent_app.capabilities.read_paper import read_paper_tool
 from agent_app.execution.memory import Checkpoint, InMemoryCheckpointStore
 from agent_app.execution.message_stream import MessageStream
 from agent_app.execution.references import source_reference
@@ -53,8 +54,8 @@ def replay(events):
             message['references'] = list(refs.values())
         elif name == 'message_end':
             assert opened is None
-            # Late JSON resolves aliases/deduplication; terminal snapshot calibrates.
-            assert [block['id'] for block in message['blocks']] == [block['id'] for block in data['message']['blocks']]
+            assert message['blocks'] == data['message']['blocks']
+            assert message['references'] == data['message']['references']
             message = data['message']
     return AIMessage.model_validate(message)
 
@@ -62,16 +63,17 @@ def replay(events):
 class MessageAssemblyTests(unittest.TestCase):
     def test_citation_can_split_at_every_character_and_round_trip(self):
         ref = source_reference(type='paper', title='Paper', entity_id='p1')
-        content = '# 回答\n\n结果 [[cite:r1]]，再次引用 [[cite:r1]]。\n```py\nx = 1\n```'
-        output = model_output(content, {**ref.model_dump(), 'id': 'r1'})
+        content = f'# 回答\n\n结果 [[cite:{ref.id}]]，再次引用 [[cite:{ref.id}]]。\n```py\nx = 1\n```'
+        output = content
         for boundary in range(len(output) + 1):
             events = []
             stream = MessageStream(lambda name, data: events.append((name, data)), model='fake')
             stream.start()
+            stream.register_candidates([ref])
             stream.append(output[:boundary])
             stream.append(output[boundary:])
             message = stream.finish('done', duration_ms=1)
-            expected = content.replace('[[cite:r1]]', f'[[cite:{message.references[0].id}]]') + '\n'
+            expected = content
             self.assertEqual(message.blocks[0].content, expected)
             self.assertEqual(len(message.references), 1)
             self.assertEqual(sum(name == 'reference_upsert' for name, _ in events), 1)
@@ -94,10 +96,8 @@ class MessageAssemblyTests(unittest.TestCase):
         detailed = source_reference(type='paper', title='Paper', entity_id='p1', doi='10.1/example',
                                     authors=['Ada'], year=2026, url='https://example.test/paper')
         same_doi = source_reference(type='paper', title='Paper', doi='https://doi.org/10.1/EXAMPLE')
-        stream.append(model_output('结果 [[cite:a]] [[cite:b]] [[cite:c]]',
-                                   {**first.model_dump(), 'id': 'a'},
-                                   {**detailed.model_dump(), 'id': 'b'},
-                                   {**same_doi.model_dump(), 'id': 'c'}))
+        stream.register_candidates([first, detailed, same_doi])
+        stream.append(f'结果 [[cite:{first.id}]] [[cite:{detailed.id}]] [[cite:{same_doi.id}]]')
         message = stream.finish('done', duration_ms=1)
         self.assertEqual(len(message.references), 1)
         self.assertEqual(message.blocks[0].content.count(f'[[cite:{message.references[0].id}]]'), 3)
@@ -115,19 +115,19 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider([
             [ReasoningDelta('思考'), TextDelta('先检索。'), ToolCallEvent(ToolCall('c1', 'search', {})),
              Finish(StopReason.TOOL_CALLS)],
-            [TextDelta(model_output('## 结果\n结论 [[cite:r1]]', {**ref.model_dump(), 'id': 'r1'})), Finish(StopReason.STOP)],
+            [TextDelta(f'## 结果\n结论 [[cite:{ref.id}]]'), Finish(StopReason.STOP)],
         ])
         events = []
         result = await AgentRuntime(provider=provider, tools=[search], model='fake').run('q', on_event=events.append)
         self.assertEqual(result.message.status, 'done')
         self.assertEqual([block.content for block in result.message.blocks],
-                         ['先检索。', f'## 结果\n结论 [[cite:{result.message.references[0].id}]]\n'])
+                         ['先检索。', f'## 结果\n结论 [[cite:{ref.id}]]'])
         self.assertEqual(len(result.message.references), 1)
         self.assertEqual([event.seq for event in events], list(range(1, len(events) + 1)))
         self.assertEqual(replay(events), result.message)
         self.assertEqual(replay(events + events), result.message)
         tool_content = next(item['content'] for item in provider.requests[1].messages if item['role'] == 'tool')
-        self.assertNotIn('references', json.loads(tool_content))
+        self.assertEqual(json.loads(tool_content)['references'][0]['id'], ref.id)
         self.assertNotIn('references_json', result.final_text)
         self.assertNotIn('references_json', ''.join(event.data.get('text', '') for event in events if event.name == 'delta'))
         self.assertTrue(any(event.name == 'delta' and 'reasoning' in event.data for event in events))
@@ -250,7 +250,7 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
 
         store = RecordingStore()
         runtime = AgentRuntime(provider=FakeProvider([
-            [TextDelta(model_output('检索 [[cite:r1]]', {**ref.model_dump(), 'id': 'r1'})),
+            [TextDelta('先检索。'),
              ToolCallEvent(ToolCall('c1', 'lookup', {})), Finish(StopReason.TOOL_CALLS)],
             [TextDelta('完成'), Finish(StopReason.STOP)],
         ]), tools=[lookup], checkpoint_store=store)
@@ -261,10 +261,11 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
         checkpoint = Checkpoint.from_json(checkpoint.to_json())
         events = []
         resumed = await AgentRuntime(provider=FakeProvider([
-            [TextDelta(model_output('续答 [[cite:again]]', {**ref.model_dump(), 'id': 'again'})), Finish(StopReason.STOP)],
+            [TextDelta(f'续答 [[cite:{ref.id}]]'), Finish(StopReason.STOP)],
         ])).resume(checkpoint, on_event=events.append)
         self.assertEqual(resumed.message.id, checkpoint.presentation['id'])
-        self.assertEqual(resumed.message.references[0].id, checkpoint.presentation['references'][0]['id'])
+        self.assertEqual(checkpoint.presentation['references'], [])
+        self.assertEqual(resumed.message.references[0].id, ref.id)
         self.assertEqual(events[0].seq, checkpoint.event_seq + 1)
         self.assertEqual(replay(events), resumed.message)
 
@@ -287,17 +288,17 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
 
         result = await AgentRuntime(provider=FakeProvider([
             [ToolCallEvent(ToolCall('c1', 'search', {})), Finish(StopReason.TOOL_CALLS)],
-            [TextDelta(model_output('一般性回答。')), Finish(StopReason.STOP)],
+            [TextDelta('一般性回答。'), Finish(StopReason.STOP)],
         ]), tools=[search]).run('q')
         self.assertEqual(result.message.references, [])
 
     async def test_model_can_select_a_source_from_legacy_history(self):
-        historical = ToolResultMessage('old', 'read_paper', '{"title":"Historical PDF","url":"https://example.test/paper"}')
+        historical = ToolResultMessage('old', 'read_paper', '{"title":"Historical PDF","url":"https://example.test/paper","pdf":true}')
+        ref = source_reference(type='paper', title='Historical PDF', url='https://example.test/paper')
         result = await AgentRuntime(provider=FakeProvider([
-            [TextDelta(model_output('历史证据 [[cite:r1]]',
-                                   {'id': 'r1', 'type': 'paper', 'title': 'Historical PDF', 'url': 'https://example.test/paper'})),
+            [TextDelta(f'历史证据 [[cite:{ref.id}]]'),
              Finish(StopReason.STOP)],
-        ])).run('q', history=[historical])
+        ]), tools=[read_paper_tool()]).run('q', history=[historical])
         self.assertEqual(result.message.references[0].title, 'Historical PDF')
 
     async def test_invalid_tool_source_is_an_error_result_not_a_fabricated_reference(self):
@@ -314,3 +315,86 @@ class RuntimeMessageTests(unittest.IsolatedAsyncioTestCase):
         error = next(item for item in result.messages if isinstance(item, ToolResultMessage))
         self.assertTrue(error.is_error)
         self.assertEqual(result.message.status, 'done')
+
+
+class ImageAndFileBlockAssemblyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_message_stream_and_runtime_emit_image_and_file_blocks(self):
+        import tempfile
+        from pathlib import Path
+        from agent_contracts.messages import FileBlock, ImageBlock
+        from agent_app.capabilities.chart_tools import chart_tool
+        from agent_app.extensions.workspace import Workspace, build_workspace_tools
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_root = Path(tmp)
+            chart = chart_tool(workspace_root=ws_root, session_id='sess_1')
+            ws_tools = {t.spec.name: t for t in build_workspace_tools(Workspace(ws_root), allow_shell=False, session_id='sess_1')}
+            write = ws_tools['write_file']
+
+            provider = FakeProvider([
+                [ToolCallEvent(ToolCall('c1', 'draw_chart', {
+                    'kind': 'bar', 'title': 'Trend', 'labels': ['A', 'B'], 'values': [1, 2],
+                })), Finish(StopReason.TOOL_CALLS)],
+                [ToolCallEvent(ToolCall('c2', 'write_file', {
+                    'path': 'out/summary.csv', 'content': 'a,b\n1,2\n',
+                })), Finish(StopReason.TOOL_CALLS)],
+                [TextDelta(model_output('图表与文件已生成。')), Finish(StopReason.STOP)],
+            ])
+            events = []
+            result = await AgentRuntime(provider=provider, tools=[chart, write], model='fake').run(
+                'q', on_event=events.append,
+            )
+            self.assertEqual(result.message.status, 'done')
+            image_blocks = [b for b in result.message.blocks if isinstance(b, ImageBlock)]
+            file_blocks = [b for b in result.message.blocks if isinstance(b, FileBlock)]
+            self.assertEqual(len(image_blocks), 1)
+            self.assertTrue(image_blocks[0].url.startswith('/api/v2/agent/assets/sess_1/images/'))
+            self.assertEqual(len(file_blocks), 1)
+            self.assertEqual(file_blocks[0].filename, 'summary.csv')
+            self.assertEqual(file_blocks[0].mime_type, 'text/csv')
+            self.assertIn('/api/v2/agent/session/sess_1/file?path=out%2Fsummary.csv&download=true', file_blocks[0].url)
+            self.assertEqual(replay(events), result.message)
+
+    async def test_image_block_reference_is_registered_and_emitted(self):
+        from agent_contracts.messages import ImageBlock
+
+        ref = source_reference(type='webpage', title='Source Page', url='https://example.test/fig')
+        img = ImageBlock(id='img_1', url='/api/v2/agent/assets/s1/images/a.png', caption='Fig', reference_ids=[ref.id])
+
+        @tool(name='fake_img', description='test')
+        async def fake_img():
+            return ToolOutput(content='ok', blocks=(img,), references=(ref,))
+
+        events = []
+        result = await AgentRuntime(
+            provider=FakeProvider([
+                [ToolCallEvent(ToolCall('c1', 'fake_img', {})), Finish(StopReason.TOOL_CALLS)],
+                [TextDelta(model_output('见上图。')), Finish(StopReason.STOP)],
+            ]),
+            tools=[fake_img],
+        ).run('q', on_event=events.append)
+        self.assertEqual(len(result.message.references), 1)
+        self.assertEqual(result.message.references[0].url, 'https://example.test/fig')
+        self.assertTrue(any(e.name == 'reference_upsert' for e in events))
+        self.assertEqual(replay(events), result.message)
+
+    def test_snapshot_resume_supports_image_and_file_blocks(self):
+        from agent_contracts.messages import FileBlock, ImageBlock, MarkdownBlock
+
+        ref = source_reference(type='webpage', title='Source Page', url='https://example.test/fig')
+        snapshot = AIMessage(
+            id='msg_resume',
+            created_at=1.0,
+            blocks=[
+                MarkdownBlock(id='b_md', content='正文'),
+                ImageBlock(id='b_img', url='/api/v2/agent/assets/s1/images/a.png', reference_ids=[ref.id]),
+                FileBlock(id='b_file', filename='report.md',
+                          url='/api/v2/agent/session/s1/file?path=report.md&download=true',
+                          mime_type='text/markdown'),
+            ],
+            references=[ref],
+        )
+        stream = MessageStream(lambda *_: None, model='fake', snapshot=snapshot)
+        finished = stream.finish('done', duration_ms=10)
+        self.assertEqual(len(finished.blocks), 3)
+        self.assertEqual(finished.references, [ref])
