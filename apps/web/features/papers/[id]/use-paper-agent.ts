@@ -1,14 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { streamAgentRun } from "@/clients/backend/agent";
+import { fetchAgentConfig, streamAgentRun } from "@/clients/backend/agent";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { isAbortError, requestIdForApiError } from "@/clients/backend/http";
 import {
   initialPaperAgentState,
   paperAgentReducer,
   paperAgentRunRequest,
+  paperAgentRetryKey,
   pendingPaperAgentRetry,
+  type PaperSelectionContext,
   type PendingPaperAgentRun,
 } from "./paper-agent";
 
@@ -18,6 +20,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
   const sendLockedRef = useRef(false);
   const sequenceRef = useRef(0);
   const pendingRunsRef = useRef(new Map<string, PendingPaperAgentRun>());
+  const modelRef = useRef<string | null>(null);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -28,7 +31,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
     return () => abortRef.current?.abort();
   }, [paper.id]);
 
-  const send = useCallback(async (rawQuestion: string) => {
+  const send = useCallback(async (rawQuestion: string, selection?: PaperSelectionContext) => {
     const question = rawQuestion.trim();
     if (!question || state.running || sendLockedRef.current) return;
 
@@ -39,17 +42,22 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
     const controller = new AbortController();
     const readingCalls = new Set<string>();
     let receivedResult = false;
-    const retry = pendingPaperAgentRetry(pendingRunsRef.current, question);
+    const retryKey = paperAgentRetryKey(question, selection);
+    const retry = pendingPaperAgentRetry(pendingRunsRef.current, retryKey);
     const operation = retry ?? {
       question,
-      request: paperAgentRunRequest(paper, question, state.turns),
+      request: paperAgentRunRequest(paper, question, state.turns, selection),
       idempotencyKey: crypto.randomUUID(),
     };
-    pendingRunsRef.current.set(question, operation);
+    pendingRunsRef.current.set(retryKey, operation);
     abortRef.current = controller;
-    dispatch({ type: "start", question, userId, assistantId });
+    dispatch({ type: "start", question, userId, assistantId, selection });
 
     try {
+      const model = modelRef.current ?? (await fetchAgentConfig()).default_model?.trim();
+      if (!model) throw new Error("当前没有可用的 AI 对话模型，请检查模型配置后重试");
+      modelRef.current = model;
+      operation.request.model = model;
       await streamAgentRun(operation.request, {
         onRunStart: (runId) => dispatch({ type: "run_start", assistantId, runId }),
         onMessageEvent: (event) => dispatch({ type: "message_event", assistantId, event }),
@@ -75,7 +83,7 @@ export function usePaperAgent(paper: Pick<KnowledgePaperDetail, "id" | "title">)
         },
         onResult: (result) => {
           receivedResult = true;
-          if (pendingRunsRef.current.get(question) === operation) pendingRunsRef.current.delete(question);
+          if (pendingRunsRef.current.get(retryKey) === operation) pendingRunsRef.current.delete(retryKey);
           dispatch({ type: "result", assistantId, result });
         },
       }, controller.signal, operation.idempotencyKey);

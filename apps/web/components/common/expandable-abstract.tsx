@@ -15,6 +15,9 @@ export function ExpandableAbstract({
   userId,
   className,
   collapsedClassName,
+  renderLatex = false,
+  expandLabel = "展开摘要",
+  collapseLabel = "收起摘要",
 }: {
   abstract: string;
   paperId: string;
@@ -23,6 +26,9 @@ export function ExpandableAbstract({
   userId: string;
   className?: string;
   collapsedClassName: string;
+  renderLatex?: boolean;
+  expandLabel?: string;
+  collapseLabel?: string;
 }) {
   const abstractId = useId();
   const abstractRef = useRef<HTMLDivElement>(null);
@@ -49,7 +55,7 @@ export function ExpandableAbstract({
 
   if (!abstract.trim()) return null;
   // Plain abstracts can contain literal TeX characters such as a percentage sign.
-  const hasLatex = /[\\$]/.test(abstract);
+  const hasLatex = renderLatex || /[\\$]/.test(abstract);
 
   const toggleExpanded = () => {
     if (source && userId && !expanded && !reportedRef.current) {
@@ -80,7 +86,7 @@ export function ExpandableAbstract({
           aria-controls={abstractId}
           onClick={toggleExpanded}
         >
-          {expanded ? "收起摘要" : "展开摘要"}
+          {expanded ? collapseLabel : expandLabel}
         </Button>
       )}
     </div>

@@ -314,6 +314,17 @@ def _topic_error(error: KnowledgeIntegrationError, request: Request) -> JSONResp
     return _error_payload(KnowledgeServiceError.from_integration_error(error), request)
 
 
+@router.get('/curated-topics/tree')
+async def curated_tree(request: Request, _credential: None = Depends(require_bff)):
+    try:
+        roots, _ = await openalex_topics.curated_catalog()
+        return ok({'tree': roots})
+    except KnowledgeIntegrationError as error:
+        return _error_payload(KnowledgeServiceError.from_integration_error(error), request)
+    except Exception as error:
+        return unknown_error(request, error)
+
+
 @router.get('/topics/{topic_id}/papers')
 async def topic_papers(
     topic_id: str,

@@ -75,6 +75,7 @@ export async function apiJson<T>(
   path: string,
   init: RequestInit = {},
   version: "v1" | "v2" = "v1",
+  timeoutMs = 30_000,
 ): Promise<T> {
   init.signal?.throwIfAborted();
   await ensureBackendIdentity();
@@ -84,7 +85,7 @@ export async function apiJson<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(apiPath(path, version), { ...init, headers, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000) });
+  const res = await fetch(apiPath(path, version), { ...init, headers, signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
   const requestId = res.headers.get("X-Request-ID");
   if (res.status === 204) return undefined as T;
   let payload: unknown;
@@ -117,6 +118,30 @@ export async function apiJson<T>(
   }
 
   return envelope.data;
+}
+
+/** Binary Backend request using the same identity bootstrap and error contract as apiJson. */
+export async function apiBlob(path: string, init: RequestInit = {}, version: "v1" | "v2" = "v1"): Promise<Blob> {
+  init.signal?.throwIfAborted();
+  await ensureBackendIdentity();
+  init.signal?.throwIfAborted();
+  const headers = requestHeaders(init.headers);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const res = await fetch(apiPath(path, version), {
+    ...init, headers, cache: init.cache ?? "no-store",
+    signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000),
+  });
+  const requestId = res.headers.get("X-Request-ID");
+  if (!res.ok) {
+    let payload: unknown;
+    try { payload = await res.json(); } catch { payload = null; }
+    const body = isRecord(payload) ? payload : null;
+    const code = typeof body?.code === "number" || typeof body?.code === "string" ? body.code : 20004;
+    throw new ApiError(code, typeof body?.message === "string" ? body.message : `请求失败 (${res.status})`, res.status, { requestId });
+  }
+  const blob = await res.blob();
+  if (!blob.size) throw new ApiError(20004, "语音合成服务未返回音频", res.status, { requestId });
+  return blob;
 }
 
 export function agentApiJson<T>(path: string, init: RequestInit = {}) {

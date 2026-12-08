@@ -4,7 +4,7 @@ import os
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.database import session_scope
 from app.models.agent_session import AgentSessionRow
@@ -57,6 +57,14 @@ class AccountDeletionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                                final_length=4, truncated=False,
                                expires_at=datetime.now(timezone.utc) + timedelta(hours=1)),
             ])
+            await db.execute(text("""
+                INSERT INTO paper_translation_usage (id, user_id, characters, status)
+                VALUES (:id, :user_id, 12, 'succeeded')
+            """), {'id': str(uuid.uuid4()), 'user_id': target_user})
+            await db.execute(text("""
+                INSERT INTO paper_translation_usage (id, user_id, characters, status)
+                VALUES (:id, :user_id, 16, 'succeeded')
+            """), {'id': str(uuid.uuid4()), 'user_id': other_user})
             target_folder = CollectionFolderRow(user_id=target_user, name='target')
             other_folder = CollectionFolderRow(user_id=other_user, name='other')
             db.add_all([target_folder, other_folder])
@@ -71,6 +79,7 @@ class AccountDeletionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
         try:
             result = await AccountDeletionService().delete_all_for_user(target_user)
+            self.assertEqual(result.paper_translation_usage_deleted, 1)
             self.assertEqual((result.profiles_deleted, result.settings_deleted, result.agent_sessions_deleted), (1, 1, 1))
 
             async with session_scope() as db:
@@ -86,6 +95,12 @@ class AccountDeletionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(await db.get(CollectionFolderRow, other_folder_id))
                 self.assertEqual(len((await db.scalars(select(ReadingHistoryRow).where(ReadingHistoryRow.user_id == target_user))).all()), 0)
                 self.assertEqual(len((await db.scalars(select(ReadingHistoryRow).where(ReadingHistoryRow.user_id == other_user))).all()), 1)
+                self.assertEqual((await db.execute(text(
+                    'SELECT count(*) FROM paper_translation_usage WHERE user_id = :user_id'
+                ), {'user_id': target_user})).scalar_one(), 0)
+                self.assertEqual((await db.execute(text(
+                    'SELECT count(*) FROM paper_translation_usage WHERE user_id = :user_id'
+                ), {'user_id': other_user})).scalar_one(), 1)
                 self.assertIsNotNone(await db.get(UserProfileRow, other_user))
                 self.assertIsNotNone(await db.get(UserSettingsRow, other_user))
                 self.assertIsNotNone(await db.get(AgentSessionRow, other_session_id))
@@ -110,6 +125,7 @@ class AccountDeletionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                         await db.delete(row)
                 for row in (await db.scalars(select(ReadingHistoryRow).where(ReadingHistoryRow.user_id == other_user))).all():
                     await db.delete(row)
+                await db.execute(text('DELETE FROM paper_translation_usage WHERE user_id IN (:target, :other)'), {'target': target_user, 'other': other_user})
 
 
 if __name__ == '__main__':

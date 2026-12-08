@@ -17,3 +17,10 @@ export function isFinalPageVisible(
   const overlap = Math.min(page.bottom, viewport.bottom) - Math.max(page.top, viewport.top);
   return overlap >= Math.min(page.height, viewport.height) * 0.15;
 }
+
+
+/** Expand the mounted page window far enough for an explicit jump target. */
+export function renderedPageCountForTarget(current: number, target: number, numPages: number): number {
+  if (!Number.isInteger(target) || target < 1 || target > numPages) return current;
+  return Math.max(current, target);
+}
