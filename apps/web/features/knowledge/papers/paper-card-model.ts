@@ -26,18 +26,35 @@ export function pickPaperTopics(topics?: PaperTopic[]): PaperTopic[] {
   return [...visible.values()];
 }
 
+/** 按底座顺序合并关键词和学科，去重后最多展示五个。 */
+export function pickPaperTagLabels(...groups: Array<string[] | undefined>): string[] {
+  const labels = new Map<string, string>();
+  for (const group of groups) {
+    for (const value of Array.isArray(group) ? group : []) {
+      const label = typeof value === "string" ? value.trim() : "";
+      const key = label.toLocaleLowerCase();
+      if (!label || labels.has(key)) continue;
+      labels.set(key, label);
+      if (labels.size === 5) return [...labels.values()];
+    }
+  }
+  return [...labels.values()];
+}
+
 export function toPaperCardModel(
   paper: Pick<KnowledgePaperHit, "id" | "year" | "venue" | "authors" | "title" | "abstract" | "topics">
-    & Partial<Pick<KnowledgePaperHit, "imageId">>,
+    & Partial<Pick<KnowledgePaperHit, "imageId" | "keywords" | "subjects">>,
 ): PaperCardModel {
   return {
     id: paper.id,
     date: formatPaperYear(paper.year),
     venue: paper.venue,
     authors: formatPaperAuthors(paper.authors),
+    authorNames: paper.authors,
     title: paper.title,
     abstract: paper.abstract ?? "",
     topics: pickPaperTopics(paper.topics),
+    tags: pickPaperTagLabels(paper.keywords, paper.subjects),
     thumbnailUrl: getPaperThumbnailUrl(paper.imageId),
   };
 }

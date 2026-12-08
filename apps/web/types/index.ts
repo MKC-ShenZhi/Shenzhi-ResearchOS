@@ -10,6 +10,10 @@ export interface PaperCardModel {
   title: string;
   abstract: string;
   topics: PaperTopic[];
+  /** 发现页和检索结果可展示的原始关键词/学科标签；缺少结构化主题时作为可点击搜索标签。 */
+  tags?: string[];
+  /** 原始作者名顺序，用于卡片作者头像数据加载中的回退显示。 */
+  authorNames?: string[];
   /** 由数据适配层提供；为空时由展示组件使用统一 fallback。 */
   thumbnailUrl?: string | null;
 }

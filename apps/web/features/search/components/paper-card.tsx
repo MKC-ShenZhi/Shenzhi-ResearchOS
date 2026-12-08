@@ -86,6 +86,7 @@ export function PaperCard({
       behaviorSource={source}
       articleRef={articleRef}
       deferOffscreen
+      showDiscoveryDetails
       actions={
         <>
           <PaperLikeButton paperId={paper.id} />

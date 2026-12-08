@@ -28,12 +28,16 @@ export interface DiscoveryPaperPageDto {
   total: number;
 }
 
+export type DiscoverySort = "latest" | "popular" | "collectors";
+
 export async function fetchDiscoveryPapers(
   cursor: string | null,
   limit = 12,
+  sort: DiscoverySort = "latest",
 ): Promise<DiscoveryPaperPageDto> {
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor) query.set("cursor", cursor);
+  if (sort !== "latest") query.set("sort", sort);
   return apiJson<DiscoveryPaperPageDto>(`/discovery/papers?${query.toString()}`);
 }
 

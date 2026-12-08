@@ -254,7 +254,7 @@ class KnowledgeBaseClient:
         body = await self._request_json(
             'GET',
             '/api/kg/paper',
-            params={'paperId': paper_id},
+            params={'paperId': paper_id, 'author_format': 'objects'},
             validate=lambda value: isinstance(value.get('paper_id'), str) and bool(value['paper_id'].strip()),
         )
         return cast(UpstreamPaperResponse, body)
