@@ -135,7 +135,7 @@ services:
       - path: env/web.env
         format: raw
     ports:
-      - 127.0.0.1:${WEB_PORT:-3300}:3000
+      - 127.0.0.1:${WEB_PORT:-3000}:3000
     restart: unless-stopped
     depends_on:
       backend: {condition: service_healthy}

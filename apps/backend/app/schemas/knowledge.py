@@ -346,6 +346,7 @@ class PaperDetail(KnowledgeModel):
         validation_alias=AliasChoices('authorDetails', 'author_details'),
         serialization_alias='authorDetails',
     )
+    institutions: list[PaperInstitutionReference] = Field(default_factory=list)
     year: int | None = None
     venue: str | None = None
     doi: str | None = None

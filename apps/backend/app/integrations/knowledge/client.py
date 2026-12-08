@@ -29,7 +29,10 @@ from app.integrations.knowledge.schemas import (
 
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
-SCHOLAR_AVATAR_PATH = re.compile(r'/images/scholars_[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.(?:jpe?g|png|webp)')
+KNOWLEDGE_IMAGE_PATH = re.compile(
+    r'/images/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)',
+    re.IGNORECASE,
+)
 SCHOLAR_AVATAR_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
 SCHOLAR_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -111,7 +114,7 @@ class KnowledgeBaseClient:
         )
 
     async def scholar_avatar(self, path: str) -> tuple[bytes, str]:
-        if not SCHOLAR_AVATAR_PATH.fullmatch(path):
+        if not KNOWLEDGE_IMAGE_PATH.fullmatch(path):
             raise KnowledgeIntegrationError.not_found()
         if not self.base_url:
             raise KnowledgeIntegrationError.not_configured()

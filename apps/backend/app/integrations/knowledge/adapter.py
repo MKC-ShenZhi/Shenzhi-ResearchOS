@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from pydantic import ValidationError
 
-from app.integrations.knowledge.client import KnowledgeBaseClient, SCHOLAR_AVATAR_PATH
+from app.integrations.knowledge.client import KnowledgeBaseClient, KNOWLEDGE_IMAGE_PATH
 from app.schemas.topic import KnowledgeTopicCategory, OpenAlexTopic, OpenAlexTopicListResponse
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.schemas import UpstreamSearchPayload
@@ -177,18 +177,18 @@ def _paper_author_details(value: Any) -> list[PaperAuthorReference]:
                     institution.get('path', institution.get('avatar_path'))
                 )
                 if institution_path and not (
-                    SCHOLAR_AVATAR_PATH.fullmatch(institution_path)
+                    KNOWLEDGE_IMAGE_PATH.fullmatch(institution_path)
                     or institution_path.startswith('https://')
                 ):
                     institution_path = None
-                elif institution_path and SCHOLAR_AVATAR_PATH.fullmatch(institution_path):
+                elif institution_path and KNOWLEDGE_IMAGE_PATH.fullmatch(institution_path):
                     institution_path = f'/api/v1/knowledge/scholar-avatar?path={quote(institution_path, safe="")}'
                 institutions.append(PaperInstitutionReference(
                     name=institution_name,
                     id=_optional_string(institution.get('id')),
                     path=institution_path,
                 ))
-        if avatar and SCHOLAR_AVATAR_PATH.fullmatch(avatar):
+        if avatar and KNOWLEDGE_IMAGE_PATH.fullmatch(avatar):
             avatar = f'/api/v1/knowledge/scholar-avatar?path={quote(avatar, safe="")}'
         elif avatar and not avatar.startswith('https://'):
             avatar = None
@@ -199,6 +199,32 @@ def _paper_author_details(value: Any) -> list[PaperAuthorReference]:
             institutions=institutions,
         ))
     return authors
+
+
+def _paper_institutions(value: Any) -> list[PaperInstitutionReference]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise KnowledgeIntegrationError.contract_violation()
+
+    institutions: list[PaperInstitutionReference] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise KnowledgeIntegrationError.contract_violation()
+        name = _optional_string(item.get('name'))
+        if not name:
+            raise KnowledgeIntegrationError.contract_violation()
+        path = _optional_string(item.get('path'))
+        if path and KNOWLEDGE_IMAGE_PATH.fullmatch(path):
+            path = f'/api/v1/knowledge/scholar-avatar?path={quote(path, safe="")}'
+        elif path and not path.startswith('https://'):
+            path = None
+        institutions.append(PaperInstitutionReference(
+            name=name,
+            id=_optional_string(item.get('id')),
+            path=path,
+        ))
+    return institutions
 
 
 def _optional_int(value: Any) -> int | None:
@@ -430,7 +456,7 @@ def map_scholar_profile(item: dict[str, Any]) -> ScholarProfile:
     for key in ('name_zh', 'name_en', 'bio_zh', 'bio_en', 'updated_at'):
         values[key] = _optional_string(item.get(key))
     avatar = _optional_string(item.get('avatar_path'))
-    if avatar and SCHOLAR_AVATAR_PATH.fullmatch(avatar):
+    if avatar and KNOWLEDGE_IMAGE_PATH.fullmatch(avatar):
         avatar = f'/api/v1/knowledge/scholar-avatar?path={quote(avatar, safe="")}'
     elif not avatar or not avatar.startswith('https://'):
         avatar = None
@@ -489,6 +515,7 @@ def map_paper_detail(
         abstract=_optional_string(item.get('abstract')),
         authors=author_names,
         author_details=author_details,
+        institutions=_paper_institutions(item.get('institutions')),
         year=_optional_int(item.get('year')),
         venue=_first_optional_string(item, 'venue', 'conference'),
         doi=_optional_string(item.get('doi')),

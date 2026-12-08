@@ -222,6 +222,8 @@ export interface KnowledgePaperDetail {
   authorDetails?: KnowledgePaperAuthor[] | null;
   /** Snake-case payloads can still arrive from legacy upstream responses. */
   author_details?: KnowledgePaperAuthor[] | null;
+  /** Paper level affiliations returned by the Knowledge Base paper detail API. */
+  institutions?: KnowledgePaperInstitution[] | null;
   year: number | null;
   venue: string | null;
 
