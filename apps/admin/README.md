@@ -94,7 +94,7 @@ Cookie 为 HttpOnly、SameSite=Strict，Path 限制 `/api/v1/admin-console`，HT
 
 ## 正式套餐与 Admin 操作
 
-套餐固定为 Basic/basic（200000）、Pro/pro（1000000）、Research/research（3000000）Token/上海自然日。Basic 永久免费，Pro/Research 使用集中 Billing Catalog 的测试价格。计量输入＋输出；仅 Research 包含 deep-research。模型与通用工具/技能权限保持原配置，来自同一受控 Worker 能力导出。邮箱／OAuth 新用户通过注册通知幂等初始化已发布的永久 Basic；发布或 Backend 暂不可用时不阻止注册，可通过历史初始化补齐。
+套餐固定为 Basic/basic（2000000）、Pro/pro（5000000）、Research/research（10000000）Token/上海自然日。Basic 永久免费，Pro/Research 使用集中 Billing Catalog 的测试价格。计量输入＋输出；仅 Research 包含 deep-research。模型与通用工具/技能权限保持原配置，来自同一受控 Worker 能力导出。邮箱／OAuth 新用户通过注册通知幂等初始化已发布的永久 Basic；发布或 Backend 暂不可用时不阻止注册，可通过历史初始化补齐。
 
 先在 Backend 执行迁移（先备份，使用本地服务环境）：
 
