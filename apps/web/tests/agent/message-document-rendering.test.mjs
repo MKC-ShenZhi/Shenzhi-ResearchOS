@@ -21,6 +21,12 @@ const { storedTurns } = compiled("features/agent-chat/session-state.js");
 const { streamAgentRun, getAgentSession } = compiled("clients/backend/agent.js");
 const { messageEvents, mockSse } = compiled("tests/agent/message-fixtures.js");
 
+let renderedMode;
+const observedStreamdown = { ...streamdown, Streamdown: (props) => {
+  renderedMode = props.mode;
+  return React.createElement(streamdown.Streamdown, props);
+} };
+
 // Load the actual two TSX renderers with existing TypeScript tooling. Only leaf
 // cards and interactive reference panels are replaced, preserving their inputs.
 const overrides = new Map([
@@ -43,7 +49,7 @@ function loadSource(filename) {
   cache.set(filename, loaded);
   const sourceRequire = (specifier) => {
     if (specifier.endsWith(".css")) return {};
-    if (specifier === "streamdown") return streamdown;
+    if (specifier === "streamdown") return observedStreamdown;
     if (!specifier.startsWith(".") && !specifier.startsWith("@/")) return require(specifier);
     const base = specifier.startsWith("@/") ? resolve(web, specifier.slice(2)) : resolve(dirname(filename), specifier);
     const target = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((path) => existsSync(path));
@@ -90,7 +96,11 @@ test("fragmented existing Mock SSE continues Markdown after each Card and histor
     await streamAgentRun({ prompt: "q" }, {
       onMessageEvent(event) {
         state = applyMessageEvent(state, event);
-        if (state.message) snapshots.push(render(state.message, state));
+        if (state.message) {
+          snapshots.push(render(state.message, state));
+          assert.equal(renderedMode, state.message.status === "running" ? "streaming" : "static",
+            `${event.event} must not finish rendering before the message ends`);
+        }
       },
       onMeta() {}, onDelta() {}, onToolCall() {}, onToolEnd() {}, onResult() {},
     });
