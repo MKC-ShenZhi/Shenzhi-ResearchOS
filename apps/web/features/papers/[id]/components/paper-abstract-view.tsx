@@ -49,7 +49,7 @@ export function PaperAbstractView({
     >
       <header>
         {((paper.venue || paper.year) || paper.institutions?.length) && (
-          <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
             {(paper.venue || paper.year) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {paper.venue && <Badge className="px-2.5 py-1">{paper.venue}</Badge>}
@@ -62,7 +62,7 @@ export function PaperAbstractView({
         <h1 className="text-[1.65rem] font-semibold leading-[1.2] tracking-[-0.025em] text-ink text-balance sm:text-3xl lg:text-[2.125rem] lg:leading-[1.22]">
           <LatexRenderer content={paper.title} inline />
         </h1>
-        <div className="mt-3"><PaperAuthors authors={paper.authorDetails?.length ? paper.authorDetails : paper.author_details?.length ? paper.author_details : paper.authors} /></div>
+        <div className="mt-3"><PaperAuthors authors={paper.authorDetails?.length ? paper.authorDetails : paper.author_details?.length ? paper.author_details : paper.authors} collapsedCount={8} /></div>
         {(actions || stats.length > 0 || (onOpenPaper && paper.pdfUrl)) && (
           <div className="mt-5 flex flex-wrap items-center gap-2">
             {onOpenPaper && paper.pdfUrl && (

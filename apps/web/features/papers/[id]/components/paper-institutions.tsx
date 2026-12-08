@@ -10,20 +10,20 @@ export function PaperInstitutions({ institutions }: { institutions?: KnowledgePa
   if (!institutions?.length) return null;
 
   return (
-    <ul aria-label="论文署名机构" className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+    <ul aria-label="论文署名机构" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
       {institutions.map((institution, index) => {
         const key = `${institution.id ?? institution.name}:${index}`;
         const image = scholarAvatarSource(institution.path, failedImages[key] ?? null);
         const tone = index % 2 === 0 ? "text-violet-600" : "text-blue-700";
         return (
-          <li key={key} className="inline-flex min-w-0 max-w-full items-center gap-2.5 text-sm text-ink-2">
-            <span aria-hidden="true" className={`relative inline-flex size-9 shrink-0 items-center justify-center overflow-hidden bg-primary-soft/60 text-xs font-semibold tracking-wide ${tone}`}>
+          <li key={key} aria-label={institution.name} className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-ink-2">
+            <span aria-hidden="true" className={`relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden bg-primary-soft/60 text-[10px] font-semibold tracking-wide ${tone}`}>
               {image ? (
                 <Image
                   src={image}
                   alt=""
                   fill
-                  sizes="36px"
+                  sizes="28px"
                   unoptimized
                   className="object-contain p-1 [clip-path:polygon(50%_2%,94%_14%,92%_52%,80%_76%,50%_98%,20%_76%,8%_52%,6%_14%)]"
                   onError={() => setFailedImages((current) => ({ ...current, [key]: image }))}
@@ -36,7 +36,7 @@ export function PaperInstitutions({ institutions }: { institutions?: KnowledgePa
                 <path d="M18 6.5c-3.5 2.1-7.2 3.3-10.3 3.7v9.1c0 6.3 3.7 10.8 10.3 13.9 6.6-3.1 10.3-7.6 10.3-13.9v-9.1C25.2 9.8 21.5 8.6 18 6.5Z" stroke="currentColor" strokeOpacity=".32" strokeWidth=".8" strokeLinejoin="round" />
               </svg>
             </span>
-            <span className="break-words">{institution.name}</span>
+            <span title={institution.name} className="max-w-[7.5rem] truncate">{institution.name}</span>
           </li>
         );
       })}
