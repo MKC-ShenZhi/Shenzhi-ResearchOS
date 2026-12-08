@@ -1,7 +1,9 @@
 # V1 模块边界
 
 - `apps/web/app`：URL 和薄页面入口。保留 `/agents`、`/agents/deep-research`、`/agents/auto-research`、`/agents/deep-search`。
-- `features/agent-chat`：深知 AI 主对话（`/agents`），经 `clients/backend/agent.ts` 调用 FastAPI Agent 产品 API（`/api/v2/agent/*`）；产品 SSE 契约保留，无状态论文详情助手的独立 Task JSON 入口为 `/api/v2/agent/submissions`。论文详情助手（`features/papers/[id]`）同样走 Agent Runtime。论文助手的错误气泡与 Markdown 渲染在 `features/papers/[id]/components`，公共 Composer 及其兜底配置在 `components/common/composer`，匿名数据认领在 `components/auth`。`features/deep-research`、`features/auto-research`：各自业务。旧 deep-search 是静态搜索结果原型，归 `features/search`。
+- `features/agent-chat`：深知 AI 主对话（`/agents`），经 `clients/backend/agent.ts` 调用 FastAPI Agent 产品 API（`/api/v2/agent/*`）；产品 SSE 契约保留。论文详情助手（`features/papers/[id]`）的问题与导读仍使用 Agent Runtime；选段与摘要翻译由 `use-paper-translation.ts` 经 `clients/backend/paper-translation.ts` 调用独立的 FastAPI `/api/v1/papers/{paper_id}/translation`，由 Backend 按 `PAPER_TRANSLATION_PROVIDER` 选择百度、有道或 Microsoft Translator 适配器。无状态论文助手的独立 Task JSON 入口为 `/api/v2/agent/submissions`。论文助手的错误气泡与 Markdown 渲染在 `features/papers/[id]/components`，公共 Composer 及其兜底配置在 `components/common/composer`，匿名数据认领在 `components/auth`。`features/deep-research`、`features/auto-research`：各自业务。旧 deep-search 是静态搜索结果原型，归 `features/search``。
+
+论文翻译的执行时限、供应商 QPS 与排队上限由 Backend 环境变量控制；跨实例配额与供应商尝试/成功字符写入 Backend PostgreSQL。账号删除会同步清理用量记录，周期维护按配额保留窗口清除过期行。完整设置和计费边界见 [论文翻译服务](paper-translation.md)。
 - `clients/backend`：HTTP、SSE 和 Next BFF 转发；不在 `lib/api` / `services/backend` 保留重复实现。
 - `components/common`：跨 Feature 布局/图谱/静态引用；`components/ui`：基础组件。
 - `apps/backend/app/api`：校验、身份边界与响应；`schemas`：输入约束；`services`：实际业务；`core`：配置/身份/错误；`main.py`：应用、路由、生命周期。

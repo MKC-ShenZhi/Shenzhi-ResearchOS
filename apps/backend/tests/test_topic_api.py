@@ -32,6 +32,10 @@ TOPIC = {
     'nameZh': '自然语言处理模型与表示', 'descriptionZh': '主题介绍',
     'paperCount': 12379, 'enabled': True, 'imagePath': '/images/topics/default.png',
 }
+CURATED = {
+    **TOPIC, 'id': 'topic:example', 'taxonomy': 'curated', 'occurrenceId': 'a',
+    'matchingEnabled': False, 'paperCount': 0, 'children': [],
+}
 TREE = [{
     'id': 'openalex:domain:3', 'level': 'domain', 'enabled': True,
     'children': [{
@@ -65,6 +69,7 @@ class TopicApiTests(unittest.IsolatedAsyncioTestCase):
 
         app.dependency_overrides[require_bff] = allow_bff
         self.tree = copy.deepcopy(TREE)
+        self.curated = [CURATED, {**CURATED, "occurrenceId": "b"}]
         self.requests = []
         self.failure = None
         adapter = KnowledgeAdapter(KnowledgeBaseClient(
@@ -90,7 +95,14 @@ class TopicApiTests(unittest.IsolatedAsyncioTestCase):
         if self.failure:
             return httpx.Response(self.failure, json={})
         if request.url.path == '/api/v1/topics/tree':
+            if request.url.params.get('taxonomy') == 'curated':
+                self.assertEqual(request.url.params['enabled'], 'true')
+                return httpx.Response(200, json={'tree': self.curated})
             return httpx.Response(200, json={'tree': self.tree})
+        if request.url.path == '/api/v1/topics/topic:example':
+            return httpx.Response(200, json=CURATED)
+        if request.url.path == '/api/v1/topics/topic:example/papers':
+            return httpx.Response(200, json={'items': [], 'limit': 10, 'offset': 0, 'total': 0})
         if request.url.path == f'/api/v1/topics/{TOPIC_ID}':
             return httpx.Response(200, json=TOPIC)
         if request.url.path == f'/api/v1/topics/{TOPIC_ID}/papers':
@@ -105,6 +117,28 @@ class TopicApiTests(unittest.IsolatedAsyncioTestCase):
                 'total': 12379, 'limit': limit, 'offset': offset,
             })
         return httpx.Response(404, json={})
+
+    async def test_curated_paths_share_identity_and_keep_separate_directory(self):
+        base = '/api/v1/knowledge'
+        tree = await self.client.get(f'{base}/curated-topics/tree')
+        self.assertEqual(tree.json()['data']['tree'], self.curated)
+        path = f'{base}/topics/topic%3Aexample'
+        detail = (await self.client.get(path)).json()['data']
+        self.assertEqual(detail['taxonomy'], 'curated')
+        self.assertIs(detail['matchingEnabled'], False)
+        papers = await self.client.get(f'{path}/papers?limit=10')
+        self.assertEqual(papers.json()['data']['results'], [])
+        self.assertEqual((await self.client.get(f'{base}/topics/topic%3Amissing')).status_code, 404)
+        with patch('app.services.library.topic_follows.session_scope') as scope:
+            scope.return_value.__aenter__.return_value.scalar.side_effect = [None, 1]
+            self.assertEqual(await TopicFollowService(self.registry).follow('user', CURATED['id']), 1)
+        self.assertEqual((await self.client.get(f'{base}/topics')).json()['data']['total'], 2)
+        self.assertEqual(sum(url.path.endswith('/tree') for url in self.requests), 2)
+
+    async def test_duplicate_curated_location_is_rejected(self):
+        self.curated = [CURATED, CURATED]
+        response = await self.client.get('/api/v1/knowledge/curated-topics/tree')
+        self.assertEqual(response.status_code, 502)
 
     async def test_directory_uses_default_tree_filters_leaves_and_shares_cache(self):
         path = '/api/v1/knowledge/topics'

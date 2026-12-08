@@ -14,7 +14,7 @@ from urllib.parse import quote
 from pydantic import ValidationError
 
 from app.integrations.knowledge.client import KnowledgeBaseClient, SCHOLAR_AVATAR_PATH
-from app.schemas.topic import KnowledgeTopicCategory, OpenAlexTopic, OpenAlexTopicListResponse
+from app.schemas.topic import CuratedTopic, KnowledgeTopicCategory, OpenAlexTopic, OpenAlexTopicListResponse
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.schemas import UpstreamSearchPayload
 from app.schemas.knowledge import (
@@ -34,6 +34,8 @@ from app.schemas.knowledge import (
     KnowledgeSearchRequest,
     KnowledgeSearchResponse,
     KnowledgeSubjectSearchResponse,
+    PaperAuthorReference,
+    PaperInstitutionReference,
     PaperDetail,
     PaperAuthorProfile,
     PaperInstitution,
@@ -134,6 +136,71 @@ def _string_list(value: Any) -> list[str]:
         if item:
             result.append(item)
     return result
+
+
+def _paper_author_details(value: Any) -> list[PaperAuthorReference]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        raise KnowledgeIntegrationError.contract_violation()
+
+    authors: list[PaperAuthorReference] = []
+    for entry in value:
+        if isinstance(entry, str):
+            name = entry.strip()
+            if name:
+                authors.append(PaperAuthorReference(name=name))
+            continue
+        if not isinstance(entry, dict):
+            raise KnowledgeIntegrationError.contract_violation()
+        name = _optional_string(entry.get('name'))
+        if not name:
+            raise KnowledgeIntegrationError.contract_violation()
+        scholar_id = _optional_string(entry.get('scholar_id', entry.get('scholarId')))
+        avatar = _optional_string(entry.get('avatar_path', entry.get('avatarPath')))
+        raw_institutions = entry.get('institutions', entry.get('affiliations'))
+        if raw_institutions is None:
+            institutions = []
+        elif not isinstance(raw_institutions, list):
+            raise KnowledgeIntegrationError.contract_violation()
+        else:
+            institutions = []
+            for institution in raw_institutions:
+                if not isinstance(institution, dict):
+                    raise KnowledgeIntegrationError.contract_violation()
+                institution_name = _optional_string(
+                    institution.get('name', institution.get('institution'))
+                )
+                if not institution_name:
+                    raise KnowledgeIntegrationError.contract_violation()
+                institution_path = _optional_string(
+                    institution.get('path', institution.get('avatar_path'))
+                )
+                if institution_path and not (
+                    SCHOLAR_AVATAR_PATH.fullmatch(institution_path)
+                    or institution_path.startswith('https://')
+                ):
+                    institution_path = None
+                elif institution_path and SCHOLAR_AVATAR_PATH.fullmatch(institution_path):
+                    institution_path = f'/api/v1/knowledge/scholar-avatar?path={quote(institution_path, safe="")}'
+                institutions.append(PaperInstitutionReference(
+                    name=institution_name,
+                    id=_optional_string(institution.get('id')),
+                    path=institution_path,
+                ))
+        if avatar and SCHOLAR_AVATAR_PATH.fullmatch(avatar):
+            avatar = f'/api/v1/knowledge/scholar-avatar?path={quote(avatar, safe="")}'
+        elif avatar and not avatar.startswith('https://'):
+            avatar = None
+        authors.append(PaperAuthorReference(
+            name=name,
+            scholar_id=scholar_id,
+            avatar_path=avatar,
+            institutions=institutions,
+        ))
+    return authors
 
 
 def _optional_int(value: Any) -> int | None:
@@ -405,12 +472,26 @@ def map_paper_detail(
         raise KnowledgeIntegrationError.contract_violation()
     paper_id = _required_string(item, 'paper_id')
     title = _required_string(item, 'title')
-    authors, author_profiles = _paper_author_data(item.get('authors'))
+    raw_authors = item.get('authors')
+    raw_author_details = item.get('author_details', item.get('authorDetails'))
+    author_details = _paper_author_details(
+        raw_author_details if raw_author_details is not None else raw_authors
+    )
+    author_names = (
+        _string_list(raw_authors)
+        if raw_authors is None or isinstance(raw_authors, (str, list))
+        and (isinstance(raw_authors, str) or all(isinstance(value, str) for value in raw_authors))
+        else []
+    )
+    if not author_names and author_details:
+        author_names = [author.name for author in author_details]
+    _, author_profiles = _paper_author_data(raw_authors)
     return _contract_model(lambda: PaperDetail(
         id=paper_id,
         title=title,
         abstract=_optional_string(item.get('abstract')),
-        authors=authors,
+        authors=author_names,
+        author_details=author_details,
         author_profiles=author_profiles,
         institutions=_paper_institutions(item.get('institutions')),
         year=_optional_int(item.get('year')),
@@ -1019,6 +1100,26 @@ class KnowledgeAdapter:
             raise KnowledgeIntegrationError.contract_violation()
         return detail
 
+    async def curated_catalog(self):
+        roots = await self.client.curated_tree()
+        positions: set[str] = set()
+        topics: dict[str, OpenAlexTopic] = {}
+        pending = [(node, '', '') for node in roots]
+        while pending:
+            node, parent, label = pending.pop()
+            if not isinstance(node, dict) or not isinstance(node.get('children', []), list):
+                raise KnowledgeIntegrationError.contract_violation()
+            key = _required_string(node, 'occurrenceId')
+            identifier = _required_string(node, 'id')
+            if key in positions or node.get('enabled') is not True or node.get('taxonomy') != 'curated':
+                raise KnowledgeIntegrationError.contract_violation()
+            positions.add(key)
+            name = _first_optional_string(node, 'nameZh', 'nameEn') or identifier
+            if node.get('level') == 'topic' and identifier not in topics:
+                topics[identifier] = _map_topic(node, parent or identifier, label or name)
+            pending.extend((child, identifier, name) for child in node.get('children', []))
+        return roots, topics
+
     async def topic_catalog(self) -> OpenAlexTopicListResponse:
         tree = await self.client.topic_tree()
         items: list[OpenAlexTopic] = []
@@ -1054,7 +1155,14 @@ class KnowledgeAdapter:
             raise KnowledgeIntegrationError.contract_violation()
         if node.get('enabled') is not True:
             raise KnowledgeIntegrationError.not_found()
-        return _map_topic(node, catalog_topic.category, catalog_topic.category_name)
+        mapped = _map_topic(node, catalog_topic.category, catalog_topic.category_name)
+        if not is_openalex_topic_id(catalog_topic.id):
+            if node.get('taxonomy') != 'curated':
+                raise KnowledgeIntegrationError.contract_violation()
+            return _contract_model(lambda: CuratedTopic(
+                **mapped.model_dump(), matching_enabled=node.get('matchingEnabled'),
+            ))
+        return mapped
 
     async def topic_papers(self, topic_id: str, *, limit: int, offset: int) -> PaperBrowseResponse:
         body = await self.client.topic_papers(topic_id, limit=limit, offset=offset)

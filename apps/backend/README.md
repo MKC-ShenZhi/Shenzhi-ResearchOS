@@ -78,7 +78,8 @@ Integration 内部职责保持分离：`client.py` 负责上游 HTTP transport�
 字符串。不接知识底座认证/收藏接口，也不在 ShenZhi 侧修复上游数据和检索能力。
 
 检索、详情、图谱 Contract v0 的核心字段为：Search `results[].id/title/abstract/authors/year/venue/keywords/subjects/score/rank`；
-Detail `id/title/abstract/authors/year/venue/doi/pdfUrl/keywords/subjects/citationCount/referenceCount`；
+Detail `id/title/abstract/authors/authorDetails/year/venue/doi/pdfUrl/keywords/subjects/citationCount/referenceCount`；
+`authors` 保持兼容的姓名数组；`authorDetails` 按署名顺序提供 `name/scholarId/avatarPath`，缺少身份或头像时为 `null`，头像通过 Backend 受控代理返回。
 Graph `rootId/nodes/edges`，边使用 `sourceId/targetId/relation`。空字符串归一化为 `null`，
 未知引用数保持 `null`，节点和关系类型为开放字符串。错误响应包含
 `code/message/retryable/requestId`。Search 请求只使用 `query/topK/yearFrom/yearTo/venue/author/keyword/subject`；

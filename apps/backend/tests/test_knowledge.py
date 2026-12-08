@@ -161,11 +161,50 @@ class KnowledgeMappingTests(unittest.TestCase):
         self.assertEqual(detail.keywords, [])
         self.assertEqual(detail.subjects, [])
 
+    def test_paper_detail_preserves_author_institution_objects(self):
+        upstream = copy.deepcopy(DETAIL_RESPONSE)
+        upstream['authors'] = [{
+            'name': 'Ada Lovelace',
+            'scholar_id': 'openalex:A123',
+            'avatar_path': None,
+            'institutions': [{
+                'name': 'Example University',
+                'id': 'org-example',
+                'path': None,
+            }],
+        }]
+        detail = map_paper_detail(upstream)
+        public = detail.model_dump(by_alias=True)
+        self.assertEqual(public['authors'], ['Ada Lovelace'])
+        self.assertEqual(public['authorProfiles'][0]['name'], 'Ada Lovelace')
+        self.assertEqual(public['authorProfiles'][0]['scholarId'], 'openalex:A123')
+        self.assertEqual(public['authorDetails'][0]['name'], 'Ada Lovelace')
+        self.assertEqual(public['authorDetails'][0]['scholarId'], 'openalex:A123')
+        self.assertEqual(public['authorDetails'][0]['institutions'], [{
+            'name': 'Example University', 'id': 'org-example', 'path': None,
+        }])
+
         empty_counts = copy.deepcopy(DETAIL_RESPONSE)
         empty_counts.update({'citationCount': '', 'referenceCount': ' '})
         normalized = map_paper_detail(empty_counts, retrieved_at=self.retrieved_at)
         self.assertIsNone(normalized.citation_count)
         self.assertIsNone(normalized.reference_count)
+
+    def test_paper_detail_keeps_card_metadata_and_explicit_author_details(self):
+        upstream = copy.deepcopy(DETAIL_RESPONSE)
+        upstream.update({
+            'authors': [{'name': 'Ada Lovelace', 'scholar_id': 'openalex:A123'}],
+            'author_details': [{
+                'name': 'Ada Lovelace', 'scholar_id': 'openalex:A123',
+                'institutions': [{'name': 'Example University'}],
+            }],
+            'institutions': [{'id': 'org-example', 'name': 'Example University'}],
+        })
+        public = map_paper_detail(upstream).model_dump(by_alias=True)
+        self.assertEqual(public['authors'], ['Ada Lovelace'])
+        self.assertEqual(public['authorProfiles'][0]['scholarId'], 'openalex:A123')
+        self.assertEqual(public['authorDetails'][0]['institutions'][0]['name'], 'Example University')
+        self.assertEqual(public['institutions'][0]['id'], 'org-example')
 
     def test_numeric_strings_normalize_without_fabricating_zeroes(self):
         search_item = copy.deepcopy(SEARCH_RESPONSE['results'][0])

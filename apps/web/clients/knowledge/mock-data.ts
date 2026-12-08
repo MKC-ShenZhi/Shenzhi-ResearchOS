@@ -357,6 +357,7 @@ export function mockPaperDetail(id: string): KnowledgePaperDetail | null {
     title: paper.title,
     abstract: paper.abstract,
     authors: paper.authors,
+    authorDetails: paper.authors.map((name) => ({ name, scholarId: null, avatarPath: null, institutions: [] })),
     year: paper.year,
     venue: paper.venue,
     doi: paper.doi,

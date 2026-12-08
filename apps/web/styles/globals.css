@@ -996,7 +996,29 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
 }
 
 .paper-detail-layout {
-  --assistant-width: 42%;
+  --assistant-width: 30%;
+}
+
+.paper-detail-layout[data-focus-reading="true"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.paper-detail-layout[data-focus-reading="true"] > .paper-reader-panel {
+  display: flex;
+  min-width: 0;
+}
+
+.paper-detail-layout[data-focus-reading="true"] > .paper-assistant-panel,
+.paper-detail-layout[data-focus-reading="true"] > .paper-layout-resizer,
+.paper-detail-layout[data-focus-reading="true"] > :last-child {
+  display: none;
+}
+
+.paper-tool-tabs > [role="tab"] {
+  min-width: 0;
+  padding-inline: 0.25rem;
+  white-space: nowrap;
 }
 
 .app-workspace-height {
@@ -1004,6 +1026,14 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
 }
 
 @media (max-width: 63.999rem) {
+  .paper-reading-workspace[data-focus-reading="true"] > [role="group"][aria-label="阅读工作区"] {
+    display: none;
+  }
+
+  .paper-detail-layout[data-focus-reading="true"] > .paper-assistant-panel {
+    display: none;
+  }
+
   .paper-detail-layout[data-mobile-panel="reader"] > .paper-assistant-panel,
   .paper-detail-layout[data-mobile-panel="assistant"] > .paper-reader-panel {
     display: none;
@@ -1023,12 +1053,16 @@ html:is([data-theme="gpt"], [data-theme="warm-teal"]) :where(.bg-violet-100.text
     grid-template-columns:
       minmax(420px, 1fr)
       12px
-      minmax(360px, min(var(--assistant-width), calc(100% - 432px)));
+      minmax(320px, min(var(--assistant-width), calc(100% - 432px)));
     transition: grid-template-columns 260ms ease;
   }
 
   .paper-detail-layout[data-assistant-collapsed="true"] {
     grid-template-columns: minmax(0, 1fr) 3.875rem;
+  }
+
+  .paper-detail-layout[data-focus-reading="true"][data-assistant-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .paper-detail-layout[data-resizing="true"] {
