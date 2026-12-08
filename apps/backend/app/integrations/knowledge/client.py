@@ -187,6 +187,14 @@ class KnowledgeBaseClient:
         )
         return cast(UpstreamScholarResponse, body)
 
+    async def curated_tree(self) -> list[dict[str, Any]]:
+        body = await self._request_json(
+            'GET', '/api/v1/topics/tree',
+            params={'taxonomy': 'curated', 'enabled': 'true'},
+            validate=lambda value: isinstance(value.get('tree'), list),
+        )
+        return body['tree']
+
     async def topic_tree(self) -> list[dict[str, Any]]:
         body = await self._request_json(
             'GET', '/api/v1/topics/tree',
@@ -249,7 +257,7 @@ class KnowledgeBaseClient:
         body = await self._request_json(
             'GET',
             '/api/kg/paper',
-            params={'paperId': paper_id},
+            params={'paperId': paper_id, 'author_format': 'objects'},
             validate=lambda value: isinstance(value.get('paper_id'), str) and bool(value['paper_id'].strip()),
         )
         return cast(UpstreamPaperResponse, body)

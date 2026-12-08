@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { ArrowRight, Network } from "lucide-react";
-import type { KnowledgePaperHit } from "@/clients/knowledge";
 import { useAuth } from "@/components/auth/auth-provider";
 import { recordPaperBehavior } from "@/clients/backend/behavior";
 import { Button } from "@/components/ui/button";
@@ -23,7 +22,7 @@ export function KnowledgeResultCard({
   lastViewedAt,
   onNavigate,
 }: {
-  hit: KnowledgePaperHit;
+  hit: Parameters<typeof toPaperCardModel>[0];
   index: number;
   returnTo: string;
   queryId?: string;
@@ -48,6 +47,7 @@ export function KnowledgeResultCard({
       detailHref={detailHref}
       onNavigate={trackSearchClick}
       behaviorSource="search"
+      showDiscoveryDetails
       actions={historyMode ? (
         <time dateTime={lastViewedAt} className="text-xs text-faint">
           上次浏览：{lastViewedAt ? formatLastViewedAt(lastViewedAt) : "未知"}

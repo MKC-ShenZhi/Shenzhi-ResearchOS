@@ -315,6 +315,18 @@ class ScholarDetail(KnowledgeModel):
     provenance: Provenance
 
 
+class PaperAuthorProfile(KnowledgeModel):
+    name: str
+    scholar_id: str | None = Field(default=None, serialization_alias='scholarId')
+    avatar_path: str | None = Field(default=None, serialization_alias='avatarPath')
+
+
+class PaperInstitution(KnowledgeModel):
+    id: str
+    name: str
+    path: str | None = None
+
+
 class PaperInstitutionReference(KnowledgeModel):
     name: str
     id: str | None = None
@@ -341,12 +353,13 @@ class PaperDetail(KnowledgeModel):
     title: str
     abstract: str | None = None
     authors: list[str] = Field(default_factory=list)
+    author_profiles: list[PaperAuthorProfile] = Field(default_factory=list, serialization_alias='authorProfiles')
+    institutions: list[PaperInstitution] = Field(default_factory=list)
     author_details: list[PaperAuthorReference] = Field(
         default_factory=list,
         validation_alias=AliasChoices('authorDetails', 'author_details'),
         serialization_alias='authorDetails',
     )
-    institutions: list[PaperInstitutionReference] = Field(default_factory=list)
     year: int | None = None
     venue: str | None = None
     doi: str | None = None

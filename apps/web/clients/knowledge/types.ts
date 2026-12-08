@@ -70,6 +70,8 @@ export interface KnowledgePaperBrowseResponse {
 
 /** 主题广场卡片；imagePath 使用前端可直接访问的 public 路径。 */
 export interface KnowledgeTopic {
+  taxonomy?: string;
+  matchingEnabled?: boolean | null;
   id: string;
   imagePath: string | null;
   nameZh: string;
@@ -199,6 +201,12 @@ export interface KnowledgePaperHit {
 }
 
 /** 论文详情 */
+export interface KnowledgePaperAuthorProfile {
+  name: string;
+  scholarId: string | null;
+  avatarPath: string | null;
+}
+
 export interface KnowledgePaperAuthor {
   name: string;
   scholarId: string | null;
@@ -218,12 +226,12 @@ export interface KnowledgePaperDetail {
   abstract: string | null;
   /** Compatible author-name list. */
   authors: string[];
+  authorProfiles?: KnowledgePaperAuthorProfile[];
+  institutions?: KnowledgePaperInstitution[];
   /** Author identity, avatar and affiliation supplied by the detail endpoint. */
   authorDetails?: KnowledgePaperAuthor[] | null;
   /** Snake-case payloads can still arrive from legacy upstream responses. */
   author_details?: KnowledgePaperAuthor[] | null;
-  /** Paper level affiliations returned by the Knowledge Base paper detail API. */
-  institutions?: KnowledgePaperInstitution[] | null;
   year: number | null;
   venue: string | null;
 
