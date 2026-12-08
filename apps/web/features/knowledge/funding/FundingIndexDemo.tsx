@@ -1,15 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ChevronRight, PanelLeftClose, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
 import { ProjectCard } from "../nsfc-projects/ProjectCard";
 import snapshot from "./preview-sources.json";
 
-const base = "/knowledge/funding/index-preview";
-const layouts = { tree: "侧栏树", steps: "逐级选项", drawer: "筛选面板" };
-type Layout = keyof typeof layouts;
 type Card = {
   title: string; path: string[]; award?: string; year?: number; institution?: string; startDate?: string;
   summary?: string; principalInvestigators?: string[]; status?: string; paperCount?: number;
@@ -30,7 +26,7 @@ const begins = (path: string[], prefix: string[]) => prefix.every((value, index)
 const activeStyle = "bg-primary-soft font-semibold text-primary";
 const quietStyle = "text-ink-2 hover:bg-primary-soft";
 
-export function FundingIndexDemo({ layout }: { layout: Layout }) {
+export function FundingIndexDemo() {
   const params = useSearchParams();
   const source = sources.find(item => item.source === params.get("source")) ?? sources[0];
   const paths = source.paths ?? source.cards.map(card => card.path);
@@ -43,8 +39,7 @@ export function FundingIndexDemo({ layout }: { layout: Layout }) {
   const years = [...new Set([...scopedCards.flatMap(card => card.startDate ? [card.startDate.slice(0, 4)] : []), ...(startYear ? [startYear] : [])])].sort().reverse();
   const statuses = [...new Set([...scopedCards.flatMap(card => card.status ? [card.status] : []), ...(status ? [status] : [])])];
   const hasProjectFilters = years.length > 0 || statuses.length > 0;
-  const [panelOpen, setPanelOpen] = useState(layout !== "drawer" && params.get("sidebar") !== "closed");
-  const drawer = useRef<HTMLDialogElement>(null);
+  const panelOpen = params.get("sidebar") !== "closed";
   const term = query.trim().toLocaleLowerCase();
 
   function selectionParams(nextSource: Source, path: string[], keyword = query, open = panelOpen, year = startYear, projectStatus = status) {
@@ -55,7 +50,7 @@ export function FundingIndexDemo({ layout }: { layout: Layout }) {
       if (year) next.set("startYear", year);
       if (projectStatus) next.set("status", projectStatus);
     }
-    if (!open && layout !== "drawer") next.set("sidebar", "closed");
+    if (!open) next.set("sidebar", "closed");
     return next;
   }
 
@@ -83,47 +78,8 @@ export function FundingIndexDemo({ layout }: { layout: Layout }) {
   const children = (path: string[]) => [...new Set(paths.filter(item => begins(item, path))
     .map(item => item[path.length]).filter(Boolean))];
 
-  function tree(path: string[] = []) {
-    return <ul className="space-y-0.5">
-      {children(path).map(label => {
-        const next = [...path, label];
-        const active = begins(selected, next);
-        const hasChildren = children(next).length > 0;
-        return <li key={label}>
-          <button type="button" aria-pressed={active && selected.length === next.length}
-            onClick={() => select(source, next)}
-            className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm ${active ? activeStyle : quietStyle}`}>
-            {label}{hasChildren && <ChevronRight size={14} aria-hidden="true" className={active ? "shrink-0 rotate-90" : "shrink-0"} />}
-          </button>
-          {active && hasChildren && <div className="my-1 ml-3 border-l border-line pl-1.5">{tree(next)}</div>}
-        </li>;
-      })}
-    </ul>;
-  }
-
-  function togglePanel() {
-    if (layout === "drawer") {
-      if (drawer.current?.open) drawer.current.close();
-      else {
-        drawer.current?.showModal();
-        setPanelOpen(true);
-      }
-      return;
-    }
-    setPanelOpen(!panelOpen);
-    select(source, selected, query, !panelOpen);
-  }
-
   const detail = selectionParams(source, selected);
   detail.set("from", "funding-preview");
-  detail.set("indexLayout", layout);
-  const filters = (
-    <>
-      <button type="button" aria-pressed={!selected.length} onClick={() => select(source, [])}
-        className={`mb-1 w-full rounded-md px-2.5 py-2 text-left text-sm ${selected.length ? quietStyle : activeStyle}`}>全部项目</button>
-      {tree()}
-    </>
-  );
 
   const projectFilters = hasProjectFilters ? (
     <div className="flex flex-wrap items-end gap-x-3 gap-y-2 border-t border-line px-3 py-2.5 text-sm">
@@ -147,18 +103,9 @@ export function FundingIndexDemo({ layout }: { layout: Layout }) {
   ) : null;
 
   return <main className="mx-auto w-full min-w-0 max-w-6xl space-y-4 px-4 py-6 text-ink sm:px-6">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Link href="/knowledge/funding" className="inline-flex items-center gap-1 text-sm text-muted hover:text-primary">
-        <ArrowLeft size={14} aria-hidden="true" /> 项目基金库
-      </Link>
-      <nav aria-label="筛选布局对比" className="flex flex-wrap gap-1 rounded-lg border border-line bg-card p-1">
-        {Object.entries(layouts).map(([name, label]) => {
-          const routeParams = selectionParams(source, selected, query, true);
-          return <Link key={name} href={`${base}/${name}?${routeParams}`} aria-current={layout === name ? "page" : undefined}
-            className={`rounded-md px-2.5 py-1.5 text-sm ${layout === name ? activeStyle : quietStyle}`}>{label}</Link>;
-        })}
-      </nav>
-    </div>
+    <Link href="/knowledge/funding" className="inline-flex items-center gap-1 text-sm text-muted hover:text-primary">
+      <ArrowLeft size={14} aria-hidden="true" /> 项目基金库
+    </Link>
     <h1 className="text-2xl font-bold sm:text-3xl">基金索引</h1>
     <div className="relative">
       <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-3 text-muted" />
@@ -174,79 +121,56 @@ export function FundingIndexDemo({ layout }: { layout: Layout }) {
         {item.source}
       </button>)}
     </nav>
-    <div className={layout === "tree" && panelOpen ? "grid items-start gap-4 md:grid-cols-[14rem_minmax(0,1fr)]" : ""}>
-      {layout === "tree" && panelOpen && <aside id="index-tree" aria-label="基金分类" className="rounded-xl border border-line bg-card p-2 md:sticky md:top-4">
-        <div className="mb-2 flex items-center justify-between border-b border-line px-2 pb-2 text-sm font-semibold">
-          分类筛选 <button type="button" onClick={togglePanel} aria-label="收起分类" className="p-1 text-muted hover:text-primary"><PanelLeftClose size={16} /></button>
-        </div>
-        {filters}
-      </aside>}
-      <section aria-label="项目结果" className="min-w-0 space-y-3">
-        <div className="rounded-lg border border-line bg-card">
-          <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-            {(layout !== "tree" || !panelOpen) && <button type="button" onClick={togglePanel} aria-expanded={panelOpen}
-              aria-controls={layout === "steps" ? "index-steps" : layout === "drawer" ? "index-drawer" : "index-tree"}
-              className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-primary"><SlidersHorizontal size={15} />{panelOpen ? "收起筛选" : "展开筛选"}</button>}
-            <span className="text-muted">当前范围</span>
-            <button type="button" onClick={() => select(source, [])} className="text-primary">{source.source}</button>
-            {selected.map((label, index) => <span key={index} className="inline-flex items-center gap-1">
-              <ChevronRight size={13} aria-hidden="true" className="text-muted" />
-              <button type="button" onClick={() => select(source, selected.slice(0, index + 1))} className="font-medium text-primary">{label}</button>
-            </span>)}
-            {startYear && <span className="text-muted">{startYear} 年开始</span>}
-            {status && <span className="text-muted">{status}</span>}
-            {(selected.length > 0 || startYear || status) && (
-              <button type="button" onClick={clearFilters} aria-label="清除分类、年份和状态" title="清除筛选"
-                className="rounded-md p-1.5 text-primary hover:bg-primary-soft"><X size={16} aria-hidden="true" /></button>
-            )}
-            <span aria-live="polite" className="ml-auto text-xs text-muted">{cards.length} 个目录样例</span>
-          </div>
-          {layout === "steps" && panelOpen && (
-            <div>
-              <div aria-label="逐级分类" id="index-steps" className="space-y-2 border-t border-line px-3 py-2.5">
-                {Array.from({ length: selected.length + 1 }, (_, depth) => {
-                  const parent = selected.slice(0, depth);
-                  const choices = children(parent);
-                  if (!choices.length) return null;
-                  return <div key={depth} className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-1 min-w-16 text-xs text-muted">{rowLabels[source.source]?.[depth] ?? "资助分类"}</span>
-                    <button type="button" aria-pressed={selected.length === depth}
-                      onClick={() => select(source, parent)}
-                      className={`rounded-md px-2.5 py-1.5 text-sm ${selected.length === depth ? activeStyle : quietStyle}`}>全部</button>
-                    {choices.map(label => <button key={label} type="button" aria-pressed={selected[depth] === label}
-                      onClick={() => select(source, [...parent, label])}
-                      className={`rounded-md px-2.5 py-1.5 text-sm ${selected[depth] === label ? activeStyle : quietStyle}`}>{label}</button>)}
-                  </div>;
-                })}
-              </div>
-              {projectFilters}
-            </div>
+    <section aria-label="项目结果" className="min-w-0 space-y-3">
+      <div className="rounded-lg border border-line bg-card">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+          <button type="button" onClick={() => select(source, selected, query, !panelOpen)} aria-expanded={panelOpen}
+            aria-controls="index-filters"
+            className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-primary"><SlidersHorizontal size={15} />{panelOpen ? "收起筛选" : "展开筛选"}</button>
+          <span className="text-muted">当前范围</span>
+          <button type="button" onClick={() => select(source, [])} className="text-primary">{source.source}</button>
+          {selected.map((label, index) => <span key={index} className="inline-flex items-center gap-1">
+            <ChevronRight size={13} aria-hidden="true" className="text-muted" />
+            <button type="button" onClick={() => select(source, selected.slice(0, index + 1))} className="font-medium text-primary">{label}</button>
+          </span>)}
+          {startYear && <span className="text-muted">{startYear} 年开始</span>}
+          {status && <span className="text-muted">{status}</span>}
+          {(selected.length > 0 || startYear || status) && (
+            <button type="button" onClick={clearFilters} aria-label="清除分类、年份和状态" title="清除筛选"
+              className="rounded-md p-1.5 text-primary hover:bg-primary-soft"><X size={16} aria-hidden="true" /></button>
           )}
-          {layout === "tree" && panelOpen && projectFilters}
+          <span aria-live="polite" className="ml-auto text-xs text-muted">{cards.length} 个目录样例</span>
         </div>
-        {layout === "drawer" && <dialog id="index-drawer" ref={drawer} aria-labelledby="drawer-title" onClose={() => setPanelOpen(false)}
-          className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-80 max-w-full overflow-auto border-l border-line bg-card p-4 text-ink shadow-xl backdrop:bg-black/35">
-          <div className="mb-2 flex items-center justify-between border-b border-line px-2 pb-2 text-sm font-semibold">
-            <h2 id="drawer-title">分类筛选</h2>
-            <button type="button" onClick={togglePanel} className="text-primary">收起面板</button>
-          </div>
-          {filters}
-          {projectFilters}
-          <button type="button" onClick={togglePanel} className="mt-4 w-full rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground">
-            查看 {cards.length} 个目录样例
-          </button>
-        </dialog>}
-        <div className="@container space-y-2.5">
-          {cards.map(card => <article key={card.award ?? card.title} id={card.award ? "project-" + card.award : undefined}>
-            <ProjectCard heading="h2" detailQuery={"?" + detail} project={{
-              name: card.title, program: card.path.at(-1), awardNumber: card.award, awardYear: card.year, startDate: card.startDate,
-              institutions: card.institution ? [card.institution] : [], summary: card.summary,
-              principalInvestigators: card.principalInvestigators, status: card.status, paperCount: card.paperCount,
-            }} />
-          </article>)}
-          {cards.length === 0 && <p className="rounded-xl border border-line bg-card p-5 text-sm text-muted">当前范围内暂无匹配的目录样例。</p>}
+        <div id="index-filters" hidden={!panelOpen}>
+            <div aria-label="逐级分类" className="space-y-2 border-t border-line px-3 py-2.5">
+              {Array.from({ length: selected.length + 1 }, (_, depth) => {
+                const parent = selected.slice(0, depth);
+                const choices = children(parent);
+                if (!choices.length) return null;
+                return <div key={depth} className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 min-w-16 text-xs text-muted">{rowLabels[source.source]?.[depth] ?? "资助分类"}</span>
+                  <button type="button" aria-pressed={selected.length === depth}
+                    onClick={() => select(source, parent)}
+                    className={`rounded-md px-2.5 py-1.5 text-sm ${selected.length === depth ? activeStyle : quietStyle}`}>全部</button>
+                  {choices.map(label => <button key={label} type="button" aria-pressed={selected[depth] === label}
+                    onClick={() => select(source, [...parent, label])}
+                    className={`rounded-md px-2.5 py-1.5 text-sm ${selected[depth] === label ? activeStyle : quietStyle}`}>{label}</button>)}
+                </div>;
+              })}
+            </div>
+            {projectFilters}
         </div>
-      </section>
-    </div>
+      </div>
+      <div className="@container space-y-2.5">
+        {cards.map(card => <article key={card.award ?? card.title} id={card.award ? "project-" + card.award : undefined}>
+          <ProjectCard heading="h2" detailQuery={"?" + detail} project={{
+            name: card.title, program: card.path.at(-1), awardNumber: card.award, awardYear: card.year, startDate: card.startDate,
+            institutions: card.institution ? [card.institution] : [], summary: card.summary,
+            principalInvestigators: card.principalInvestigators, status: card.status, paperCount: card.paperCount,
+          }} />
+        </article>)}
+        {cards.length === 0 && <p className="rounded-xl border border-line bg-card p-5 text-sm text-muted">当前范围内暂无匹配的目录样例。</p>}
+      </div>
+    </section>
   </main>;
 }

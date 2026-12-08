@@ -9,8 +9,7 @@ export default async function Page({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ awardNumber }, query] = await Promise.all([params, searchParams]);
-  const layout = query.indexLayout;
-  if (query.from === "funding-preview" && (layout === "tree" || layout === "steps" || layout === "drawer")) {
+  if (query.from === "funding-preview") {
     const preview = new URLSearchParams();
     for (const key of ["source", "category", "keyword", "startYear", "status", "sidebar"]) {
       const values = query[key];
@@ -18,7 +17,7 @@ export default async function Page({
         preview.append(key, value);
       }
     }
-    const backHref = `/knowledge/funding/index-preview/${layout}?${preview}#project-${encodeURIComponent(awardNumber.toUpperCase())}`;
+    const backHref = `/knowledge/funding/index-preview/steps?${preview}#project-${encodeURIComponent(awardNumber.toUpperCase())}`;
     return <NsfcProjectDetail awardNumber={awardNumber} backHref={backHref} />;
   }
   const filters = new URLSearchParams();
