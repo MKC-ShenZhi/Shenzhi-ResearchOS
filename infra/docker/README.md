@@ -92,7 +92,7 @@ docker compose -f compose.yml -f compose.dev.yml --profile full up -d --build --
 docker compose -f compose.yml -f compose.dev.yml --profile full watch --no-up web
 ```
 
-开发地址：Web `http://localhost:3000`，Backend `http://localhost:8800`，Agent API `http://localhost:8811`；full profile 另启 Admin `http://localhost:3101`，开发账号 `shenzhi` / `shenzhi-dev`。
+开发地址：Web `http://localhost:3300`，Backend `http://localhost:8800`，Agent API `http://localhost:8811`；full profile 另启 Admin `http://localhost:3101`，开发账号 `shenzhi` / `shenzhi-dev`。
 Admin 与 Backend 共享网络命名空间，代理走 `127.0.0.1:8000`，保持 Backend local-only；Vite 显式开发入口校验 Host/Origin，忽略转发身份。3101 仅绑定宿主 loopback，Session Secret 由 prepare-env.py 随机生成。
 Admin 源码同步使用相同 watch 命令末尾的 `admin`（或 `web admin`）；Backend 重建/重建容器后用同一 full up 命令重新关联 Admin 网络命名空间。
 所有映射均绑定宿主 loopback；内部调用使用 `backend:8000`、`agent-api:8101`、`postgres:5432`。
