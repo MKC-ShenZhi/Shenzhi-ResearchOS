@@ -4,9 +4,10 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { paperHref, paperDoiUrl, paperExternalUrl } from "@/lib/navigation/paper";
+import { paperDoiUrl, paperExternalUrl } from "@/lib/navigation/paper";
 import { useCurrentInternalPath } from "@/hooks/use-current-internal-path";
 import { PaperCardLayout } from "../../papers/components/paper-card-layout";
+import { KnowledgeResultCard } from "../../search/components/result-card";
 import { toPaperCardModel } from "../../papers/paper-card-model";
 import { knowledgeQueryRetry } from "../../retry";
 import { useScholarProvider } from "../provider";
@@ -34,6 +35,9 @@ export function ScholarPublications({ scholarId }: { scholarId: string }) {
       {isPending ? <ScholarLoading /> : isError ? <ScholarError onRetry={() => void refetch()} /> : data.items.length ? (
         <div className="mt-5 grid gap-4">
           {data.items.map((paper, index) => {
+            if (!provider.isDemo && paper.platform_detail) {
+              return <KnowledgeResultCard key={paper.id} hit={paper} index={index} returnTo={returnTo} />;
+            }
             const doiUrl = paperDoiUrl(paper.doi);
             const pdfUrl = paperExternalUrl(paper.pdfUrl);
             return (
@@ -41,7 +45,7 @@ export function ScholarPublications({ scholarId }: { scholarId: string }) {
                 key={paper.id}
                 index={index}
                 paper={toPaperCardModel(paper)}
-                detailHref={!provider.isDemo && paper.platform_detail ? paperHref(paper.id, { mode: "create", source: returnTo }) : undefined}
+                showDiscoveryDetails
                 actions={provider.isDemo ? null : (
                   <>
                     {doiUrl ? <a className="text-sm text-primary hover:underline" href={doiUrl} target="_blank" rel="noopener noreferrer">DOI 来源</a> : null}

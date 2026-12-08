@@ -32,6 +32,8 @@ export type {
   KnowledgeScholarReference,
   KnowledgeScholarPaper,
   KnowledgePaperHit,
+  KnowledgePaperAuthor,
+  KnowledgePaperInstitution,
   KnowledgePaperDetail,
   ReadingHistoryItem,
   ReadingHistoryResponse,

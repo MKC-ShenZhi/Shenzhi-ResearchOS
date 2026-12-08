@@ -50,7 +50,7 @@ External Knowledge Base
 | `apps/backend/app/api/paper_resource.py` | 仅按可信 `paperId` 提供同源 PDF Range 字节流 |
 | `apps/backend/app/services/knowledge/service.py` | Knowledge 业务服务边界 |
 | `apps/backend/app/services/knowledge/cache.py` | 论文详情的进程内 TTL 缓存（10 分钟，最多 1024 条），供详情、批量论文与推荐特征共用 |
-| `apps/backend/app/services/topics/` | OpenAlex 目录缓存和校验（`openalex.py`），以及历史主题/创作者元数据（`catalog.py`、`registry.py`） |
+| `apps/backend/app/services/topics/` | OpenAlex 与 curated 目录缓存和校验（`openalex.py`），以及历史主题/创作者元数据（`catalog.py`、`registry.py`） |
 | `apps/backend/app/services/library/` | 收藏、阅读历史、私有论文、点赞、主题关注、会议关注等账号级数据 |
 | `apps/backend/app/services/paper_resource/service.py` | PDF Provider 选择与资源用例编排 |
 | `apps/backend/app/integrations/paper_resource/` | OpenReview URL 适配及外部 HTTP 校验与读取 |
@@ -104,9 +104,11 @@ OPENREVIEW_PASSWORD=
 | 会议目录 | `GET /api/v1/knowledge/conferences` | `GET /api/papers/venues` |
 | 按会议和年份浏览论文 | `GET /api/v1/knowledge/papers?conference=...&year=...&limit=20&offset=0` | `GET /api/papers` |
 | 论文详情 | `GET /api/v1/knowledge/paper?paperId=...` | `GET /api/kg/paper?paperId=...` |
+| 发现页论文列表 | `GET /api/v1/discovery/papers?sort=latest\|popular\|collectors&limit=12&cursor=...` | 每日发现列表与平台统计快照 |
 | 论文图谱 | `GET /api/v1/knowledge/graph?paperId=...&depth=1\|2` | `GET /api/kg/graph?paperId=...&depth=1\|2` |
 | 学者搜索 | `GET /api/v1/knowledge/scholars/search?q=...&limit=20&offset=0` | `GET /api/retrieval/scholars/search?q=...&limit=20&offset=0` |
 | 学者详情 | `GET /api/v1/knowledge/scholars/{scholarId}` | `GET /api/retrieval/scholars/{scholar_id}` |
+| 主题地图 | `GET /api/v1/knowledge/curated-topics/tree` | `GET /api/v1/topics/tree?taxonomy=curated&enabled=true` |
 | Topic 目录 / 详情 / 关联论文 | `GET /api/v1/knowledge/topics`、`GET /api/v1/knowledge/topics/{topicId}`、`GET /api/v1/knowledge/topics/{topicId}/papers` | 默认 `/api/v1/topics/tree`、`/api/v1/topics/{topicId}`、`/api/v1/topics/{topicId}/papers` |
 | 历史创作者资料 | `GET /api/v1/knowledge/creators/{creatorId}` | 后端历史目录 `topic_catalog.json` |
 | 论文主题词检索 | `GET /api/v1/knowledge/subjects/search?subject=...&offset=0&limit=10` | `GET /api/retrieval/search/by-subject?subject=...&offset=0&limit=10` |
@@ -135,6 +137,15 @@ Subject 关联检索和旧 Funding 关联检索上游返回的都是 Paper Resul
 论文详情中的 `pdf_url` 只由 Knowledge Integration 读取和映射，公共 Detail Contract
 仅保留 `pdfUrl`。`GET /api/v1/knowledge/paper` 不调用 `paper_resource` Service，也不访问
 PDF 源站；因此 PDF 的超时、404 或格式异常不会阻塞详情与摘要。
+
+论文详情请求使用上游 `author_format=objects`，将作者姓名、可用的学者 ID 和头像地址映射为
+`authorProfiles`，并将上游机构映射为 `institutions`。发现页卡片按需读取论文详情，展示前几位作者
+及机构标识；缺少图片时用姓名或机构名称生成文字标识。头像是否能显示仍取决于上游是否为对应作者
+提供可匹配的学者档案和头像地址。
+
+发现页列表支持 `latest`（最新）、`popular`（热度）和 `collectors`（收藏数）排序。热度按点赞数
+与收藏数之和计算，收藏排序按收藏数计算；两者读取发现日期之前最近一次已完成的平台每日统计快照，
+并在同一快照列表中稳定分页，不代表实时统计。个性化推荐仍由既有推荐接口和推荐服务提供。
 
 用户首次打开 Paper 视图时，PDF.js 才请求 ShenZhi 同源的
 `GET /api/v1/paper-resource/pdf?paperId=...` 端点。该端点通过 `paperId` 再取可信详情，
@@ -221,7 +232,8 @@ Topic Catalog、分页上限、错误重试、数据核对与本地验收见
 | `/knowledge/scholars/[scholarId]` | 真实 Scholar Detail；空 optional section 隐藏 |
 | `/knowledge/scholars/graph` | 学者合作关系原型；上游尚无学者关系图谱 Contract，不进入产品导航 |
 | `/knowledge/topics` | Topic 广场：完整目录、精选与分类、关键词搜索 |
-| `/knowledge/topics/[topicId]` | Topic 详情：目录信息、关注按钮及按 OpenAlex Topic ID 分页查询的关联论文；支持安全 `returnTo` |
+| `/knowledge/topics?map=1` | [主题地图](topic-map.md)，按分支展示主题卡片，支持多路径定位 |
+| `/knowledge/topics/[topicId]` | 按所属目录校验主题 ID，展示详情、关注和分页论文，支持安全 `returnTo` |
 | `/knowledge/funding` | 项目基金库：默认按批准号、项目名、主题、负责人或依托单位检索国自然项目；「基金与关联论文」使用 `q` 与 opaque `funding` 恢复基金浏览状态 |
 | `/knowledge/nsfc-projects/[awardNumber]` | 国自然项目详情及关系；旧目录 URL `/knowledge/nsfc-projects` 跳转至基金库并保留查询及关键词 |
 | `/knowledge/graph` | 侧栏「关系图谱」入口；页面使用静态示例数据（`features/knowledge/data-knowledge-graph.ts`）；真实论文图谱见 `/papers/[id]/graph` |

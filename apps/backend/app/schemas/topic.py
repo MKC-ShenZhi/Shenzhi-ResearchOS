@@ -110,6 +110,11 @@ class OpenAlexTopic(KnowledgeTopic):
     category_name: str = Field(serialization_alias='categoryName')
 
 
+class CuratedTopic(OpenAlexTopic):
+    matching_enabled: bool | None = Field(default=None, serialization_alias='matchingEnabled')
+    taxonomy: str = 'curated'
+
+
 class OpenAlexTopicListResponse(KnowledgeModel):
     items: list[OpenAlexTopic]
     total: int = Field(ge=0)

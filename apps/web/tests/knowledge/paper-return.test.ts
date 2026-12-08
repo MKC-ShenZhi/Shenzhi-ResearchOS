@@ -11,6 +11,7 @@ import {
   initialRenderedPageCount,
   isFinalPageVisible,
   nextRenderedPageCount,
+  renderedPageCountForTarget,
 } from "../../features/papers/[id]/components/pdf-pagination.js";
 
 
@@ -186,7 +187,7 @@ test("paper journey uses one real detail and graph implementation with compatibi
   assert.match(pdf, /当前论文暂无可用 PDF 链接/);
   assert.match(pdf, /\/paper-resource\/pdf\?paperId=/);
   assert.match(rightPanel, /相似论文能力正在接入/);
-  assert.match(rightPanel, /暂不支持保存笔记/);
+  assert.match(rightPanel, /PaperNotesPanel onLocate=\{onLocate\}/);
   assert.match(graphRoute, /KnowledgeRelationGraphPage/);
   assert.match(legacyDetail, /redirect\(paperHref/);
   assert.match(legacyGraph, /redirect\(paperHref/);
@@ -199,7 +200,7 @@ test("Paper Detail loads the PDF only after opening Paper and keeps the viewer m
   assert.match(detailPage, /type PaperViewMode = "abstract" \| "paper"/);
   assert.match(detailPage, /useState<PaperViewMode>\("abstract"\)/);
   assert.match(detailPage, /useState\(false\)/);
-  assert.match(detailPage, /if \(nextMode === "paper"\) setHasOpenedPaper\(true\)/);
+  assert.match(detailPage, /if \(nextMode === "paper"\) \{\s*setHasOpenedPaper\(true\)/);
   assert.match(detailPage, /\{hasOpenedPaper && \(/);
   assert.match(detailPage, /className=\{viewMode === "paper" \? "h-full" : "hidden"\}/);
   assert.doesNotMatch(detailPage, /paper-resource\/pdf\?paperId=/);
@@ -258,6 +259,10 @@ test("PDF reader pagination starts small and grows in bounded batches", () => {
   assert.equal(nextRenderedPageCount(3, 20), 6);
   assert.equal(nextRenderedPageCount(6, 8), 8);
   assert.equal(nextRenderedPageCount(8, 8), 8);
+  assert.equal(renderedPageCountForTarget(3, 30, 40), 30);
+  assert.equal(renderedPageCountForTarget(30, 12, 40), 30);
+  assert.equal(renderedPageCountForTarget(3, 41, 40), 3);
+  assert.equal(renderedPageCountForTarget(3, 0, 40), 3);
   assert.equal(isFinalPageVisible(
     { top: 800, bottom: 1800, height: 1000 },
     { top: 0, bottom: 900, height: 900 },
@@ -289,12 +294,12 @@ test("Paper Detail uses a slim reader header and a proportional dual workspace",
   assert.match(detailPage, /className="paper-detail-layout/);
   assert.ok(detailPage.indexOf('className="paper-detail-layout') < detailPage.indexOf("<PaperTopbar"));
   assert.match(detailPage, /MIN_READER_WIDTH = 420/);
-  assert.match(detailPage, /MIN_ASSISTANT_WIDTH = 360/);
-  assert.match(detailPage, /DEFAULT_ASSISTANT_WIDTH_PERCENT = 42/);
+  assert.match(detailPage, /MIN_ASSISTANT_WIDTH = 320/);
+  assert.match(detailPage, /DEFAULT_ASSISTANT_WIDTH_PERCENT = 30/);
   assert.match(detailPage, /setPointerCapture/);
   assert.match(detailPage, /aria-label="展开 Assistant"/);
   assert.match(layoutStyles, /minmax\(420px,\s*1fr\)/);
-  assert.match(layoutStyles, /minmax\(360px,\s*min\(var\(--assistant-width\),\s*calc\(100% - 432px\)\)\)/);
+  assert.match(layoutStyles, /minmax\(320px,\s*min\(var\(--assistant-width\),\s*calc\(100% - 432px\)\)\)/);
   assert.match(layoutStyles, /data-assistant-collapsed="true"/);
   assert.doesNotMatch(`${detailPage}\n${rightPanel}`, /lg:w-\[360px\]|xl:w-96/);
   assert.match(rightPanel, /aria-label="收起 Assistant"/);

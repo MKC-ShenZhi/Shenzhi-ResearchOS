@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 
 from app.core.database import session_scope
 from app.models.agent_session import AgentSessionRow
@@ -20,6 +20,7 @@ class BusinessDataDeletionResult:
     profiles_deleted: int
     settings_deleted: int
     agent_sessions_deleted: int
+    paper_translation_usage_deleted: int = 0
 
 
 class AccountDeletionService:
@@ -60,6 +61,10 @@ class AccountDeletionService:
                 .where(AgentSessionRow.owner == owner)
                 .returning(AgentSessionRow.id)
             )
+            translation_usage = await db.execute(
+                text('DELETE FROM paper_translation_usage WHERE user_id = :user_id'),
+                {'user_id': user_id},
+            )
 
         # Counts deliberately omit content and identifiers so logs and the
         # response stay safe.
@@ -67,4 +72,5 @@ class AccountDeletionService:
             profiles_deleted=len(profiles.all()),
             settings_deleted=len(settings.all()),
             agent_sessions_deleted=len(agent_sessions.all()),
+            paper_translation_usage_deleted=max(translation_usage.rowcount or 0, 0),
         )
