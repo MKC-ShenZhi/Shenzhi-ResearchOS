@@ -29,7 +29,7 @@ export function ImageBlock({ block, citations }: {
           {/* Resource URLs are dynamic and include authenticated workspace assets. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={block.url} alt={block.alt ?? ""} onError={() => setFailed(true)}
-            className="block h-auto max-h-[min(60vh,480px)] w-auto max-w-full rounded-lg object-contain" />
+            className="block h-auto max-h-[240px] w-auto max-w-[min(100%,400px)] rounded-lg object-contain sm:max-h-[280px]" />
           <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-card/95 px-2 py-1 text-xs text-ink opacity-0 shadow-card transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <Maximize2 aria-hidden className="size-3" />查看原图
           </span>

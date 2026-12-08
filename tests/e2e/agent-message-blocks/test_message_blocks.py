@@ -270,8 +270,8 @@ class ImageMessageE2E(unittest.TestCase):
                 const caption=figure.querySelector('figcaption'), citation=caption.querySelector('a');
                 return {alt:image.alt, caption:caption.innerText, number:citation.innerText,
                     target:citation.href==='https://arxiv.org/abs/1706.03762',
-                    bounded:image.width<=image.closest('article').clientWidth,
-                    heightBounded:image.height<=Math.min(innerHeight*0.6,480)+1,
+                    bounded:image.width<=Math.min(image.closest('article').clientWidth,400)+1,
+                    heightBounded:image.height<=(innerWidth>=640?280:240)+1,
                     aspectPreserved:Math.abs(image.width/image.height-image.naturalWidth/image.naturalHeight)<0.01,
                     noInternalId:!document.querySelector('article').innerText.includes('image_transformer')};
             })()''')
