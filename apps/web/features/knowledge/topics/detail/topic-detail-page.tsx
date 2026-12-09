@@ -63,6 +63,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           <div className="mt-6 flex justify-center gap-3">
             <Link
               href={squareHref}
+              scroll={false}
               className="inline-flex h-9 items-center rounded-lg border border-line px-4 text-sm font-medium text-ink"
             >
               {fromMap ? "返回主题地图" : "返回主题广场"}
@@ -88,6 +89,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
       <div className="mx-auto max-w-[980px]">
         <Link
           href={squareHref}
+          scroll={false}
           className="inline-flex items-center gap-2 text-sm text-muted transition hover:text-primary"
         >
           <ArrowLeft className="size-4" />

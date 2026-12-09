@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { Map as MapIcon, ChevronRight, ListTree, X, ChevronsUp, ChevronsDown } from "lucide-react";
-import { useMemo, useState, useEffect, useRef, useId } from "react";
+import { useMemo, useState, useEffect, useLayoutEffect, useRef, useId } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCurrentInternalPath } from "@/hooks/use-current-internal-path";
 import { useClearSearchRestoration } from "@/hooks/use-search-restoration";
 import { catalogueGroups, filterCatalogue, isTopic, nodeTitle, type TopicIndex, type CatalogueGroup } from "./curated-catalogue";
 import { useTopicTree, mapCardTopic, mapDetailHref } from "./topic-map-data";
+import { saveCatalogueBrowse, takeCatalogueBrowse, type CatalogueBrowseState } from "./catalogue-browse-state";
 import { DirectoryGuide } from "./directory-guide";
 import { TopicGrid } from "./topic-grid";
 import { TopicSearch } from "./topic-search";
@@ -44,20 +45,20 @@ function DirectoryItem({ index, position, focus, select, returnTo }: {
   </li>;
 }
 
-function CatalogueSection({ index, group, returnTo, defaultExpanded }: {
-  index: TopicIndex; group: CatalogueGroup; returnTo: string; defaultExpanded: boolean;
+function CatalogueSection({ index, group, returnTo, expanded, setExpanded, restoreRow, restoring }: {
+  index: TopicIndex; group: CatalogueGroup; returnTo: string; expanded: boolean; setExpanded: (value: boolean) => void;
+  restoreRow?: { left: number; count: number }; restoring: boolean;
 }) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
   const cardsId = useId();
   const section = useRef<HTMLElement>(null);
   function toggleExpanded() {
     const returnToHeading = expanded && (section.current?.getBoundingClientRect().top ?? 0) < 0;
-    setExpanded(value => !value);
+    setExpanded(!expanded);
     if (returnToHeading) requestAnimationFrame(() => section.current?.scrollIntoView({ block: "start" }));
   }
   const action = `${expanded ? "收起" : "展开"}${group.title}主题`;
-  return <section ref={section} aria-label={group.title} className="scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] lg:scroll-mt-0"
-    style={expanded ? undefined : { contentVisibility: "auto", containIntrinsicSize: "auto 400px" }}>
+  return <section ref={section} data-catalogue-group={group.key} aria-label={group.title} className="scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] lg:scroll-mt-0"
+    style={expanded || restoring ? undefined : { contentVisibility: "auto", containIntrinsicSize: "auto 400px" }}>
     <div className={"mb-3 flex items-center justify-between gap-3 " + (expanded ? "sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10 rounded-lg border-b border-primary/15 bg-background px-2 py-2 lg:top-0" : "")}
       style={expanded ? { backgroundColor: "color-mix(in srgb, var(--color-primary) 5%, var(--color-background))" } : undefined}>
       <h2 className={"text-xl font-semibold " + (expanded ? "text-primary" : "text-ink")}>{group.title}</h2>
@@ -71,7 +72,7 @@ function CatalogueSection({ index, group, returnTo, defaultExpanded }: {
       </div>
     </div>
     <div id={cardsId}>
-      <TopicGrid carousel={!expanded} returnTo={returnTo}
+      <TopicGrid key={restoreRow?.count ?? 6} carousel={!expanded} returnTo={returnTo} initialVisibleCount={restoreRow?.count}
         occurrences={Object.fromEntries(group.cards.map(key => [index.positions.get(key)!.node.id, key]))}
         topics={group.cards.map(key => {
           const entry = index.positions.get(key)!;
@@ -84,7 +85,51 @@ function CatalogueSection({ index, group, returnTo, defaultExpanded }: {
 
 function CardFeed({ index, groups, returnTo }: { index: TopicIndex; groups: CatalogueGroup[]; returnTo: string }) {
   const [limit, setLimit] = useState(BATCH);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [restore, setRestore] = useState<CatalogueBrowseState | null>(null);
+  const [restoredRows, setRestoredRows] = useState<CatalogueBrowseState["rows"]>({});
+  const feed = useRef<HTMLDivElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
+  // Restore geometry before paint: an effect/frame would visibly show the top first.
+  /* eslint-disable react-hooks/set-state-in-effect -- Layout state must be applied synchronously before the return page paints. */
+  useLayoutEffect(() => {
+    try {
+      const saved = takeCatalogueBrowse(window.sessionStorage, returnTo);
+      if (saved) {
+        setLimit(saved.limit);
+        setExpanded(saved.expanded);
+        setRestoredRows(saved.rows);
+        setRestore(saved);
+      }
+    } catch { /* Restricted storage does not affect browsing. */ }
+  }, [returnTo]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+  useLayoutEffect(() => {
+    const root = feed.current;
+    if (!restore || !root) return;
+    for (const section of root.querySelectorAll<HTMLElement>("[data-catalogue-group]")) {
+      const row = restore.rows[section.dataset.catalogueGroup!];
+      const carousel = section.querySelector<HTMLElement>('[aria-label="主题卡片列表，可横向滚动"]');
+      if (row && carousel) carousel.scrollLeft = row.left;
+    }
+    window.scrollTo({ top: restore.scrollTop, behavior: "instant" });
+  }, [restore]);
+  function remember(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>("a[href]");
+    if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
+    const url = new URL(link.href);
+    const occurrence = url.searchParams.get("occurrence");
+    const card = link.closest("article");
+    if (url.origin !== window.location.origin || !url.pathname.startsWith("/knowledge/topics/") || !occurrence || !card) return;
+    const rows: CatalogueBrowseState["rows"] = {};
+    for (const section of feed.current?.querySelectorAll<HTMLElement>("[data-catalogue-group]") ?? []) {
+      const carousel = section.querySelector<HTMLElement>('[aria-label="主题卡片列表，可横向滚动"]');
+      if (carousel) rows[section.dataset.catalogueGroup!] = { left: carousel.scrollLeft, count: carousel.children.length };
+    }
+    try { saveCatalogueBrowse(window.sessionStorage, returnTo, { savedAt: Date.now(), limit, expanded,
+      occurrence, scrollTop: window.scrollY, rows }); } catch { /* Storage is optional. */ }
+  }
   const total = groups.length;
   const more = limit < total;
   useEffect(() => {
@@ -99,8 +144,8 @@ function CardFeed({ index, groups, returnTo }: { index: TopicIndex; groups: Cata
     return () => observer.disconnect();
   }, [limit, more]);
   const displayed = groups.slice(0, limit);
-  return <div className="space-y-9">
-    {displayed.map(group => <CatalogueSection key={group.key} index={index} group={group} returnTo={returnTo} defaultExpanded={total === 1} />)}
+  return <div ref={feed} className="space-y-9" onClickCapture={remember}>
+    {displayed.map(group => <CatalogueSection key={group.key} index={index} group={group} returnTo={returnTo} expanded={expanded[group.key] ?? total === 1} setExpanded={value => setExpanded(previous => ({ ...previous, [group.key]: value }))} restoreRow={restoredRows[group.key]} restoring={!!restore} />)}
     <div ref={sentinel} className="py-4 text-center">
       {more ? <button type="button" className={button} onClick={() => setLimit(value => value + BATCH)}>继续加载分类（已展示 {Math.min(limit, total)} / {total} 个分类）</button> :
         <p role="status" className="text-sm text-muted">已展示全部 {total} 个分类</p>}

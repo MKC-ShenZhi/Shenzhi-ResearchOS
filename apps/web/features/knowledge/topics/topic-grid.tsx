@@ -15,6 +15,7 @@ interface TopicGridProps {
   carousel?: boolean;
   deferred?: boolean;
   occurrences?: Record<string, string>;
+  initialVisibleCount?: number;
 }
 
 // Keep one row's space while offscreen categories wait to mount their cards.
@@ -62,9 +63,9 @@ export function TopicGrid({ deferred = false, ...props }: TopicGridProps) {
   );
 }
 
-function TopicCardList({ topics, returnTo, occurrences, featured = false, carousel = false }: Omit<TopicGridProps, "deferred">) {
+function TopicCardList({ topics, returnTo, occurrences, featured = false, carousel = false, initialVisibleCount = CAROUSEL_BATCH_SIZE }: Omit<TopicGridProps, "deferred">) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [visibleCount, setVisibleCount] = useState(CAROUSEL_BATCH_SIZE);
+  const [visibleCount, setVisibleCount] = useState(Math.max(CAROUSEL_BATCH_SIZE, initialVisibleCount));
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const displayedTopics = carousel ? topics.slice(0, visibleCount) : topics;
