@@ -14,6 +14,8 @@ interface TopicGridProps {
   featured?: boolean;
   carousel?: boolean;
   deferred?: boolean;
+  occurrences?: Record<string, string>;
+  initialVisibleCount?: number;
 }
 
 // Keep one row's space while offscreen categories wait to mount their cards.
@@ -61,9 +63,9 @@ export function TopicGrid({ deferred = false, ...props }: TopicGridProps) {
   );
 }
 
-function TopicCardList({ topics, returnTo, featured = false, carousel = false }: Omit<TopicGridProps, "deferred">) {
+function TopicCardList({ topics, returnTo, occurrences, featured = false, carousel = false, initialVisibleCount = CAROUSEL_BATCH_SIZE }: Omit<TopicGridProps, "deferred">) {
   const viewportRef = useRef<HTMLDivElement>(null);
-  const [visibleCount, setVisibleCount] = useState(CAROUSEL_BATCH_SIZE);
+  const [visibleCount, setVisibleCount] = useState(Math.max(CAROUSEL_BATCH_SIZE, initialVisibleCount));
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const displayedTopics = carousel ? topics.slice(0, visibleCount) : topics;
@@ -115,7 +117,7 @@ function TopicCardList({ topics, returnTo, featured = false, carousel = false }:
       <div className="relative overflow-visible">
         {canScrollLeft ? <button type="button" aria-label="向左查看主题" onClick={() => scrollCards(-1)} className={`${carouselButtonClass} -left-4 2xl:-left-14`}><ChevronLeft className="size-[18px]" strokeWidth={2.2} /></button> : null}
         <div ref={viewportRef} tabIndex={0} role="region" aria-label="主题卡片列表，可横向滚动" className="scrollbar-subtle flex snap-x snap-mandatory gap-4 overflow-x-auto pb-1 outline-none focus-visible:ring-2 focus-visible:ring-primary/20 xl:gap-5">
-          {displayedTopics.map((topic) => <div key={topic.id} data-topic-card className="min-w-0 shrink-0 basis-full snap-start md:basis-[calc((100%-2rem)/3)] xl:basis-[calc((100%-2.5rem)/3)]"><TopicCard topic={topic} returnTo={returnTo} featured={featured} /></div>)}
+          {displayedTopics.map((topic) => <div key={topic.id} data-topic-card className="min-w-0 shrink-0 basis-full snap-start md:basis-[calc((100%-2rem)/3)] xl:basis-[calc((100%-2.5rem)/3)]"><TopicCard topic={topic} returnTo={returnTo} occurrence={occurrences?.[topic.id]} featured={featured} /></div>)}
         </div>
         {canScrollRight ? <button type="button" aria-label="向右查看主题" onClick={() => scrollCards(1)} className={`${carouselButtonClass} -right-4 2xl:-right-14`}><ChevronRight className="size-[18px]" strokeWidth={2.2} /></button> : null}
       </div>
@@ -125,7 +127,7 @@ function TopicCardList({ topics, returnTo, featured = false, carousel = false }:
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 xl:gap-5">
       {topics.map((topic) => (
-        <TopicCard key={topic.id} topic={topic} returnTo={returnTo} featured={featured} />
+        <TopicCard key={topic.id} topic={topic} returnTo={returnTo} occurrence={occurrences?.[topic.id]} featured={featured} />
       ))}
     </div>
   );

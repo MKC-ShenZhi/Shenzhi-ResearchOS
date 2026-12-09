@@ -2,7 +2,6 @@
 
 import { TopicPath } from "./topic-path";
 import { withMapText } from "../map-text";
-import { mapCover } from "../topic-map-data";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, RotateCw, Tag } from "lucide-react";
@@ -63,6 +62,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           <div className="mt-6 flex justify-center gap-3">
             <Link
               href={squareHref}
+              scroll={false}
               className="inline-flex h-9 items-center rounded-lg border border-line px-4 text-sm font-medium text-ink"
             >
               {fromMap ? "返回主题地图" : "返回主题广场"}
@@ -88,6 +88,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
       <div className="mx-auto max-w-[980px]">
         <Link
           href={squareHref}
+          scroll={false}
           className="inline-flex items-center gap-2 text-sm text-muted transition hover:text-primary"
         >
           <ArrowLeft className="size-4" />
@@ -97,7 +98,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
         {topic.taxonomy === "curated" && <TopicPath id={topic.id} name={topic.nameZh} occurrence={params.get("occurrence")} />}
         <article className="mt-5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-2xl border border-line bg-card p-4 sm:p-5 md:grid-cols-[240px_minmax(0,1fr)] md:gap-x-6 md:gap-y-0">
           <div className="relative aspect-[4/3] self-start overflow-hidden rounded-xl bg-muted md:row-span-3">
-            <TopicCover key={topic.id} topicId={topic.id} name={topic.nameZh} fallback={topic.taxonomy === "curated" ? mapCover(topic, topic.categoryName) : null} eager />
+            <TopicCover key={topic.id} topicId={topic.id} name={topic.nameZh} eager />
           </div>
           <div className="min-w-0 [overflow-wrap:anywhere]">
             <h1 className="text-2xl font-semibold leading-tight tracking-tight text-ink md:text-[30px]">
@@ -126,7 +127,10 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           )}
         </article>
 
-        {topic.matchingEnabled === false ? <p className="mt-8">该主题尚未开启论文匹配</p> : <TopicRelatedPapers
+        {topic.matchingEnabled === false ? <section className="mt-8 rounded-2xl border border-line bg-card p-6">
+          <h2 className="font-semibold text-ink">暂未提供关联论文</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">主题库尚未为此主题启用论文关联，因此当前没有可展示的论文列表。这不代表该研究方向没有论文。</p>
+        </section> : <TopicRelatedPapers
           key={topic.id}
           topicId={topic.id}
           topicName={topic.nameZh}

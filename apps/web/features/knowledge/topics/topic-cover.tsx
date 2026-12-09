@@ -3,10 +3,9 @@
 import Image from "next/image";
 import { useState } from "react";
 
-export function TopicCover({ topicId, name, fallback, eager = false, className = "" }: {
+export function TopicCover({ topicId, name, eager = false, className = "" }: {
   topicId: string;
   name: string;
-  fallback?: string | null;
   eager?: boolean;
   className?: string;
 }) {
@@ -15,7 +14,7 @@ export function TopicCover({ topicId, name, fallback, eager = false, className =
   const openAlexId = /^openalex:topic:(T[0-9]+)$/.exec(topicId)?.[1];
   const mapId = Array.from(new TextEncoder().encode(topicId), byte => byte.toString(16).padStart(2, "0")).join("");
   const filename = openAlexId ?? (topicId.includes(":") && mapId.length <= 240 ? "map-" + mapId : null);
-  const sources = [filename && `/topic-covers/${filename}.webp`, fallback].filter(Boolean);
+  const sources = [filename && `/topic-covers/${filename}.webp`].filter(Boolean);
   const src = sources[attempt];
   return src ? (
     <Image
