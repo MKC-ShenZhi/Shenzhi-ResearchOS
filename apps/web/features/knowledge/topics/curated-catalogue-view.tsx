@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Map as MapIcon, ChevronRight, ListTree, X, ChevronsUp, ChevronsDown } from "lucide-react";
+import { Map as MapIcon, ChevronRight, ListTree, X, ChevronsUp, ChevronsDown, FileText } from "lucide-react";
 import { useMemo, useState, useEffect, useLayoutEffect, useRef, useId } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCurrentInternalPath } from "@/hooks/use-current-internal-path";
@@ -29,7 +29,7 @@ function DirectoryItem({ index, position, focus, select, returnTo }: {
     <div className={"flex items-center gap-1 rounded-lg hover:bg-chip " + (onPath && focus !== position ? "bg-primary/5 text-primary" : "")}>
       {hasChildren ? <button type="button" className="shrink-0 rounded p-1.5"
         aria-label={`${open ? "收起" : "展开"}${nodeTitle(entry.node)}`} aria-expanded={open}
-        onClick={() => setExpanded(!open)}><ChevronRight size={14} className={open ? "rotate-90" : ""} /></button> : <span className="w-6 shrink-0" />}
+        onClick={() => setExpanded(!open)}><ChevronRight size={14} className={open ? "rotate-90" : ""} /></button> : <span className="flex w-6 shrink-0 items-center justify-center text-muted">{isTopic(entry.node) ? <FileText size={14} strokeWidth={1.6} aria-hidden="true" /> : null}</span>}
       {hasChildren || !isTopic(entry.node) ?
         <button type="button" aria-current={focus === position ? "location" : undefined}
           onClick={() => { if (focus !== position) setExpanded(true); select(position); }}
