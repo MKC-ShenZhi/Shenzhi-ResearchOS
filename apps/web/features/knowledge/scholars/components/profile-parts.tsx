@@ -93,9 +93,9 @@ export function Affiliations({
   );
 }
 
-export function ScholarTopics({ topics }: { topics: string[] }) {
+export function ScholarTopics({ topics, className }: { topics: string[]; className?: string }) {
   return (
-    <ul aria-label="研究主题" className="mt-3 flex flex-wrap gap-2">
+    <ul aria-label="研究主题" className={cn("mt-3 flex flex-wrap gap-2", className)}>
       {topics.map((topic) => (
         <li key={topic} className="max-w-full break-words rounded-md border border-line px-2.5 py-1 text-xs text-primary">
           {topic}
@@ -117,6 +117,7 @@ export function ScholarMetrics({
   const metrics = scholar.metrics;
   const items = [
     { label: "收录作品", value: metrics?.source_work_count },
+    ...(sidebar ? [{ label: "关联论文", value: metrics?.paper_count }] : []),
     { label: "总引用次数", value: metrics?.citation_count },
     { label: "h 指数", value: metrics?.h_index },
     { label: "i10 指数", value: metrics?.i10_index },

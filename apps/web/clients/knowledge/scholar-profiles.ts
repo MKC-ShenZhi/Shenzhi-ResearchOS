@@ -25,6 +25,7 @@ export const scholarProfileSchema = z.object({
   affiliations: z.array(z.object({
     institution: z.string().nullable().optional(),
     position: z.string().nullable().optional(),
+    path: z.string().nullable().optional(),
   })).nullable().optional(),
   bio_zh: z.string().nullable().optional(),
   bio_en: z.string().nullable().optional(),

@@ -662,6 +662,7 @@ class KnowledgeError(KnowledgeModel):
 class ScholarProfileAffiliation(KnowledgeModel):
     institution: str | None = None
     position: str | None = None
+    path: str | None = None
 
 
 class ScholarProfileMetrics(KnowledgeModel):
