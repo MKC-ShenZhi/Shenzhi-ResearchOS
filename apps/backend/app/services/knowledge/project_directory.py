@@ -1,6 +1,7 @@
 """Filter the complete project catalogue using fields already supplied by the list API."""
 
 import asyncio
+import logging
 from time import monotonic
 
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
@@ -8,16 +9,44 @@ from app.integrations.knowledge.nsfc_projects import NsfcProjectsAdapter
 from app.schemas.nsfc_project import ProjectSummary
 
 
-class ProjectDirectory:
-    def __init__(self):
-        self._projects: list[ProjectSummary] = []
-        self._expires = 0.0
-        self._lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
 
-    async def catalog(self, adapter: NsfcProjectsAdapter):
-        async with self._lock:
-            if monotonic() < self._expires:
+
+class ProjectDirectory:
+    ttl = 300
+    stale_grace = 900
+    retry_delay = 30
+
+    def __init__(self):
+        self._projects: list[ProjectSummary] | None = None
+        self._expires = 0.0
+        self._retry_at = 0.0
+        self._refresh: asyncio.Task[list[ProjectSummary]] | None = None
+
+    async def catalog(self, adapter: NsfcProjectsAdapter) -> list[ProjectSummary]:
+        now = monotonic()
+        if self._projects is not None:
+            if now < self._expires:
                 return self._projects
+            if now < self._expires + self.stale_grace:
+                if now >= self._retry_at:
+                    self._start_refresh(adapter)
+                return self._projects
+        return await asyncio.shield(self._start_refresh(adapter))
+
+    def _start_refresh(self, adapter: NsfcProjectsAdapter) -> asyncio.Task[list[ProjectSummary]]:
+        if self._refresh is None or (self._refresh.done() and monotonic() >= self._retry_at):
+            self._refresh = asyncio.create_task(self._reload(adapter))
+            self._refresh.add_done_callback(self._report_failure)
+        return self._refresh
+
+    @staticmethod
+    def _report_failure(task: asyncio.Task[list[ProjectSummary]]) -> None:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.warning("Project catalogue refresh failed (%s)", type(error).__name__)
+
+    async def _reload(self, adapter: NsfcProjectsAdapter) -> list[ProjectSummary]:
+        try:
             size = 50
             first = await adapter.search_projects('', size, 0)
             items = list(first.items)
@@ -25,16 +54,22 @@ class ProjectDirectory:
                 pages = await asyncio.gather(*(
                     adapter.search_projects('', size, offset)
                     for offset in range(start, min(first.total, start + size * 4), size)
-                ))
-                if any(page.total != first.total for page in pages):
-                    raise KnowledgeIntegrationError.contract_violation()
+                ), return_exceptions=True)
                 for page in pages:
+                    if isinstance(page, BaseException):
+                        raise page
+                    if page.total != first.total:
+                        raise KnowledgeIntegrationError.contract_violation()
                     items.extend(page.items)
             if len({item.award_number for item in items}) != first.total or len(items) != first.total:
                 raise KnowledgeIntegrationError.contract_violation()
-            self._projects = items
-            self._expires = monotonic() + 300
-            return items
+        except Exception:
+            self._retry_at = monotonic() + self.retry_delay
+            raise
+        self._projects = items
+        self._expires = monotonic() + self.ttl
+        self._retry_at = 0.0
+        return items
 
 
 def filter_projects(items, q, keyword, program, year, status, institution, papers, order, limit, offset):

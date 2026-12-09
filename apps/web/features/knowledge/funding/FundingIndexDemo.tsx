@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
@@ -32,7 +33,22 @@ export function FundingIndexDemo() {
   const paths = source.paths ?? source.cards.map(card => card.path);
   const requested = params.getAll("category");
   const selected = paths.some(path => begins(path, requested)) ? requested : [];
-  const query = params.get("keyword") ?? "";
+  const urlQuery = params.get("keyword") ?? "";
+  const [draft, setDraft] = useState({ base: urlQuery, value: urlQuery });
+  const [composing, setComposing] = useState(false);
+  const query = draft.base === urlQuery ? draft.value : urlQuery;
+
+  useEffect(() => {
+    if (composing || query === urlQuery) return;
+    const timeout = window.setTimeout(() => {
+      const next = new URLSearchParams(window.location.search);
+      if ((next.get("keyword") ?? "") !== urlQuery) return;
+      if (query) next.set("keyword", query);
+      else next.delete("keyword");
+      window.history.replaceState(null, "", next.size ? "?" + next : window.location.pathname);
+    }, 300);
+    return () => window.clearTimeout(timeout);
+  }, [composing, query, urlQuery]);
   const startYear = params.get("startYear") ?? "";
   const status = params.get("status") ?? "";
   const scopedCards = source.cards.filter(card => begins(card.path, selected));
@@ -110,7 +126,12 @@ export function FundingIndexDemo() {
     <div className="relative">
       <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-3 text-muted" />
       <input type="search" aria-label="在当前分类搜索" value={query} maxLength={100}
-        onChange={event => select(source, selected, event.target.value)}
+        onChange={event => setDraft({ base: urlQuery, value: event.target.value })}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={event => {
+          setDraft({ base: urlQuery, value: event.currentTarget.value });
+          setComposing(false);
+        }}
         placeholder="在当前范围内搜索项目名称、批准号或负责人"
         className="h-11 w-full rounded-xl border border-line bg-card pl-10 pr-3 text-sm focus-visible:outline-2 focus-visible:outline-primary" />
     </div>

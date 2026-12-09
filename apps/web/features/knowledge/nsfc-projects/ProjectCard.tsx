@@ -4,7 +4,7 @@ import type { ProjectSummary } from "@/clients/knowledge/nsfc-projects";
 
 type CardProject = Pick<ProjectSummary, "name"> & Partial<Omit<ProjectSummary, "name">> & { startDate?: string };
 
-export function ProjectCard({ project, detailQuery = "", heading: Heading = "h2" }: { project: CardProject; detailQuery?: string; heading?: "h2" | "h3" }) {
+export function ProjectCard({ project, detailQuery = "", heading: Heading = "h2", linkEnabled = true }: { project: CardProject; detailQuery?: string; heading?: "h2" | "h3"; linkEnabled?: boolean }) {
   const href = project.awardNumber
     ? '/knowledge/nsfc-projects/' + encodeURIComponent(project.awardNumber) + detailQuery
     : undefined;
@@ -51,9 +51,9 @@ export function ProjectCard({ project, detailQuery = "", heading: Heading = "h2"
     </>
   );
   const layout = "grid h-full gap-4 rounded-xl border border-line bg-card p-4 sm:p-5 @min-[38rem]:grid-cols-[minmax(0,1fr)_minmax(13rem,0.46fr)] @min-[38rem]:gap-6";
-  return href ? (
+  return href && linkEnabled ? (
     <Link href={href} className={layout + " group transition-colors hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"}>{content}</Link>
   ) : (
-    <div className="rounded-xl border border-line bg-card p-4 sm:p-5">{content}</div>
+    <div className={href ? layout : "rounded-xl border border-line bg-card p-4 sm:p-5"}>{content}</div>
   );
 }

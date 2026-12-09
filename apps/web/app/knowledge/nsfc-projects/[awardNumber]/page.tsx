@@ -9,7 +9,7 @@ export default async function Page({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ awardNumber }, query] = await Promise.all([params, searchParams]);
-  if (query.from === "funding-preview") {
+  if (process.env.NODE_ENV === "development" && query.from === "funding-preview") {
     const preview = new URLSearchParams();
     for (const key of ["source", "category", "keyword", "startYear", "status", "sidebar"]) {
       const values = query[key];
