@@ -22,6 +22,13 @@ function fixture() {
 }
 
 const scope = "user:alice";
+test("curated branch selection survives sidebar navigation and reload", () => {
+  const { restoration, storage } = fixture();
+  const href = "/knowledge/topics?focus=" + encodeURIComponent("navigation:occurrence:194") + "&q=learning";
+  restoration.record(scope, href);
+  assert.equal(normalizeSearchRestorationHref(href), href);
+  assert.equal(createSearchRestoration(() => storage).getHref(scope, "/knowledge/topics"), href);
+});
 const paperPath = "/knowledge/search";
 const paperSearch = `${paperPath}?q=Transformer&page=3&venue=AAAI&venue=ICRA&author=A&author=B&keyword=x&keyword=y`;
 
@@ -267,7 +274,7 @@ test("shell records under Suspense, opt-in links retain Link behavior, and Featu
   for (const path of [
     "features/knowledge/search/KnowledgeSearchPage.tsx",
     "features/knowledge/scholars/components/scholars-browser.tsx",
-    "features/knowledge/topics/TopicsPage.tsx",
+    "features/knowledge/topics/curated-catalogue-view.tsx",
     "features/knowledge/funding/components/funding-browser.tsx",
   ]) assert.match(source(path), /clearRestoration\(\)/);
 });
