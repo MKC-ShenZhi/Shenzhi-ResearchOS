@@ -2,7 +2,6 @@
 
 import { TopicPath } from "./topic-path";
 import { withMapText } from "../map-text";
-import { mapCover } from "../topic-map-data";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, RotateCw, Tag } from "lucide-react";
@@ -99,7 +98,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
         {topic.taxonomy === "curated" && <TopicPath id={topic.id} name={topic.nameZh} occurrence={params.get("occurrence")} />}
         <article className="mt-5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-2xl border border-line bg-card p-4 sm:p-5 md:grid-cols-[240px_minmax(0,1fr)] md:gap-x-6 md:gap-y-0">
           <div className="relative aspect-[4/3] self-start overflow-hidden rounded-xl bg-muted md:row-span-3">
-            <TopicCover key={topic.id} topicId={topic.id} name={topic.nameZh} fallback={topic.taxonomy === "curated" ? mapCover(topic, topic.categoryName) : null} eager />
+            <TopicCover key={topic.id} topicId={topic.id} name={topic.nameZh} eager />
           </div>
           <div className="min-w-0 [overflow-wrap:anywhere]">
             <h1 className="text-2xl font-semibold leading-tight tracking-tight text-ink md:text-[30px]">
