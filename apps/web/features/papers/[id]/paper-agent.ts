@@ -113,8 +113,9 @@ export function paperAgentReducer(state: PaperAgentState, action: PaperAgentActi
         ],
       };
     case "run_start":
-      return patchAssistant(state, action.assistantId, (turn) => ({
-        ...turn, structured: startMessageRun(turn.structured ?? initialMessageState(), action.runId),
+      return patchAssistant(state, action.assistantId, (turn) => turn.structured?.runId === action.runId ? turn : ({
+        ...turn, content: "", streamTurn: undefined,
+        structured: startMessageRun(turn.structured ?? initialMessageState(), action.runId),
       }));
     case "message_event":
       return patchAssistant(state, action.assistantId, (turn) => ({
@@ -129,7 +130,7 @@ export function paperAgentReducer(state: PaperAgentState, action: PaperAgentActi
     case "meta":
       return patchAssistant(state, action.assistantId, (turn) => ({
         ...turn,
-        warnings: [...turn.warnings, ...action.warnings],
+        warnings: [...new Set([...turn.warnings, ...action.warnings])],
       }));
     case "read_paper_start":
       return { ...state, activity: "reading_pdf" };
@@ -137,7 +138,7 @@ export function paperAgentReducer(state: PaperAgentState, action: PaperAgentActi
       const next = patchAssistant(state, action.assistantId, (turn) => ({
         ...turn,
         warnings: action.failed
-          ? [...turn.warnings, "论文 PDF 读取失败，Assistant 只能根据当前可用信息回答。"]
+          ? [...new Set([...turn.warnings, "论文 PDF 读取失败，Assistant 只能根据当前可用信息回答。"])]
           : turn.warnings,
       }));
       return { ...next, activity: action.stillReading ? "reading_pdf" : null };
@@ -148,7 +149,7 @@ export function paperAgentReducer(state: PaperAgentState, action: PaperAgentActi
       const fallback = action.result.question?.question || action.result.final_text || "";
       const next = patchAssistant(state, action.assistantId, (turn) => ({
         ...turn,
-        content: turn.content || fallback,
+        content: fallback,
         structured: reconcileMessage(turn.structured ?? initialMessageState(), action.result.message, true),
         status: failed ? "error" : stopped ? "stopped" : "complete",
         error: failed ? action.result.error?.message || "Agent 运行失败" : undefined,

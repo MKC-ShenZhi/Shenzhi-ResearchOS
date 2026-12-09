@@ -47,7 +47,12 @@ class AgentKnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.results[0].topics), 1)
 
     async def test_detail_with_product_topics_returns_agent_wire(self):
-        result = PaperDetail.model_validate({**self.paper(), 'doi': '10.1234/example'})
+        result = PaperDetail.model_validate({
+            **self.paper(), 'doi': '10.1234/example', 'pdfUrl': 'https://example.test/paper.pdf',
+            'author_profiles': [{'name': 'Ada'}],
+            'institutions': [{'id': 'institution:test', 'name': 'Test University'}],
+            'authorDetails': [{'name': 'Ada', 'institutions': [{'name': 'Test University'}]}],
+        })
         with patch.dict('os.environ', {'AGENT_SERVICE_TOKEN': 'test-knowledge-token'}), patch(
             'app.api.knowledge.service.get_paper', new=AsyncMock(return_value=result),
         ):
@@ -57,6 +62,9 @@ class AgentKnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         wire = KnowledgePaperDetailWire.model_validate(response.json())
         self.assertEqual(wire.doi, '10.1234/example')
+        self.assertEqual(wire.pdf_url, 'https://example.test/paper.pdf')
+        for field in ('authorProfiles', 'institutions', 'authorDetails'):
+            self.assertNotIn(field, response.json())
         self.assertNotIn('topics', response.json())
         self.assertEqual(len(result.topics), 1)
 
