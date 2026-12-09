@@ -126,7 +126,10 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           )}
         </article>
 
-        {topic.matchingEnabled === false ? <p className="mt-8">该主题尚未开启论文匹配</p> : <TopicRelatedPapers
+        {topic.matchingEnabled === false ? <section className="mt-8 rounded-2xl border border-line bg-card p-6">
+          <h2 className="font-semibold text-ink">暂未提供关联论文</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">主题库尚未为此主题启用论文关联，因此当前没有可展示的论文列表。这不代表该研究方向没有论文。</p>
+        </section> : <TopicRelatedPapers
           key={topic.id}
           topicId={topic.id}
           topicName={topic.nameZh}
