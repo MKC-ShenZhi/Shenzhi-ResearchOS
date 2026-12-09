@@ -15,6 +15,8 @@ from agent_app.capabilities.fetch_url import fetch_url_tool
 from agent_app.capabilities.read_paper import _paginate, read_paper_tool
 from agent_app.execution.types import ToolCall
 from agent_app.integrations.public_web import security
+from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
+from unittest.mock import AsyncMock
 
 
 class StubKnowledgeService:
@@ -27,6 +29,16 @@ class StubKnowledgeService:
 
 
 class ReadPaperIdTests(unittest.IsolatedAsyncioTestCase):
+    async def test_backend_client_exposes_pdf_url_to_reader(self):
+        client = BackendKnowledgeClient()
+        client._request = AsyncMock(return_value={
+            'id': 'paper:test', 'title': 'Test paper', 'provenance': {},
+            'pdfUrl': 'https://example.test/paper.pdf', 'citationCount': 3,
+        })
+        detail = await client.get_paper('paper:test')
+        self.assertEqual(detail.pdf_url, 'https://example.test/paper.pdf')
+        self.assertEqual(detail.citation_count, 3)
+
     async def test_opaque_paper_id_is_forwarded_to_knowledge_without_rewriting(self):
         knowledge = StubKnowledgeService()
         transport = httpx.MockTransport(lambda request: httpx.Response(

@@ -35,7 +35,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
   onRemoveQuestionSelection: () => void; translation: PaperTranslationControls;
 }) {
   const [value, setValue] = useState("");
-  const { turns, running, activity, send, stop } = usePaperAgent(paper);
+  const { turns, running, activity, send, stop, stopping, stopError } = usePaperAgent(paper);
   const threadRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const disabled = running;
@@ -120,7 +120,7 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
           <textarea aria-label="向论文 Assistant 提问" placeholder="询问这篇论文的正文内容…" maxLength={2000} rows={3} value={value} disabled={disabled} onChange={(event) => setValue(event.target.value)} className="block w-full resize-none bg-transparent px-3.5 pt-3 text-base outline-none placeholder:text-faint disabled:opacity-50 sm:text-sm" />
           <div className="flex justify-end px-2 pb-2">
             {running ? (
-              <button type="button" onClick={stop} aria-label="停止生成" title="停止生成" className="flex size-8 items-center justify-center rounded-full bg-ink text-card transition-colors hover:bg-ink/90">
+              <button type="button" onClick={() => void stop()} disabled={stopping} aria-label="停止生成" title={stopping ? "正在停止…" : "停止生成"} className="flex size-8 items-center justify-center rounded-full bg-ink text-card transition-colors hover:bg-ink/90 disabled:opacity-50">
                 <Square className="size-3 fill-current" />
               </button>
             ) : (
@@ -130,6 +130,8 @@ export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuest
             )}
           </div>
         </div>
+        {stopping && <p role="status" className="mt-2 text-xs text-muted">正在停止，请等待运行结果…</p>}
+        {stopError && <p role="alert" className="mt-2 text-xs text-muted">{stopError}</p>}
         <p className="mt-2 flex items-start gap-1 text-[11px] leading-4 text-faint">
           <Info className="mt-px size-3 shrink-0" />
           Assistant 可读取当前论文 PDF 并根据正文回答问题；扫描件、图表和图片中的内容可能无法识别。

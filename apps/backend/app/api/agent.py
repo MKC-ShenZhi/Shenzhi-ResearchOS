@@ -179,7 +179,7 @@ async def agent_knowledge_paper(paper_id: str):
 
     result = await knowledge_service.get_paper(paper_id)
     return KnowledgePaperDetailWire.model_validate(
-        result.model_dump(mode='json', by_alias=True, exclude={'topics'}),
+        result.model_dump(mode='json', by_alias=True, include=set(KnowledgePaperDetailWire.model_fields)),
     ).model_dump(mode='json', by_alias=True)
 
 
@@ -251,7 +251,7 @@ async def agent_knowledge_scholar_papers(
     page = await knowledge_service.get_scholar_papers(scholarId, limit=limit, offset=offset)
     items = [
         KnowledgePaperDetailWire.model_validate(
-            item.model_dump(mode='json', by_alias=True, exclude={'topics', 'platform_detail'}),
+            item.model_dump(mode='json', by_alias=True, include=set(KnowledgePaperDetailWire.model_fields)),
         ).model_dump(mode='json', by_alias=True)
         for item in page.items
     ]
