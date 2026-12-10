@@ -1,11 +1,15 @@
 import asyncio
 import unittest
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 from fastapi import FastAPI
 
 from app.api import knowledge
+from app.core.time import utc_now
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.schemas.nsfc_project import ProjectList, ProjectSummary
 from app.services.knowledge.project_directory import ProjectDirectory
@@ -77,11 +81,67 @@ class ProjectDirectoryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await directory.catalog(adapter), [project(1)])
                 self.assertEqual(adapter.search_projects.await_count, 3)
 
-                clock.return_value = 1301
+                clock.return_value = 101 + directory.max_snapshot_age
                 adapter.search_projects.side_effect = KnowledgeIntegrationError.timeout()
                 with self.assertRaises(KnowledgeIntegrationError) as error:
                     await directory.catalog(adapter)
                 self.assertEqual(error.exception.status_code, 504)
+
+    async def test_new_directory_recovers_a_snapshot_without_waiting_for_upstream(self):
+        adapter = AsyncMock(base_url='https://example.com')
+        adapter.search_projects.side_effect = KnowledgeIntegrationError.timeout()
+        snapshot = SimpleNamespace(
+            fetched_at=utc_now() - timedelta(hours=1),
+            payload=ProjectList(items=[project(1)], total=1).model_dump(mode='json'),
+        )
+        session = AsyncMock()
+        session.get.return_value = snapshot
+
+        @asynccontextmanager
+        async def scope():
+            yield session
+
+        module = 'app.services.knowledge.project_directory'
+        with patch(f'{module}.database_url', return_value='postgresql://example.com/db'), \
+                patch(f'{module}.session_scope', scope):
+            directory = ProjectDirectory()
+            first, second = await asyncio.gather(directory.catalog(adapter), directory.catalog(adapter))
+            self.assertEqual(first, [project(1)])
+            self.assertEqual(second, first)
+            session.get.assert_awaited_once()
+            with self.assertRaises(KnowledgeIntegrationError):
+                await directory._refresh
+            session.execute.assert_not_awaited()
+
+    async def test_expired_persisted_snapshot_is_not_used(self):
+        adapter = AsyncMock(base_url='https://example.com')
+        adapter.search_projects.return_value = ProjectList(items=[project(2)], total=1)
+        session = AsyncMock()
+        session.get.return_value = SimpleNamespace(
+            fetched_at=utc_now() - timedelta(days=2),
+            payload=ProjectList(items=[project(1)], total=1).model_dump(mode='json'),
+        )
+
+        @asynccontextmanager
+        async def scope():
+            yield session
+
+        module = 'app.services.knowledge.project_directory'
+        with patch(f'{module}.database_url', return_value='postgresql://example.com/db'), \
+                patch(f'{module}.session_scope', scope):
+            self.assertEqual(await ProjectDirectory().catalog(adapter), [project(2)])
+            adapter.search_projects.assert_awaited_once()
+            session.execute.assert_awaited_once()
+
+    async def test_transient_page_failure_retries_only_that_page(self):
+        adapter = AsyncMock()
+        first = ProjectList(items=[project(n) for n in range(50)], total=51)
+        last = ProjectList(items=[project(50)], total=51)
+        adapter.search_projects.side_effect = [first, KnowledgeIntegrationError.connection_unavailable(), last]
+        with patch('app.services.knowledge.project_directory.asyncio.sleep', new_callable=AsyncMock):
+            items = await ProjectDirectory().catalog(adapter)
+        self.assertEqual(len(items), 51)
+        self.assertEqual([call.args[2] for call in adapter.search_projects.await_args_list], [0, 50, 50])
 
     async def test_browse_route_filters_orders_and_paginates(self):
         app = FastAPI()
