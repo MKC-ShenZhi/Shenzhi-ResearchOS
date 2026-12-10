@@ -437,6 +437,23 @@ def map_scholar_profile(item: dict[str, Any]) -> ScholarProfile:
     elif not avatar or not avatar.startswith('https://'):
         avatar = None
     values['avatar_path'] = avatar
+    if isinstance(values.get('affiliations'), list):
+        affiliations = []
+        for affiliation in values['affiliations']:
+            if not isinstance(affiliation, dict):
+                affiliations.append(affiliation)
+                continue
+            affiliation = affiliation.copy()
+            path = _first_optional_string(affiliation, 'path', 'logo_path', 'logoPath')
+            affiliation.pop('logo_path', None)
+            affiliation.pop('logoPath', None)
+            if path and KNOWLEDGE_IMAGE_PATH.fullmatch(path):
+                path = f'/api/v1/knowledge/scholar-avatar?path={quote(path, safe="")}'
+            elif path and not path.startswith('https://'):
+                path = None
+            affiliation['path'] = path
+            affiliations.append(affiliation)
+        values['affiliations'] = affiliations
     result = _contract_model(lambda: ScholarProfile.model_validate(values))
     years = [entry.year for entry in result.annual_citations or []]
     if len(years) != len(set(years)):
