@@ -58,7 +58,7 @@ class BackendKnowledgeClient:
             'GET', f'/internal/knowledge/papers/{quote(paper_id, safe="")}',
         )
         result = KnowledgePaperDetailWire.model_validate(result).model_dump(
-            mode='json', by_alias=True,
+            mode='json',
         )
         return SimpleNamespace(**result)
 
