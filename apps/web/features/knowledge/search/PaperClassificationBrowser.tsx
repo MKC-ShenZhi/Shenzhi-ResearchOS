@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, X } from "lucide-react";
@@ -56,20 +56,20 @@ function toPaperHit(paper: DiscoveryPaperDto, rank: number): KnowledgePaperHit {
 export function PaperClassificationBrowser() {
   const params = useSearchParams();
   const [expandedDimension, setExpandedDimension] = useState<string | null>(null);
-  const [meetingFilter, setMeetingFilter] = useState<{ conference: string; year: number } | null>(null);
+  const [selectedMeetingFilter, setMeetingFilter] = useState<{ conference: string; year: number } | null | undefined>(undefined);
   const [meetingDialogOpen, setMeetingDialogOpen] = useState(false);
   const [meetingSearch, setMeetingSearch] = useState("");
   const [pendingConference, setPendingConference] = useState<string | null>(null);
   const conferences = useQuery(conferenceQueryOptions());
-  useEffect(() => {
+  const urlMeetingFilter = useMemo(() => {
     const name = params.get("conference")?.trim();
-    if (!name || !conferences.data) return;
-    const conference = conferences.data.items.find((item) => item.name === name);
-    if (!conference) return;
+    const conference = conferences.data?.items.find((item) => item.name === name);
+    if (!conference) return null;
     const requestedYear = Number(params.get("year"));
     const year = conference.years.includes(requestedYear) ? requestedYear : (conference.years[0] ?? 0);
-    if (year) setMeetingFilter({ conference: conference.name, year });
+    return year ? { conference: conference.name, year } : null;
   }, [params, conferences.data]);
+  const meetingFilter = selectedMeetingFilter === undefined ? urlMeetingFilter : selectedMeetingFilter;
   const [query, setQuery] = useState("");
   const discovery = useInfiniteQuery({
     queryKey: ["paper-classification-discovery"],
