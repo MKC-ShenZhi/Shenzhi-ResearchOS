@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from fractions import Fraction
 from hashlib import sha256
 import json
+import os
 from sqlalchemy import select, func, or_, text
 from app.core.database import session_scope
 from app.models.billing import BillingOrderRow, BillingPlanProfileRow, BillingPlanSkuRow
@@ -224,6 +225,7 @@ async def list_orders(user_id):
 
 
 async def create_order(user_id, body):
+    require(os.getenv('BILLING_CHECKOUT_ENABLED', 'true') == 'true', 'PAYMENT_CHECKOUT_PAUSED', 503)
     payment_mode = mode()
     adapter = provider(body.channel)
     plan = CATALOG[body.plan_id]
@@ -327,6 +329,7 @@ async def create_order(user_id, body):
 
 
 async def prepare_payment(user_id, order_id):
+    require(os.getenv('BILLING_CHECKOUT_ENABLED', 'true') == 'true', 'PAYMENT_CHECKOUT_PAUSED', 503)
     async with session_scope() as db:
         order = await owned(db, user_id, order_id)
         if order.payment_status != 'pending':
@@ -337,16 +340,36 @@ async def prepare_payment(user_id, order_id):
         if 'owner_snapshot' in order.snapshot:
             owner = await lock_owner(db, user_id)
             require(owner_snapshot(owner) == order.snapshot['owner_snapshot'], 'ENTITLEMENT_CHANGED')
-        if order.payment:
+        if payment_entry_current(order):
             return view(order)
-    adapter = provider(order.channel, order.mode)
-    require((adapter.app_id, adapter.merchant_id) == (order.app_id, order.merchant_id), 'PAYMENT_MERCHANT_CHANGED')
-    payment = await adapter.create_order(order)
+    # Serialize entry recovery for this order. The bounded channel call stays under
+    # the row lock so concurrent retries cannot invalidate each other's QR codes.
     async with session_scope() as db:
-        order = await db.scalar(select(BillingOrderRow).where(BillingOrderRow.order_id == order_id).with_for_update())
-        if order.payment_status == 'pending':
-            order.payment = payment
+        order = await db.scalar(select(BillingOrderRow).where(
+            BillingOrderRow.order_id == order_id).with_for_update())
+        require(order is not None and order.user_id == user_id, 'ORDER_NOT_FOUND', 404)
+        if order.payment_status != 'pending' or payment_entry_current(order):
+            return view(order)
+        adapter = provider(order.channel, order.mode)
+        require(adapter.app_id == order.app_id and ((order.channel == 'alipay' and order.mode == 'live') or
+                adapter.merchant_id == order.merchant_id), 'PAYMENT_MERCHANT_CHANGED')
+        started = now_utc()
+        payment = await adapter.create_order(order)  # Always the persisted UUID, including an unknown prior result.
+        if order.mode == 'live' and payment.get('code_url'):
+            seconds = 600 if order.channel == 'alipay' else 7200
+            payment = {**payment, 'expires_at': (started + timedelta(seconds=seconds)).isoformat()}
+        order.payment = payment
         return view(order)
+
+
+def payment_entry_current(order):
+    if not order.payment:
+        return False
+    if order.mode != 'live' or not order.payment.get('code_url'):
+        return True  # Preserve historical redirect entries and Mock behavior.
+    expires = order.payment.get('expires_at')
+    # Old QR entries have no generation timestamp: recover under the same UUID.
+    return bool(expires and datetime.fromisoformat(expires) > now_utc())
 
 
 async def confirm(channel, payment_mode, fact: PaymentFact):
@@ -355,8 +378,13 @@ async def confirm(channel, payment_mode, fact: PaymentFact):
     async with session_scope() as db:
         order = await db.scalar(select(BillingOrderRow).where(BillingOrderRow.order_id == fact.order_id).with_for_update())
         require(order is not None, 'ORDER_NOT_FOUND', 404)
-        require((order.channel, order.mode, order.amount, order.currency, order.merchant_id, order.app_id) ==
-                (channel, payment_mode, fact.amount, fact.currency, fact.merchant_id, fact.app_id), 'PAYMENT_FACT_MISMATCH', 400)
+        require((order.channel, order.mode, order.amount, order.currency, order.app_id) ==
+                (channel, payment_mode, fact.amount, fact.currency, fact.app_id), 'PAYMENT_FACT_MISMATCH', 400)
+        if channel == 'alipay' and payment_mode == 'live':
+            require(bool(fact.merchant_id), 'PAYMENT_FACT_MISMATCH', 400)
+            order.merchant_id = fact.merchant_id  # Actual signed seller fact, never expected configuration.
+        else:
+            require(order.merchant_id == fact.merchant_id, 'PAYMENT_FACT_MISMATCH', 400)
         if fact.status == 'paid':
             require(bool(fact.transaction_id), 'TRANSACTION_ID_REQUIRED', 400)
             require(order.transaction_id in (None, fact.transaction_id), 'TRANSACTION_CONFLICT', 400)

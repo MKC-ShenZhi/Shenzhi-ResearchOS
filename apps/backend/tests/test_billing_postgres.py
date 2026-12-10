@@ -2,7 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 import importlib.util
 import os
 from pathlib import Path
@@ -22,7 +22,7 @@ from agent_contracts.canonical import digest
 from agent_contracts.v2 import ModelIdentity, SkillIdentity, CallPermitRequest, PermitStart
 from app.main import app
 from app.models.agent_entitlements import (OwnerEntitlementRow, WindowCounterRow, GrantRootRow, EntitlementAuditRow)
-from app.models.billing import BillingOrderRow
+from app.models.billing import BillingOrderRow, BillingPlanSkuRow
 from app.schemas.admin_plans import PublishPlans, AssignPlans
 from app.schemas.billing import CreateOrder
 from app.services.agent_entitlements import admin
@@ -66,7 +66,7 @@ class BillingPostgresTests(unittest.IsolatedAsyncioTestCase):
         await self.publish('test')
 
     @staticmethod
-    def migrate(connection, names=('027_agent_entitlements', '028_formal_plans', '029_billing'), action='upgrade'):
+    def migrate(connection, names=('027_agent_entitlements', '028_formal_plans', '029_billing', '032_plan_management_and_skus'), action='upgrade'):
         for name in names:
             path = Path(__file__).resolve().parents[1] / 'migrations/versions' / (name + '.py')
             spec = importlib.util.spec_from_file_location(name, path)
@@ -316,30 +316,161 @@ class BillingPostgresTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_alipay_signed_callback_uses_same_fulfillment(self):
         await self.assert_live_alipay_signed_callback()
 
-    async def assert_live_alipay_signed_callback(self, plan='pro'):
-        # Ephemeral official-SDK fixtures only: page signing and callback verification require no network.
-        from tests.test_payment_providers import AlipayTests
-        keys = AlipayTests()
-        keys.setUp()
-        self.addCleanup(keys.doCleanups)
-        from urllib.parse import parse_qsl, urlencode
-        from alipay.aop.api.util.SignatureUtils import get_sign_content, sign_with_rsa2
-        with patch.dict(os.environ, {'ENVIRONMENT': 'production', 'BILLING_PAYMENT_MODE': 'live', 'BILLING_MOCK_ENABLED': 'false'}):
-            quoted = await service.quote('test', plan) if plan == 'research' else None
-            order = await service.create_order('test', CreateOrder(plan_id=plan, channel='alipay',
-                expected_quote={key: quoted[key] for key in ('quoted_at', 'quote_token')} if quoted else None))
-            payload = dict(parse_qsl(keys.body().decode()))
-            amount = f"{order['amount'] // 100}.{order['amount'] % 100:02d}"
-            payload.update(out_trade_no=order['order_id'], total_amount=amount)
-            payload.pop('sign'); payload.pop('sign_type')
-            signature = sign_with_rsa2(keys.private, get_sign_content(payload), 'utf-8')
-            raw = urlencode({**payload, 'sign': signature, 'sign_type': 'RSA2'})
+    async def test_live_wechat_signed_callback_uses_same_fulfillment(self):
+        await self.assert_live_alipay_signed_callback(channel='wechat')
+
+    async def test_checkout_pause_preserves_existing_payment_and_fulfillment(self):
+        order = await self.create()
+        with patch.dict(os.environ, {'BILLING_CHECKOUT_ENABLED':'false'}):
+            with self.assertRaisesRegex(EntitlementError, 'PAYMENT_CHECKOUT_PAUSED'):
+                await self.create()
+            with self.assertRaisesRegex(EntitlementError, 'PAYMENT_CHECKOUT_PAUSED'):
+                await service.prepare_payment('test', order['order_id'])
+            paid = await service.mock_pay('test', order['order_id'])
+            self.assertEqual((paid['payment_status'], paid['fulfillment_status']), ('paid', 'completed'))
+            self.assertEqual((await service.refresh('test', order['order_id']))['fulfillment_status'], 'completed')
+            async with self.scope() as db:
+                self.assertEqual(await db.scalar(select(func.count()).select_from(BillingOrderRow)), 1)
+
+    async def test_live_uuid_commits_before_unknown_channel_result_and_retries_same_trade(self):
+        from app.integrations.payment.wechat import WechatPayProvider
+        trades = set()
+        requests = []
+        async def create(adapter, order):
+            async with self.scope() as db:
+                saved = await db.get(BillingOrderRow, order.order_id)
+                self.assertIsNotNone(saved)
+                self.assertEqual(saved.payment, {})
+            requests.append((order.order_id, order.amount, order.app_id, order.merchant_id))
+            trades.add(order.order_id)  # Simulate successful external creation before response loss.
+            if len(requests) == 1:
+                raise EntitlementError('PAYMENT_SERVICE_FAILED', 502)
+            return {'kind':'qr', 'code_url':'test://restored'}
+        with patch.dict(os.environ, self.live_env()), patch.object(WechatPayProvider, 'create_order', new=create):
+            with self.assertRaisesRegex(EntitlementError, 'PAYMENT_SERVICE_FAILED'):
+                await self.create()
+            async with self.scope() as db:
+                order_id = (await db.scalar(select(BillingOrderRow))).order_id
+            restored = await service.prepare_payment('test', order_id)
+        self.assertEqual(requests[0], requests[1])
+        self.assertEqual(trades, {order_id})
+        self.assertEqual(restored['payment']['code_url'], 'test://restored')
+        self.assertIn('expires_at', restored['payment'])
+
+    @staticmethod
+    def live_env():
+        return {'BILLING_PAYMENT_MODE':'live', 'ALIPAY_APP_ID':'test-app',
+            'WECHAT_APP_ID':'test-app', 'WECHAT_MCH_ID':'test-merchant',
+            'PAYMENT_SERVICE_URL':'http://payment.test', 'PAYMENT_SERVICE_TOKEN':'internal-test'}
+
+    async def test_expired_qr_recovers_same_order_and_serializes_retries(self):
+        from app.integrations.payment.alipay import AlipayProvider
+        from app.integrations.payment.wechat import WechatPayProvider
+        for channel, cls, ttl in (('alipay', AlipayProvider, 600), ('wechat', WechatPayProvider, 7200)):
+            # Resolve each previous order before switching channel.
+            calls = []
+            async def create(adapter, order):
+                calls.append((order.order_id, order.amount, order.app_id, order.merchant_id))
+                await asyncio.sleep(0.01)
+                return {'kind':'qr', 'code_url':'test://qr-' + str(len(calls))}
+            with patch.dict(os.environ, self.live_env()), patch.object(cls, 'create_order', new=create):
+                result = await service.create_order('test', CreateOrder(plan_id='pro', channel=channel))
+                order_id = result['order_id']
+                self.assertGreater(datetime.fromisoformat(result['payment']['expires_at']), now_utc() + timedelta(seconds=ttl-30))
+                await service.prepare_payment('test', order_id)
+                self.assertEqual(len(calls), 1)
+                async with self.scope() as db:
+                    row = await db.get(BillingOrderRow, order_id)
+                    row.payment = {**row.payment, 'expires_at': (now_utc()-timedelta(seconds=1)).isoformat()}
+                recovered = await asyncio.gather(service.prepare_payment('test', order_id), service.prepare_payment('test', order_id))
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(calls[0], calls[1])
+                self.assertTrue(all(item['payment']['code_url'] == 'test://qr-2' for item in recovered))
+                # Unknown validity in historical QR entries is also recovered without changing identity.
+                async with self.scope() as db:
+                    row = await db.get(BillingOrderRow, order_id)
+                    row.payment = {'kind':'qr', 'code_url':'test://old'}
+                await service.prepare_payment('test', order_id)
+                self.assertEqual(calls[-1], calls[0])
+                async with self.scope() as db:
+                    row = await db.get(BillingOrderRow, order_id)
+                    row.payment_status = 'closed'
+
+    async def test_failed_entry_recovery_preserves_order_and_previous_entry(self):
+        from app.integrations.payment.alipay import AlipayProvider
+        from unittest.mock import AsyncMock
+        with patch.dict(os.environ, self.live_env()), patch.object(AlipayProvider, 'create_order',
+                new=AsyncMock(return_value={'kind':'qr', 'code_url':'test://previous'})):
+            result = await service.create_order('test', CreateOrder(plan_id='pro', channel='alipay'))
+        async with self.scope() as db:
+            row = await db.get(BillingOrderRow, result['order_id'])
+            row.payment = {'kind':'qr', 'code_url':'test://previous', 'expires_at': (now_utc()-timedelta(seconds=1)).isoformat()}
+            previous = dict(row.payment)
+        with patch.dict(os.environ, self.live_env()), patch.object(AlipayProvider, 'create_order',
+                new=AsyncMock(side_effect=EntitlementError('PAYMENT_SERVICE_FAILED', 502))):
+            with self.assertRaises(EntitlementError):
+                await service.prepare_payment('test', result['order_id'])
+        saved = await service.get_order('test', result['order_id'])
+        self.assertEqual(saved['payment'], previous)
+        self.assertEqual(saved['payment_status'], 'pending')
+
+    async def test_alipay_records_actual_seller_without_expected_recipient_matching(self):
+        if not os.getenv('PAYMENT_TEST_URL'):
+            self.skipTest('Isolated Java Payment not selected')
+        from tests.test_payment_providers import signed_alipay_body
+        from app.integrations.payment.alipay import AlipayProvider
+        from unittest.mock import AsyncMock
+        env = {**self.live_env(), 'ENVIRONMENT':'production', 'PAYMENT_SERVICE_URL':os.environ['PAYMENT_TEST_URL']}
+        with patch.dict(os.environ, env), patch.object(AlipayProvider, 'create_order',
+                new=AsyncMock(return_value={'kind':'qr','code_url':'test://qr'})):
+            order = await service.create_order('test', CreateOrder(plan_id='pro', channel='alipay'))
+            order_id = order['order_id']
+            async with self.scope() as db:
+                row = await db.get(BillingOrderRow, order_id)
+                self.assertEqual(row.merchant_id, '')
+                row.merchant_id = 'previous-recorded-seller'
+            raw = signed_alipay_body(order_id, order['amount']).encode()
+            headers = {'content-type':'application/x-www-form-urlencoded'}
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as callback:
+                wrong = signed_alipay_body(order_id, order['amount']+1).encode()
+                self.assertEqual((await callback.post('/api/v1/payment-webhooks/alipay', content=wrong, headers=headers)).status_code, 400)
                 for _ in range(2):
-                    response = await callback.post('/api/v1/payment-webhooks/alipay', content=raw,
-                        headers={'content-type': 'application/x-www-form-urlencoded'})
-                    self.assertEqual((response.status_code, response.text), (200, 'success'))
-                forged = await callback.post('/api/v1/payment-webhooks/alipay', content=raw.replace('total_amount=' + amount, 'total_amount=0.03'))
+                    self.assertEqual((await callback.post('/api/v1/payment-webhooks/alipay', content=raw, headers=headers)).status_code, 200)
+            saved = await service.refresh('test', order_id)
+            self.assertEqual((saved['payment_status'], saved['fulfillment_status']), ('paid','completed'))
+            self.assertIsNone(saved['fulfillment_error'])
+            async with self.scope() as db:
+                self.assertEqual((await db.get(BillingOrderRow, order_id)).merchant_id, 'test-merchant')
+                self.assertEqual(await db.scalar(select(func.count()).select_from(EntitlementAuditRow).where(EntitlementAuditRow.reason == 'paid_order')), 1)
+
+    async def assert_live_alipay_signed_callback(self, plan='pro', channel='alipay'):
+        if not os.getenv('PAYMENT_TEST_URL'):
+            self.skipTest('Isolated Java Payment not selected')
+        from tests.test_payment_providers import signed_alipay_body, signed_wechat_body
+        from app.integrations.payment.alipay import AlipayProvider
+        from app.integrations.payment.wechat import WechatPayProvider
+        provider_class = AlipayProvider if channel == 'alipay' else WechatPayProvider
+        from unittest.mock import AsyncMock
+        with patch.dict(os.environ, {'ENVIRONMENT': 'production', 'BILLING_PAYMENT_MODE': 'live', 'BILLING_MOCK_ENABLED': 'false',
+            'ALIPAY_APP_ID':'test-app',
+            'WECHAT_APP_ID':'test-app', 'WECHAT_MCH_ID':'test-merchant',
+            'PAYMENT_SERVICE_URL':os.environ['PAYMENT_TEST_URL'], 'PAYMENT_SERVICE_TOKEN':'internal-test'}), patch.object(
+                provider_class, 'create_order', new=AsyncMock(return_value={'kind':'qr','code_url':'test://qr'})):
+            quoted = await service.quote('test', plan) if plan == 'research' else None
+            order = await service.create_order('test', CreateOrder(plan_id=plan, channel=channel,
+                expected_quote={key: quoted[key] for key in ('quoted_at', 'quote_token')} if quoted else None))
+            # Rollback drain must not disable authenticated incoming facts.
+            self.enterContext(patch.dict(os.environ, {'BILLING_CHECKOUT_ENABLED':'false'}))
+            raw, headers = (signed_alipay_body(order['order_id'], order['amount']).encode(), {'content-type':'application/x-www-form-urlencoded'}) if channel == 'alipay' else signed_wechat_body(order['order_id'], order['amount'])
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as callback:
+                wrong, wrong_headers = (signed_alipay_body(order['order_id'], order['amount']+1).encode(), headers) if channel == 'alipay' else signed_wechat_body(order['order_id'], order['amount']+1)
+                rejected = await callback.post('/api/v1/payment-webhooks/'+channel, content=wrong, headers=wrong_headers)
+                self.assertEqual(rejected.status_code, 400)
+                self.assertEqual((await service.get_order('test', order['order_id']))['payment_status'], 'pending')
+                for _ in range(2):
+                    response = await callback.post('/api/v1/payment-webhooks/'+channel, content=raw, headers=headers)
+                    self.assertEqual(response.status_code, 200 if channel == 'alipay' else 204)
+                forged = await callback.post('/api/v1/payment-webhooks/'+channel, content=raw.replace(b'total_amount=', b'total_amount=9') if channel == 'alipay' else raw+b' ', headers=headers)
                 self.assertEqual(forged.status_code, 400)
             result = await service.get_order('test', order['order_id'])
             self.assertEqual((result['mode'], result['payment_status'], result['fulfillment_status']), ('live', 'paid', 'completed'))

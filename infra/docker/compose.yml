@@ -38,7 +38,7 @@ services:
     volumes:
       - ./secrets/payment:/run/secrets/payment:ro
     healthcheck:
-      test: [CMD, /payment, healthcheck]
+      test: [CMD, java, -jar, /app/payment.jar, healthcheck]
       interval: 10s
       timeout: 5s
       retries: 12
