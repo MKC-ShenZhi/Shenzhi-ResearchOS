@@ -2,7 +2,7 @@
 
 应用目录维护镜像；这里维护运行编排。原生 Node/Python 启动方式继续有效。
 app/full 还包含内部 Payment 容器，默认不要求商户凭据、不发布宿主端口。
-`prepare-env.py` 生成 `env/payment.env` 并与 Backend 配对独立服务凭据；支付模式、密钥挂载及 Mock 验收见 [Billing](../../docs/billing/README.md)。
+`prepare-env.py` 生成 `env/payment.env` 并与 Backend 配对独立服务凭据；Payment 为 Java 21 双渠道服务，默认两渠道关闭，不发布宿主端口；旧 Backend 商户密钥须经授权手动迁入 Payment 只读挂载，初始化工具不自动复制。支付模式、密钥挂载及 Mock 验收见 [Billing](../../docs/billing/README.md)。
 所有命令从本目录执行，要求 Python 3.12+、Docker Engine/Desktop（Linux containers）、Compose >=2.32.2（开发使用 Watch initial_sync）。
 首次拉镜像、安装锁定依赖需要访问 Docker Hub、GHCR、npm 和锁文件指定的 PyPI 镜像。
 Windows 使用 Docker Desktop WSL2 后端，确认 `docker version` 的 Server 可用。
