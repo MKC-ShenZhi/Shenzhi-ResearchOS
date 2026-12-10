@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/use-refresh-paper-interaction";
-import { Heart, History, LoaderCircle, Network, Square } from "lucide-react";
+import { Bookmark, BookOpen, CircleCheck, FileText, Folder, History, LoaderCircle, Network, Plus, Star, ThumbsUp } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -10,19 +10,20 @@ import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
 import { FeatureNavigationLink } from "@/components/common/feature-availability-provider";
 import { FolderMoreButton } from "./collection-picker";
+import type { SavedInteractionsTab } from "./saved-interactions";
 
-/** 我的文献库面板 —— 文件夹树 + 标签(对应知识库页面 SVG 第二栏) */
+/** 我的文献库导航：快捷视图、阅读状态与自定义文件夹。 */
 export function LibraryPanel({
   historyActive,
-  interactionsActive,
+  interactionTab,
   onInteractionsClick,
   onHistoryClick,
   selectedFolderId,
   onFolderClick,
 }: {
   historyActive: boolean;
-  interactionsActive: boolean;
-  onInteractionsClick: () => void;
+  interactionTab: SavedInteractionsTab | null;
+  onInteractionsClick: (tab: "collections" | "likes") => void;
   onHistoryClick: () => void;
   selectedFolderId: number | null;
   onFolderClick: (folderId: number) => void;
@@ -36,7 +37,10 @@ export function LibraryPanel({
   const [error, setError] = useState("");
   const { session, isPending } = useAuth();
   const sessionUserId = session?.user?.id ?? null;
-  const folders = !isPending && identityKey === sessionUserId ? storedFolders : [];
+  const folders = !isPending && identityKey === sessionUserId ? storedFolders.filter((folder) => folder.id > 0) : [];
+  const readingFolders = folders.filter((folder) => folder.is_default);
+  const customFolders = folders.filter((folder) => !folder.is_default);
+  const interactionsActive = interactionTab !== null;
 
   useEffect(() => {
     if (isPending || identityKey !== sessionUserId) return;
@@ -80,78 +84,63 @@ export function LibraryPanel({
         <h2 className="text-[15px] font-bold text-ink">我的文献库</h2>
       </div>
 
-      <button
-        type="button"
-        onClick={openCreate}
-        className="mt-4 flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-primary-soft text-sm font-medium text-primary transition-colors hover:bg-primary-soft/70"
-      >
-        <Square className="size-3 fill-current" />
-        新建文件夹
-      </button>
-
-      <p className="mt-2 px-1 text-xs text-faint">文件夹</p>
-      <ul className="mt-1.5 max-h-44 min-h-0 flex-1 space-y-0.5 overflow-y-auto lg:max-h-none overflow-x-hidden pr-1">
-        {loading && <li className="flex items-center justify-center py-4 text-xs text-faint"><LoaderCircle className="size-4 animate-spin" /></li>}
-        {!loading && folders.length === 0 && <li className="px-2 py-4 text-center text-xs text-faint">暂无文件夹</li>}
-        {folders.map((folder) => (
-          <li key={folder.id} className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onFolderClick(folder.id)}
-              className={cn(
-                "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm transition-colors",
-                !historyActive && !interactionsActive && folder.id === selectedFolderId
-                  ? "bg-primary-soft font-medium text-primary"
-                  : "text-ink-2 hover:bg-chip",
-              )}
-            >
-              <span
-                className={cn(
-                  "size-3.5 rounded-[4px]",
-                  !historyActive && !interactionsActive && folder.id === selectedFolderId ? "bg-primary" : "bg-ink-2/70",
-                )}
-              />
-              <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
-              <span
-                className={cn(
-                  "text-xs",
-                  !historyActive && !interactionsActive && folder.id === selectedFolderId
-                    ? "rounded-full bg-primary px-1.5 py-0.5 leading-none text-white"
-                    : "text-faint",
-                )}
-              >
-                {folder.paper_count}
-              </span>
+      <nav aria-label="文献导航" className="mt-5 max-h-72 min-h-0 space-y-4 overflow-y-auto overflow-x-hidden pr-1 lg:max-h-none lg:flex-1">
+        <section aria-label="快捷视图">
+          <h3 className="mb-2 px-2 text-xs text-faint">快捷视图</h3>
+          <div className="space-y-0.5">
+            <button type="button" disabled title="全部文献暂未开放" aria-label="全部文献（暂未开放）" className="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-faint">
+              <FileText className="size-4 shrink-0" />全部文献
             </button>
-            <FolderMoreButton onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />
-          </li>
-        ))}
-      </ul>
+            {([
+              { id: "collections", label: "已收藏", icon: Star },
+              { id: "likes", label: "已点赞", icon: ThumbsUp },
+            ] as const).map(({ id, label, icon: Icon }) => (
+              <button key={id} type="button" onClick={() => onInteractionsClick(id)} aria-pressed={interactionTab === id} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", interactionTab === id ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+                <Icon className="size-4 shrink-0" />{label}
+              </button>
+            ))}
+            <button type="button" onClick={onHistoryClick} aria-pressed={historyActive} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", historyActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+              <History className="size-4 shrink-0" />浏览历史
+            </button>
+          </div>
+        </section>
 
-      <div className="mt-auto">
-        <button
-          type="button"
-          onClick={onInteractionsClick}
-          aria-pressed={interactionsActive}
-          className={cn("mb-2 flex w-full items-center gap-2.5 rounded-lg p-2.5 text-left text-sm font-medium transition-colors hover:bg-primary-soft", interactionsActive ? "bg-primary-soft text-primary" : "bg-panel text-ink-2")}
-        >
-          <Heart className="size-4 text-primary" />
-          点赞与收藏
-        </button>
-        <FeatureNavigationLink href="/knowledge/graph" className="mb-3 flex items-center gap-2.5 rounded-lg bg-panel p-2.5 text-xs text-ink-2 transition-colors hover:bg-primary-soft">
+        {[
+          { label: "阅读状态", items: readingFolders },
+          { label: "自定义文件夹", items: customFolders },
+        ].map(({ label, items: groupFolders }) => (
+          <section key={label} aria-label={label} className="border-t border-line pt-4">
+            <div className="mb-2 flex items-center justify-between px-2">
+              <h3 className="text-xs text-faint">{label}</h3>
+              {label === "自定义文件夹" && <button type="button" onClick={openCreate} aria-label="新建文件夹" title="新建文件夹" className="cursor-pointer rounded-md p-1 text-muted transition-colors hover:bg-chip hover:text-primary"><Plus className="size-4" /></button>}
+            </div>
+            <ul className="space-y-0.5">
+              {loading && <li className="flex items-center justify-center py-4 text-xs text-faint"><LoaderCircle className="size-4 animate-spin" /></li>}
+              {!loading && groupFolders.length === 0 && <li className="px-2 py-3 text-xs text-faint">{label === "阅读状态" ? "暂无阅读状态文件夹" : "暂无自定义文件夹"}</li>}
+              {groupFolders.map((folder) => {
+                const active = !historyActive && !interactionsActive && folder.id === selectedFolderId;
+                const Icon = !folder.is_default ? Folder : folder.name === "在读" ? BookOpen : folder.name === "已读" ? CircleCheck : Bookmark;
+                return (
+                  <li key={folder.id} className="flex items-center gap-1">
+                    <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+                      <Icon className="size-4 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
+                      <span className={cn("text-xs tabular-nums", active ? "text-primary" : "text-faint")}>{folder.paper_count}</span>
+                    </button>
+                    <FolderMoreButton onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </nav>
+
+      <div className="mt-auto shrink-0 border-t border-line pt-4">
+        <FeatureNavigationLink href="/knowledge/graph" className="flex items-center gap-2.5 rounded-lg bg-panel p-2.5 text-sm text-ink-2 transition-colors hover:bg-primary-soft">
           <Network className="size-4 text-primary" />
           关系图谱
         </FeatureNavigationLink>
-        <hr className="mb-3 border-line" />
-
-        <button
-          type="button"
-          onClick={onHistoryClick}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm text-ink-2 transition-colors hover:bg-chip"
-        >
-          <History className={cn("size-3.5", historyActive && "text-primary")} />
-          浏览历史
-        </button>
       </div>
       {dialog && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/20 p-4" role="presentation">

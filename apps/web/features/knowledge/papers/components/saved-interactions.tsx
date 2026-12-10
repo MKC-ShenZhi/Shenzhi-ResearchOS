@@ -18,16 +18,19 @@ import { TOPICS_QUERY_KEY } from "@/features/knowledge/topics/topic-metadata";
 import { topicHref } from "@/features/knowledge/topics/topic-url-state";
 import { useCollections } from "@/stores/collections";
 
-type Tab = "likes" | "collections" | "topics";
+export type SavedInteractionsTab = "likes" | "collections" | "topics";
 const PAGE_SIZE = 20;
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: SavedInteractionsTab; label: string }[] = [
   { id: "likes", label: "点赞的论文" },
   { id: "collections", label: "收藏的论文" },
   { id: "topics", label: "关注的主题" },
 ];
 
-export function SavedInteractions({ userId }: { userId: string | null }) {
-  const [tab, setTab] = useState<Tab>("likes");
+export function SavedInteractions({ userId, tab, onTabChange }: {
+  userId: string | null;
+  tab: SavedInteractionsTab;
+  onTabChange: (tab: SavedInteractionsTab) => void;
+}) {
   const [query, setQuery] = useState("");
   const [pages, setPages] = useState({ likes: 1, collections: 1 });
   const enabled = Boolean(userId);
@@ -83,7 +86,7 @@ export function SavedInteractions({ userId }: { userId: string | null }) {
         <div role="tablist" aria-label="我的互动分类" className="flex gap-2 overflow-x-auto border-b border-line pb-3">
           {TABS.map((item) => {
             const count = item.id === "likes" ? likes.data?.total : item.id === "collections" ? collections.data?.total : follows.data?.total;
-            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => { setTab(item.id); setQuery(""); }} className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${tab === item.id ? "bg-primary-soft text-primary" : "text-muted hover:bg-panel hover:text-ink"}`}>{item.label} <span className="ml-2 tabular-nums text-xs">{count ?? "—"}</span></button>;
+            return <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => { onTabChange(item.id); setQuery(""); }} className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${tab === item.id ? "bg-primary-soft text-primary" : "text-muted hover:bg-panel hover:text-ink"}`}>{item.label} <span className="ml-2 tabular-nums text-xs">{count ?? "—"}</span></button>;
           })}
         </div>
 

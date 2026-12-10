@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useInteractionIdentity } from "@/features/knowledge/interactions/use-interaction-identity";
 import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/use-refresh-paper-interaction";
-import { MoreHorizontal, Search, Upload } from "lucide-react";
+import { MoreHorizontal, Plus, Search } from "lucide-react";
 import { apiJson, ApiError, expectedUserHeaders } from "@/clients/backend/http";
 import { deletePrivatePaper, listPrivatePapers, privatePaperFileHref, uploadPrivatePaper, type PrivatePaper } from "@/clients/backend/private-papers";
 import type { CollectionPaperListResponse } from "@/clients/knowledge";
@@ -138,9 +138,13 @@ export function LibraryTable({ folderId }: { folderId: number | null }) {
 
   return (
     <section className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 lg:h-full lg:min-h-0 lg:p-8">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 max-w-[460px] flex-1"><Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint" /><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="搜索本页深知论文及私有论文" placeholder="搜索本页深知论文及私有论文" className="h-10 w-full rounded-xl border border-line bg-card pl-10 pr-4 text-sm text-ink outline-none placeholder:text-faint focus-visible:border-primary/50" /></div>
         {normalizedQuery && <span className="text-xs text-faint">已显示匹配 {items.length + matchingPrivatePapers.length} 篇</span>}
+        {folderId !== null && folderId > 0 && <div className="ml-auto shrink-0">
+          <input ref={fileInput} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(event) => { void handlePrivateUpload(event.target.files?.[0]); event.target.value = ""; }} />
+          <Button className="rounded-xl" disabled={uploading} onClick={() => fileInput.current?.click()}><Plus className="size-4" />{uploading ? "上传中…" : "添加文献"}</Button>
+        </div>}
       </div>
       <section className="mt-5 rounded-2xl bg-card p-3 sm:p-5 shadow-card" aria-label="深知论文">
       <h2 className="text-base font-semibold text-ink">深知论文</h2>
@@ -173,8 +177,6 @@ export function LibraryTable({ folderId }: { folderId: number | null }) {
             >
               私有论文 <span className="ml-1 text-xs font-normal text-muted">{normalizedQuery ? matchingPrivatePapers.length : privatePapers.length}</span>
             </button></h2>
-            <input ref={fileInput} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(event) => { void handlePrivateUpload(event.target.files?.[0]); event.target.value = ""; }} />
-            <Button className="rounded-xl" disabled={uploading} onClick={() => fileInput.current?.click()}><Upload className="size-4" />{uploading ? "上传中…" : "上传私有论文"}</Button>
           </div>
           {uploadError && <p role="alert" className="mt-4 text-sm text-danger">{uploadError}</p>}
           <div id="private-paper-list" hidden={!privateTabOpen}>
