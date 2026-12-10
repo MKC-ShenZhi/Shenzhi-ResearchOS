@@ -117,6 +117,8 @@ test("both channels restore QR codes in the modal without browser payment confir
     const qr = h.tree.find((node) => node.type === "payment-code")!;
     assert.equal(qr.props.value, "test://qr");
     assert.ok(String(qr.props.label).includes(channel === "alipay" ? "支付宝" : "微信"));
+    const frame = h.tree.find((node) => String(node.props.className).includes(channel === "alipay" ? "border-sky-200" : "border-emerald-200"));
+    assert.ok(frame, "QR frame identifies the selected payment channel");
     assert.deepEqual(h.calls, []);
   }
 });

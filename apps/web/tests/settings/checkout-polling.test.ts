@@ -23,7 +23,7 @@ test("real query polling reads local state through channel-query restrictions an
   const query = load("@tanstack/react-query");
   const client = new query.QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const root = createRoot(dom.window.document.getElementById("root"));
-  let confirmed = false, reads = 0, channelQueries = 0, updates = 0;
+  let confirmed = false, delivered = false, reads = 0, channelQueries = 0, updates = 0;
   const order = { order_id: "a".repeat(32), plan_id: "pro", amount: 123, currency: "CNY", channel: "alipay",
     mode: "live", payment_status: "pending", fulfillment_status: "pending", payment: { code_url: "test://qr", expires_at: "2099-01-01T00:00:00Z" } };
   const deps: Record<string, unknown> = {
@@ -35,7 +35,7 @@ test("real query polling reads local state through channel-query restrictions an
     "./billing-state": { billingMessage: (code: string) => code },
     "@/components/ui/button": { Button: ({ children, variant: _variant, size: _size, ...props }: Record<string, unknown>) => React.createElement("button", props, children) },
     "@/clients/backend/billing": { billing: {
-      order: async () => { reads++; return { ...order, payment_status: confirmed ? "paid" : "pending", fulfillment_status: confirmed ? "completed" : "pending" }; },
+      order: async () => { reads++; return { ...order, payment_status: confirmed ? "paid" : "pending", fulfillment_status: delivered ? "completed" : "pending" }; },
       action: async () => { channelQueries++; throw new Error("PAYMENT_QUERY_IDENTITY_UNVERIFIED"); },
     } },
   };
@@ -53,10 +53,24 @@ test("real query polling reads local state through channel-query restrictions an
     assert.ok(reads >= 2, "local reads continue while the channel query would reject identity");
     assert.equal(channelQueries, 0);
     confirmed = true; // The server has committed a verified notification and fulfilled the order.
+    for (let attempt = 0; attempt < 20 && !dom.window.document.body.textContent.includes("请勿重复付款"); attempt++) {
+      await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
+    }
+    assert.match(dom.window.document.body.textContent, /请勿重复付款/);
+    assert.ok(!dom.window.document.body.textContent.includes("test QR"));
+    assert.ok(!dom.window.document.body.textContent.includes("权益已到账"));
+    delivered = true;
     for (let attempt = 0; attempt < 20 && !dom.window.document.body.textContent.includes("权益已到账"); attempt++) {
       await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
     }
     assert.match(dom.window.document.body.textContent, /付款完成，权益已到账/);
+    assert.match(dom.window.document.body.textContent, /支付成功/);
+    assert.ok(!dom.window.document.body.textContent.includes("test QR"));
+    assert.ok(!dom.window.document.body.textContent.includes("取消"));
+    assert.ok(!dom.window.document.body.textContent.includes("获取支付二维码"));
+    const readsAtCompletion = reads;
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+    assert.equal(reads, readsAtCompletion, "completion stops polling");
     assert.ok(updates > 0);
     assert.equal(channelQueries, 0);
   } finally {
