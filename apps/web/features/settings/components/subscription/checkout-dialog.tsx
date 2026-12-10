@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check, CreditCard, LoaderCircle, X } from "lucide-react";
 import { billing, type BillingOrder, type BillingPlan, type BillingSku } from "@/clients/backend/billing";
 import type { SettingsLocale } from "@/clients/settings";
+import { PaymentCode } from "./payment-code";
 import { billingMessage } from "./billing-state";
 import { Button } from "@/components/ui/button";
 
@@ -25,6 +26,7 @@ export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now =
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
+  const [channel, setChannel] = useState<"alipay" | "wechat">(pendingOrder?.channel ?? "alipay");
   const quote = useQuery({
     queryKey: ["billing-quote", userId, plan.plan_id],
     queryFn: () => billing.quote(userId, plan.plan_id),
@@ -35,16 +37,17 @@ export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now =
     refetchOnWindowFocus: false,
   });
   const mutation = useMutation({
-    mutationFn: () => {
-      if (pendingOrder) return billing.action(userId, pendingOrder.order_id, "payment");
+    mutationFn: (existingOrder?: BillingOrder) => {
+      const existing = existingOrder ?? pendingOrder;
+      if (existing) return billing.action(userId, existing.order_id, "payment");
       if (upgrade) {
         if (!quote.data) throw new Error("QUOTE_REQUIRED");
         if (Date.now() >= Date.parse(quote.data.quote_expires_at)) throw new Error("QUOTE_EXPIRED");
-        return billing.create(userId, plan.plan_id, "alipay", { quoted_at: quote.data.quoted_at, quote_token: quote.data.quote_token });
+        return billing.create(userId, plan.plan_id, channel, { quoted_at: quote.data.quoted_at, quote_token: quote.data.quote_token });
       }
       return sku?.sku_id
-        ? billing.create(userId, plan.plan_id, "alipay", undefined, sku.sku_id)
-        : billing.create(userId, plan.plan_id, "alipay");
+        ? billing.create(userId, plan.plan_id, channel, undefined, sku.sku_id)
+        : billing.create(userId, plan.plan_id, channel);
     },
     onSuccess: (order) => {
       onUpdated();
@@ -59,7 +62,24 @@ export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now =
     },
   });
   const order = mutation.data ?? pendingOrder;
-  const legacyWechat = order?.channel === "wechat";
+  const activeChannel = order?.channel ?? channel;
+  const status = useQuery({
+    queryKey: ["checkout-payment", userId, order?.order_id],
+    queryFn: () => billing.order(userId, order!.order_id),
+    enabled: !!order && order.payment_status !== "closed" && order.fulfillment_status !== "completed",
+    refetchInterval: (query) => query.state.data && (query.state.data.payment_status === "closed" || query.state.data.fulfillment_status === "completed") ? false : 5000,
+    retry: false,
+  });
+  const displayedOrder = status.data ?? order;
+  const entryExpired = !!order?.payment.code_url && (!order.payment.expires_at || now >= Date.parse(order.payment.expires_at));
+  const reportedStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!status.data || (status.data.payment_status === "pending" && !status.data.fulfillment_error)) return;
+    const key = `${status.data.order_id}:${status.data.payment_status}:${status.data.fulfillment_status}:${status.data.fulfillment_error ?? ""}`;
+    if (reportedStatus.current === key) return;
+    reportedStatus.current = key;
+    onUpdated();
+  }, [status.data, onUpdated]);
   const quoted = upgrade && !order ? quote.data : undefined;
   const quoteExpired = !!quoted && now >= Date.parse(quoted.quote_expires_at);
   const unitAmount = sku?.amount_fen ?? plan.amount;
@@ -115,14 +135,13 @@ export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now =
 
         <fieldset className="mt-5"><legend className="mb-2.5 text-xs font-medium text-ink-2">{zh ? "支付方式" : "Payment method"}</legend>
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex items-center justify-between gap-2 rounded-lg border border-primary bg-primary-soft/40 px-3 py-3 text-sm text-primary"><span className="flex items-center gap-2"><input type="radio" name="checkout-channel" checked={!legacyWechat} disabled={legacyWechat} readOnly aria-label={zh ? "支付宝" : "Alipay"} className="accent-primary" /><span>{zh ? "支付宝" : "Alipay"}</span></span><Check className="size-3.5" aria-hidden="true" /></label>
-            <label className="flex items-center gap-2 rounded-lg border border-line bg-chip/40 px-3 py-3 text-xs text-muted"><input type="radio" name="checkout-channel" checked={legacyWechat} readOnly disabled aria-label={zh ? "微信支付，暂未接入" : "WeChat Pay, unavailable"} /><span>{zh ? "微信支付" : "WeChat Pay"}<span className="mt-0.5 block text-[10px]">{zh ? "暂未接入" : "Unavailable"}</span></span></label>
+            {(["alipay", "wechat"] as const).map((method) => <label key={method} className="flex items-center justify-between gap-2 rounded-lg border border-line px-3 py-3 text-sm"><span className="flex items-center gap-2"><input type="radio" name="checkout-channel" checked={activeChannel === method} disabled={busy || !!order} onChange={() => setChannel(method)} className="accent-primary" /><span>{method === "alipay" ? (zh ? "支付宝" : "Alipay") : (zh ? "微信支付" : "WeChat Pay")}</span></span>{activeChannel === method && <Check className="size-3.5" aria-hidden="true" />}</label>)}
           </div>
         </fieldset>
 
         <div className="mt-4 space-y-2 text-[11px] leading-5 text-muted">
           <p>{paymentMode === "mock" ? (zh ? "开发测试模式，不会真实扣款。" : "Development mode. No real charge.") : (zh ? "单次购买，不会自动续费。" : "One-time purchase. No automatic renewal.")}</p>
-          <p>{legacyWechat ? (zh ? "已有微信待支付订单，需在近期订单中继续处理，无法改为支付宝。" : "An existing WeChat order must be continued in your order history; its channel cannot be changed.") : order ? (zh ? "将继续已有待支付订单，无需重复下单。" : "Continue your pending order without creating another.") : isUpgrade ? (zh ? "本次支付后即可使用 Research 研究版。" : "Access Research features after payment.") : (zh ? "同套餐续费延长当前有效期；新购从权益实际到账时起按月计算。" : "Same-plan renewals extend your term. New purchases start at fulfillment, measured in months.")}</p>
+          <p>{order ? (zh ? "将继续已有待支付订单，无需重复下单。" : "Continue your pending order without creating another.") : isUpgrade ? (zh ? "本次支付后即可使用 Research 研究版。" : "Access Research features after payment.") : (zh ? "同套餐续费延长当前有效期；新购从权益实际到账时起按月计算。" : "Same-plan renewals extend your term. New purchases start at fulfillment, measured in months.")}</p>
         </div>
 
         {expiresAt && <p className="mt-2 text-xs text-muted">{zh ? "预计有效期至：" : "Expected expiry: "}{new Date(expiresAt).toLocaleString(locale)}</p>}
@@ -131,13 +150,19 @@ export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now =
           {quote.isPending ? <p role="status">{zh ? "正在获取升级报价…" : "Getting upgrade quote…"}</p> : quote.error ? <p role="alert">{billingMessage(quote.error.message, zh)}</p> : quoted && <p>{quoteExpired ? billingMessage("QUOTE_EXPIRED", zh) : `${zh ? "报价有效期至：" : "Quote valid until: "}${new Date(quoted.quote_expires_at).toLocaleString(locale)}`}</p>}
           <Button variant="ghost" size="sm" disabled={quote.isFetching || busy} onClick={() => { mutation.reset(); void quote.refetch(); }}>{zh ? "重新获取报价" : "Get a new quote"}</Button>
         </div>}
+        {order?.payment.code_url && displayedOrder?.payment_status === "pending" && <div className="mt-4 space-y-3">
+          {entryExpired ? <><p role="status" className="text-xs">{zh ? "支付二维码已过期或有效期未知，请重新获取。" : "The payment QR code has expired or its validity is unknown. Get it again."}</p><Button variant="outline" disabled={busy} onClick={() => mutation.mutate(order)}>{zh ? "重新获取支付二维码" : "Get payment QR code again"}</Button></> : <div className="w-fit rounded-xl bg-white p-3"><PaymentCode value={order.payment.code_url} label={activeChannel === "alipay" ? (zh ? "使用支付宝扫码" : "Scan with Alipay") : (zh ? "使用微信扫码" : "Scan with WeChat")} /></div>}
+          <Button variant="outline" disabled={status.isFetching} onClick={() => { void status.refetch(); }}>{zh ? "查询支付状态" : "Check payment status"}</Button>
+          {status.error && <p role="alert" className="text-xs">{billingMessage(status.error.message, zh)}</p>}
+        </div>}
+        {displayedOrder && displayedOrder.payment_status !== "pending" && <p role="status" className="mt-3 text-xs">{displayedOrder.fulfillment_status === "completed" ? (zh ? "付款完成，权益已到账。" : "Payment complete. Access delivered.") : (zh ? "订单状态已更新，请查看订单。" : "Order status updated. View your orders.")}</p>}
         {mutation.error && <p role="alert" className="mt-3 rounded-lg bg-danger-soft p-3 text-xs leading-5 text-danger">{billingMessage(mutation.error.message, zh)}</p>}
-        {mutation.data && !legacyWechat && !mutation.data.payment.redirect_url && <p role="status" className="mt-3 text-xs leading-5 text-muted">{zh ? "订单已保存，请在近期订单中查看支付或权益到账状态。" : "Order saved. Check payment and entitlement status in your orders."}</p>}
+        {mutation.data && !mutation.data.payment.redirect_url && !mutation.data.payment.code_url && <p role="status" className="mt-3 text-xs leading-5 text-muted">{zh ? "订单已保存，请在近期订单中查看支付或权益到账状态。" : "Order saved. Check payment and entitlement status in your orders."}</p>}
 
         <div className="mt-5 flex items-center justify-between border-t border-line pt-4"><span className="text-xs text-muted">{zh ? "本次应付" : "Amount due"}</span><strong className="text-lg tabular-nums">{amount}</strong></div>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={onClose}>{zh ? "取消" : "Cancel"}</Button>
-          {legacyWechat || (mutation.data && (mutation.data.payment_status !== "pending" || !mutation.data.payment.redirect_url)) ? <Button onClick={onViewOrders}>{zh ? "查看订单" : "View orders"}</Button> : mutation.data?.payment.redirect_url ? <a href={mutation.data.payment.redirect_url} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground outline-none hover:bg-primary-deep focus-visible:ring-2 focus-visible:ring-primary">{zh ? "继续前往支付宝" : "Continue to Alipay"}<ArrowUpRight className="size-4" aria-hidden="true" /></a> : <Button disabled={busy || paymentMode === "disabled" || (upgrade && !pendingOrder && (!quoted || quote.isFetching || !!quote.error || quoteExpired))} onClick={() => mutation.mutate()}>{busy ? <><LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{zh ? "正在获取支付入口…" : "Preparing payment…"}</> : <>{paymentMode === "mock" ? (zh ? "创建测试订单" : "Create test order") : (zh ? "前往支付宝支付" : "Continue to Alipay")}<ArrowUpRight aria-hidden="true" /></>}</Button>}
+          {(mutation.data && (mutation.data.payment_status !== "pending" || !mutation.data.payment.redirect_url)) ? <Button onClick={onViewOrders}>{zh ? "查看订单" : "View orders"}</Button> : mutation.data?.payment.redirect_url ? <a href={mutation.data.payment.redirect_url} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground outline-none hover:bg-primary-deep focus-visible:ring-2 focus-visible:ring-primary">{zh ? "继续前往支付宝" : "Continue to Alipay"}<ArrowUpRight className="size-4" aria-hidden="true" /></a> : <Button disabled={busy || paymentMode === "disabled" || (upgrade && !pendingOrder && (!quoted || quote.isFetching || !!quote.error || quoteExpired))} onClick={() => mutation.mutate(order)}>{busy ? <><LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{zh ? "正在获取支付入口…" : "Preparing payment…"}</> : <>{paymentMode === "mock" ? (zh ? "创建测试订单" : "Create test order") : (zh ? "获取支付二维码" : "Get payment QR code")}<ArrowUpRight aria-hidden="true" /></>}</Button>}
         </div>
       </div>
     </div>

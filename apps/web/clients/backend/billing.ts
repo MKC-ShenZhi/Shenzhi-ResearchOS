@@ -31,7 +31,7 @@ export type BillingOrder = {
   channel: "wechat" | "alipay"; mode: "mock" | "live";
   payment_status: "pending" | "paid" | "closed";
   fulfillment_status: "pending" | "completed"; fulfillment_error: string | null;
-  created_at: string; payment: { kind?: string; code_url?: string; redirect_url?: string };
+  created_at: string; payment: { kind?: string; code_url?: string; redirect_url?: string; expires_at?: string };
   action?: "purchase" | "renew" | "upgrade"; subscription_expires_at?: string | null;
   quote_expires_at?: string | null;
 };
@@ -43,6 +43,7 @@ export type BillingQuote = {
 export const billing = {
   plans: (userId: string) => apiJson<{ items: BillingPlan[]; payment_mode: string }>("/billing/plans", { headers: expectedUserHeaders(userId) }),
   subscription: (userId: string) => apiJson<Subscription>("/billing/subscription", { headers: expectedUserHeaders(userId) }),
+  order: (userId: string, id: string) => apiJson<BillingOrder>(`/billing/orders/${encodeURIComponent(id)}`, { headers: expectedUserHeaders(userId) }),
   orders: (userId: string) => apiJson<{ items: BillingOrder[] }>("/billing/orders", { headers: expectedUserHeaders(userId) }),
   quote: (userId: string, plan_id: string) => apiJson<BillingQuote>("/billing/quote", {
     method: "POST", headers: expectedUserHeaders(userId), body: JSON.stringify({ plan_id }),

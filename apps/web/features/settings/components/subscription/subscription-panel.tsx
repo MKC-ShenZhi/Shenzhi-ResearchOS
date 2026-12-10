@@ -9,21 +9,10 @@ import Link from "next/link";
 import { ArrowRight, BookOpen, CalendarClock, ChevronDown, CreditCard, Files, Gauge, Layers, MessagesSquare, Search, Telescope, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { purchaseBlock, billingMessage } from "./billing-state";
+import { PaymentCode } from "./payment-code";
 import { CheckoutDialog } from "./checkout-dialog";
 import { Button } from "@/components/ui/button";
 
-function PaymentCode({ value, label }: { value: string; label: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void import("qrcode").then((qr) => {
-      if (active && canvas.current) return qr.toCanvas(canvas.current, value, { width: 240, margin: 4 });
-    }).catch(() => { if (active) setError(true); });
-    return () => { active = false; };
-  }, [value]);
-  return <div>{error ? <p role="alert">{label}: {value}</p> : <canvas ref={canvas} role="img" aria-label={label} className="max-w-full" />}</div>;
-}
 
 const text = {
   "zh-CN": {
@@ -31,26 +20,26 @@ const text = {
     expires: "有效期至", active: "生效中", expired: "已到期", disabled: "已停用", unassigned: "未分配",
     unavailable: "支付尚未启用", buy: "购买 / 续费", unpublished: "暂不可购买", days: "天", tokens: "Token / 天",
     method: "支付方式", wechat: "微信支付", alipay: "支付宝", recent: "近期订单", pay: "前往支付宝支付",
-    scan: "请使用微信扫描二维码支付", confirm: "模拟支付成功", refresh: "查询支付 / 重试履约",
+    scan: "请使用对应支付 App 扫描二维码支付", confirm: "模拟支付成功", refresh: "查询支付 / 重试履约",
     pending: "等待支付", paid: "已支付，等待权益到账", completed: "支付完成，权益已到账", closed: "订单已关闭",
     prepare: "获取支付入口", loading: "加载中…",
     drain: "请等待当前 Agent 任务及用量结算结束，再重试权益发放。", blocked: "当前权益已变更，暂时无法发放；请联系管理员处理此已支付订单。",
     managed: "当前权益由管理员维护，不能通过购买覆盖。", change: "有效期内不可切换套餐",
     conflict: "已有其他套餐的未完成订单，请先完成支付及权益到账，再购买其他套餐。",
-    identity: "支付宝查询无法验证收款身份，请等待支付通知确认后再查询订单。",
+    identity: "支付宝查单响应缺少可核验的 App 身份，请等待支付通知确认后再查询订单。",
   },
   en: {
     login: "Sign in to view and purchase subscriptions.", title: "Current subscription", none: "No plan assigned", permanent: "Permanent entitlement",
     expires: "Valid until", active: "Active", expired: "Expired", disabled: "Disabled", unassigned: "Unassigned",
     unavailable: "Payments are disabled", buy: "Purchase / renew", unpublished: "Unavailable", days: "days", tokens: "tokens / day",
     method: "Payment method", wechat: "WeChat Pay", alipay: "Alipay", recent: "Recent orders", pay: "Continue to Alipay",
-    scan: "Scan with WeChat to pay", confirm: "Simulate successful payment", refresh: "Check payment / retry fulfillment",
+    scan: "Scan with the selected payment app", confirm: "Simulate successful payment", refresh: "Check payment / retry fulfillment",
     pending: "Awaiting payment", paid: "Paid, awaiting fulfillment", completed: "Payment complete, entitlement delivered", closed: "Order closed",
     prepare: "Get payment link", loading: "Loading…",
     drain: "Wait for current Agent tasks and usage settlement to finish, then retry fulfillment.", blocked: "Your entitlement has changed. Contact an administrator about this paid order.",
     managed: "Your current entitlement is managed by an administrator and cannot be replaced by a purchase.", change: "Plan change unavailable",
     conflict: "An unfinished order exists for another plan. Complete payment and fulfillment before buying another plan.",
-    identity: "Alipay query cannot verify the recipient. Wait for the payment notification, then check again.",
+    identity: "Alipay query cannot independently attest the App identity. Wait for the payment notification, then check again.",
   },
 };
 
@@ -181,9 +170,9 @@ function SubscriptionForUser({ locale, userId }: { locale: SettingsLocale; userI
             {order.fulfillment_error && <p className="text-sm text-muted">{order.fulfillment_error === "ENTITLEMENT_CHANGED" ? t.blocked : billingMessage(order.fulfillment_error, zh)}</p>}
             {order.action === "upgrade" && order.payment_status === "pending" && order.quote_expires_at && Date.parse(order.quote_expires_at) <= now && <p className="text-xs text-muted">{billingMessage("QUOTE_EXPIRED", zh)}</p>}
             {order.payment_status === "pending" && !(order.action === "upgrade" && (!order.quote_expires_at || Date.parse(order.quote_expires_at) <= now)) && <>
-              {order.payment.code_url && <div className="w-fit rounded-xl border border-line bg-white p-3"><PaymentCode key={order.payment.code_url} value={order.payment.code_url} label={t.scan} /><p className="mt-2 text-center text-xs text-gray-600">{t.scan}</p></div>}
+              {order.payment.code_url && order.payment.expires_at && now < Date.parse(order.payment.expires_at) && <div className="w-fit rounded-xl border border-line bg-white p-3"><PaymentCode key={order.payment.code_url} value={order.payment.code_url} label={t.scan} /><p className="mt-2 text-center text-xs text-gray-600">{t.scan}</p></div>}
               {order.payment.redirect_url && <a className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary-deep" href={order.payment.redirect_url} target="_blank" rel="noopener noreferrer">{t.pay}<ArrowRight className="size-3.5" aria-hidden="true" /></a>}
-              {!order.payment.kind && <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ order, action: "payment" })}>{t.prepare}</Button>}
+              {(!order.payment.kind || (order.payment.code_url && (!order.payment.expires_at || now >= Date.parse(order.payment.expires_at)))) && <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ order, action: "payment" })}>{t.prepare}</Button>}
               {order.mode === "mock" && data.plans.payment_mode === "mock" && <Button disabled={mutation.isPending} onClick={() => mutation.mutate({ order, action: "mock-pay" })}>{t.confirm}</Button>}
             </>}
             {order.payment_status !== "closed" && order.fulfillment_status !== "completed" && <div><Button variant="outline" size="sm" disabled={mutation.isPending} onClick={() => mutation.mutate({ order, action: "refresh" })}>{t.refresh}</Button></div>}
