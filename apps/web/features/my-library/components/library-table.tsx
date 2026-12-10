@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FileText, Layers, LockKeyhole, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
@@ -17,8 +18,10 @@ import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
 import { READING_STATES } from "../constants/folders";
 import { getFolderAppearance } from "../constants/folder-appearance";
+import { LibrarySelect } from "./library-select";
 
 const itemKey = (item: LibraryItem) => `${item.source_type}:${item.source_id}`;
+type MenuAnchor = { x: number; y: number; align: "start" | "end"; triggerTop?: number };
 
 export function LibraryTable({ title = "全部文献", folderId, readingStatus, platformOnly = false }: {
   title?: string;
@@ -36,6 +39,7 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
   const [status, setStatus] = useState<"" | LibraryReadingStatus>("");
   const [sort, setSort] = useState("added_at:desc");
   const [menu, setMenu] = useState<string | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null);
   const [foldersExpanded, setFoldersExpanded] = useState(false);
   const [selectedFolderIds, setSelectedFolderIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
@@ -46,6 +50,7 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadError, setUploadError] = useState("");
   const menuRoot = useRef<HTMLDivElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const dialogRoot = useRef<HTMLDivElement>(null);
   const uploadTrigger = useRef<HTMLButtonElement>(null);
   const collectionState = useCollections();
@@ -61,13 +66,45 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
   useEffect(() => {
     if (!menu) return;
     const close = (event: PointerEvent) => {
-      if (!menuRoot.current?.contains(event.target as Node)) setMenu(null);
+      if (!menuRoot.current?.contains(event.target as Node) && !menuTrigger.current?.contains(event.target as Node)) setMenu(null);
     };
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(null); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setMenu(null); menuTrigger.current?.focus(); }
+    };
+    const closeOnScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRoot.current?.contains(event.target)) return;
+      setMenu(null);
+    };
+    const closeOnResize = () => setMenu(null);
     document.addEventListener("pointerdown", close);
     document.addEventListener("keydown", escape);
-    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape); };
+    window.addEventListener("scroll", closeOnScroll, true);
+    window.addEventListener("resize", closeOnResize);
+    return () => {
+      document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", escape);
+      window.removeEventListener("scroll", closeOnScroll, true); window.removeEventListener("resize", closeOnResize);
+    };
   }, [menu]);
+
+  useLayoutEffect(() => {
+    const element = menuRoot.current;
+    if (!menu || !menuAnchor || !element) return;
+    const position = () => {
+      const { width, height } = element.getBoundingClientRect();
+      const left = menuAnchor.align === "end" ? menuAnchor.x - width : menuAnchor.x;
+      let top = menuAnchor.y;
+      if (top + height > window.innerHeight - 8 && menuAnchor.triggerTop !== undefined && menuAnchor.triggerTop - height - 6 >= 8) {
+        top = menuAnchor.triggerTop - height - 6;
+      }
+      element.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+      element.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    };
+    position();
+    element.querySelector<HTMLElement>("select, button, input")?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [menu, menuAnchor]);
 
   useEffect(() => {
     if (!uploadOpen) return;
@@ -101,7 +138,16 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
   const data = documents.data;
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / pageSize));
   const needsLogin = !isSessionPending && (!identityKey || (documents.error instanceof ApiError && documents.error.status === 401));
-  const filterClass = "h-10 min-w-0 rounded-xl border border-line bg-card px-3 text-sm text-ink outline-none focus-visible:border-primary/50";
+  const filterClass = "h-10 min-w-0 rounded-xl border border-line/70 bg-card px-3 text-[13px] text-ink outline-none transition-colors hover:border-primary/30 focus-visible:border-primary/60 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-primary/40";
+
+  function openItemMenu(item: LibraryItem, anchor: MenuAnchor, trigger: HTMLButtonElement | null) {
+    if (busy) return;
+    menuTrigger.current = trigger;
+    setMenu(itemKey(item));
+    setMenuAnchor(anchor);
+    setFoldersExpanded(false);
+    setSelectedFolderIds(item.folders.filter((folder) => folder.system_key === null).map((folder) => folder.id));
+  }
 
   async function refreshFacts() {
     if (useCollections.getState().identityKey !== identityKey) return;
@@ -150,11 +196,11 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
         <Button ref={uploadTrigger} type="button" className="rounded-xl" disabled={isSessionPending} onClick={openUpload}><Plus className="size-4" />添加文献</Button>
       </header>
 
-      <div className="mt-5 flex flex-wrap gap-2.5" aria-label="文献查询条件">
-        <label className="relative min-w-[180px] flex-1"><span className="sr-only">搜索文献</span><Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint" /><input type="search" value={draft} onChange={(event) => { setDraft(event.target.value); setPage(1); }} placeholder="搜索标题、作者或会议" className={`${filterClass} w-full pl-10 pr-3`} /></label>
-        {!platformOnly && <select aria-label="文献来源" value={source} onChange={(event) => { setSource(event.target.value as typeof source); setPage(1); }} className={filterClass}><option value="">全部来源</option><option value="platform">平台收藏</option><option value="private_upload">个人上传</option></select>}
-        {!readingStatus && <select aria-label="阅读状态筛选" value={status} onChange={(event) => { setStatus(event.target.value as typeof status); setPage(1); }} className={filterClass}><option value="">全部阅读状态</option>{Object.entries(READING_STATES).map(([value, state]) => <option key={value} value={value}>{state.label}</option>)}</select>}
-        <select aria-label="文献排序" value={sort} onChange={(event) => { setSort(event.target.value); setPage(1); }} className={filterClass}><option value="added_at:desc">最近添加</option><option value="added_at:asc">最早添加</option><option value="year:desc">年份从新到旧</option><option value="year:asc">年份从旧到新</option><option value="title:asc">标题升序</option><option value="title:desc">标题降序</option></select>
+      <div className="mt-5 flex flex-wrap items-center gap-2.5" aria-label="文献查询条件">
+        <label className="group relative min-w-[200px] flex-1"><span className="sr-only">搜索文献</span><Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-faint transition-colors group-focus-within:text-primary" /><input type="search" value={draft} onChange={(event) => { setDraft(event.target.value); setPage(1); }} placeholder="搜索标题、作者或会议" className={`${filterClass} w-full pl-10 pr-3 placeholder:text-faint`} /></label>
+        {!platformOnly && <LibrarySelect label="文献来源" value={source} onChange={(value) => { setSource(value as typeof source); setPage(1); }} options={[{ value: "", label: "全部来源" }, { value: "platform", label: "平台收藏" }, { value: "private_upload", label: "个人上传" }]} />}
+        {!readingStatus && <LibrarySelect label="阅读状态筛选" value={status} onChange={(value) => { setStatus(value as typeof status); setPage(1); }} options={[{ value: "", label: "全部阅读状态" }, ...Object.entries(READING_STATES).map(([value, state]) => ({ value, label: state.label }))]} />}
+        <LibrarySelect label="文献排序" value={sort} onChange={(value) => { setSort(value); setPage(1); }} options={[{ value: "added_at:desc", label: "最近添加" }, { value: "added_at:asc", label: "最早添加" }, { value: "year:desc", label: "年份从新到旧" }, { value: "year:asc", label: "年份从旧到新" }, { value: "title:asc", label: "标题升序" }, { value: "title:desc", label: "标题降序" }]} />
       </div>
       {error && <p role="alert" className="mt-4 rounded-xl bg-danger-soft px-4 py-3 text-sm text-danger">{error}</p>}
       {notice && <p role="status" className="mt-4 text-sm text-success">{notice}</p>}
@@ -180,7 +226,13 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
             const href = item.source_type === "platform" ? paperHref(item.source_id, { mode: "create", source: "/knowledge/papers" }) : privatePaperFileHref(Number(item.source_id));
             const titleNode = <span title={item.title} className="block min-w-0 truncate text-sm font-semibold leading-6 text-ink">{item.title}</span>;
             const sourceIdentity = { source_type: item.source_type, source_id: item.source_id };
-            return <article key={key} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-panel lg:grid-cols-[minmax(0,1fr)_100px_170px_36px] lg:gap-x-4">
+            return <article key={key} onContextMenu={(event) => {
+              if (busy) return;
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              const keyboard = event.clientX === 0 && event.clientY === 0;
+              openItemMenu(item, { x: keyboard ? rect.left + 12 : event.clientX, y: keyboard ? rect.bottom : event.clientY, align: "start" }, event.currentTarget.querySelector<HTMLButtonElement>("[data-library-menu-trigger]"));
+            }} className={cn("grid grid-cols-[minmax(0,1fr)_36px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-panel lg:grid-cols-[minmax(0,1fr)_100px_170px_36px] lg:gap-x-4", open && "bg-panel")}>
               <div className="flex min-w-0 items-center gap-2.5">
                 {item.thumbnail_url ? <PaperThumbnail src={item.thumbnail_url} title={item.title} aspectRatio={3 / 4} className="w-8 shrink-0 rounded-md" /> : <span className="flex h-10 w-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">{item.source_type === "private_upload" ? <LockKeyhole className="size-4" /> : <FileText className="size-4" />}</span>}
                 <div className="min-w-0 flex-1">
@@ -194,14 +246,19 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
               </div>
               <time dateTime={item.added_at} className="col-start-1 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0">{new Date(item.added_at).toLocaleDateString("zh-CN")}</time>
               <div className="col-start-1 min-w-0 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0"><span className="inline-flex items-center gap-1 rounded-md bg-chip px-2 py-1">{item.source_type === "private_upload" ? <LockKeyhole className="size-3" aria-label="仅自己可见" /> : <Layers className="size-3" aria-hidden="true" />}{item.source_type === "platform" ? "平台收藏" : "个人上传"}</span>{folderId === undefined && <p className="mt-1 truncate" title={customFolders.map((folder) => folder.name).join(" · ")}>{customFolders.map((folder) => folder.name).join(" · ")}</p>}</div>
-              <div ref={open ? menuRoot : undefined} className="relative col-start-2 row-start-1 self-start lg:col-auto lg:row-auto lg:self-center">
-                <button type="button" aria-label={`${item.title}的文献操作`} aria-expanded={open} disabled={busy} onClick={() => {
-                  setMenu(open ? null : key);
-                  setFoldersExpanded(false);
-                  setSelectedFolderIds(customFolders.map((folder) => folder.id));
+              <div className="relative col-start-2 row-start-1 self-start lg:col-auto lg:row-auto lg:self-center">
+                <button type="button" data-library-menu-trigger aria-label={`${item.title}的文献操作`} aria-haspopup="dialog" aria-expanded={open} disabled={busy} onClick={(event) => {
+                  if (open) { setMenu(null); return; }
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  openItemMenu(item, { x: rect.right, y: rect.bottom + 6, align: "end", triggerTop: rect.top }, event.currentTarget);
                 }} className="rounded-md p-2 text-faint hover:bg-chip"><MoreHorizontal className="size-4" /></button>
-                {open && <div className="absolute right-0 top-full z-20 mt-1 max-h-[70dvh] w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line bg-card p-2 shadow-card">
-                  <label className="block px-2 py-1 text-xs text-faint">阅读状态<select aria-label="修改阅读状态" value={item.reading_status} disabled={busy} onChange={(event) => void mutate(() => updateLibraryReadingStatus(identityKey, sourceIdentity, event.target.value as LibraryReadingStatus))} className="mt-1 w-full rounded-lg border border-line bg-card px-2 py-2 text-xs text-ink">{Object.entries(READING_STATES).map(([value, reading]) => <option key={value} value={value}>{reading.label}</option>)}</select></label>
+                {open && createPortal(<div ref={menuRoot} role="dialog" aria-label={`${item.title}的文献操作`} onContextMenu={(event) => event.stopPropagation()} className="fixed left-0 top-0 z-50 max-h-[calc(100dvh-1rem)] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-line bg-card p-2 shadow-card">
+                  <div className="px-2 py-1 text-xs text-faint">
+                    <p>阅读状态</p>
+                    <LibrarySelect label="修改阅读状态" value={item.reading_status} disabled={busy} inlineOptions className="mt-1 w-full"
+                      onChange={(value) => void mutate(() => updateLibraryReadingStatus(identityKey, sourceIdentity, value as LibraryReadingStatus))}
+                      options={Object.entries(READING_STATES).map(([value, reading]) => ({ value, label: reading.label }))} />
+                  </div>
                   <div className="px-2 py-1">
                     <button type="button" aria-expanded={foldersExpanded} disabled={busy} onClick={() => setFoldersExpanded((value) => !value)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-line px-2 py-2 text-left text-xs text-ink hover:bg-chip">
                       <span>所属文件夹<span className="ml-2 text-faint">已选 {selectedFolderIds.length} 个</span></span>
@@ -232,7 +289,7 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
                   </div>
                   {(item.source_type === "platform" || folderId !== undefined) && <button type="button" disabled={busy} onClick={() => void mutate(() => updateLibraryFolders(identityKey, sourceIdentity, folderId ? customFolders.filter((folder) => folder.id !== folderId).map((folder) => folder.id) : []))} className="mt-1 block w-full rounded-md px-2 py-2 text-left text-xs text-danger hover:bg-danger-soft">{folderId ? "移出文件夹" : "取消收藏"}</button>}
                   {item.source_type === "private_upload" && <button type="button" disabled={busy} onClick={() => { if (window.confirm("删除这篇个人 PDF 及其全部收藏关联？")) void mutate(() => deletePrivatePaper(Number(item.source_id))); }} className="mt-1 block w-full rounded-md px-2 py-2 text-left text-xs text-danger hover:bg-danger-soft">删除个人 PDF</button>}
-                </div>}
+                </div>, document.body)}
               </div>
             </article>;
           })}</div>}

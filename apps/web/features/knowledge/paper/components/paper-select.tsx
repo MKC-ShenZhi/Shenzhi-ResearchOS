@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 export type PaperSelectOption<T extends string = string> = {
   value: T;
@@ -14,15 +14,22 @@ export function PaperSelect<T extends string>({
   options,
   onChange,
   className = "w-36",
+  variant = "paper",
+  disabled = false,
+  inlineOptions = false,
 }: {
   label: string;
   value: T;
   options: readonly PaperSelectOption<T>[];
   onChange: (value: T) => void;
   className?: string;
+  variant?: "paper" | "library";
+  disabled?: boolean;
+  inlineOptions?: boolean;
 }) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const selectedIndex = Math.max(0, options.findIndex((option) => option.value === value));
   const [activeIndex, setActiveIndex] = useState(selectedIndex);
@@ -47,11 +54,13 @@ export function PaperSelect<T extends string>({
     if (!option) return;
     onChange(option.value);
     setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "Escape" && open) {
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
       return;
     }
@@ -80,13 +89,15 @@ export function PaperSelect<T extends string>({
   return (
     <div
       ref={rootRef}
-      className={`relative inline-flex ${className}`}
+      className={`relative inline-flex ${inlineOptions ? "flex-col" : ""} ${className}`}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
       }}
     >
       <button
+        ref={triggerRef}
         type="button"
+        disabled={disabled}
         role="combobox"
         aria-label={label}
         aria-haspopup="listbox"
@@ -95,16 +106,18 @@ export function PaperSelect<T extends string>({
         aria-activedescendant={open ? `${id}-option-${activeIndex}` : undefined}
         onClick={() => open ? setOpen(false) : showMenu()}
         onKeyDown={handleKeyDown}
-        className="inline-flex min-h-10 w-full items-center justify-between gap-3 rounded-full border border-line bg-card px-4 text-sm font-medium text-ink-2 shadow-sm transition-colors hover:border-primary/40 hover:bg-primary-soft/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        className={variant === "library"
+          ? "inline-flex h-10 w-full items-center justify-between gap-3 rounded-xl border border-line/70 bg-card px-3.5 text-[13px] font-medium text-ink-2 outline-none transition-colors hover:border-primary/30 hover:bg-panel focus-visible:border-primary/60 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+          : "inline-flex min-h-10 w-full items-center justify-between gap-3 rounded-full border border-line bg-card px-4 text-sm font-medium text-ink-2 shadow-sm transition-colors hover:border-primary/40 hover:bg-primary-soft/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"}
       >
         <span className="truncate">{selected?.label ?? value}</span>
-        <ChevronDown aria-hidden="true" className={`size-4 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
+        <ChevronDown aria-hidden="true" className={`${variant === "library" ? "size-3.5" : "size-4"} shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && <div
         id={`${id}-options`}
         role="listbox"
         aria-label={label}
-        className="absolute right-0 top-full z-30 mt-1.5 min-w-full overflow-hidden rounded-xl border border-line bg-card p-1.5 shadow-lg"
+        className={`${inlineOptions ? "relative w-full" : "absolute right-0 top-full min-w-full"} z-30 mt-1.5 overflow-hidden rounded-xl border border-line bg-card p-1.5 ${variant === "library" ? "" : "shadow-lg"}`}
       >
         {options.map((option, index) => {
           const isSelected = option.value === value;
@@ -113,14 +126,16 @@ export function PaperSelect<T extends string>({
             key={option.value}
             id={`${id}-option-${index}`}
             type="button"
+            disabled={disabled}
             role="option"
             tabIndex={-1}
             aria-selected={isSelected}
             onMouseEnter={() => setActiveIndex(index)}
             onClick={() => choose(index)}
-            className={`block min-h-9 w-full rounded-lg px-3 text-left text-sm transition-colors ${isSelected ? "bg-primary-soft font-medium text-primary" : "text-ink-2"} ${isActive && !isSelected ? "bg-chip" : ""} hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary`}
+            className={`${variant === "library" ? "flex items-center justify-between gap-3 text-[13px]" : "block text-sm"} min-h-9 w-full rounded-lg px-3 text-left transition-colors ${isSelected ? "bg-primary-soft font-medium text-primary" : "text-ink-2"} ${isActive && !isSelected ? "bg-chip" : ""} hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary`}
           >
-            {option.label}
+            <span className="whitespace-nowrap">{option.label}</span>
+            {variant === "library" && isSelected && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
           </button>;
         })}
       </div>}

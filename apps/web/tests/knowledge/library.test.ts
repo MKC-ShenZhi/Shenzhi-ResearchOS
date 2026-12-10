@@ -75,7 +75,8 @@ function renderLibrary(props: { title?: string; folderId?: number; readingStatus
   const store = { identityKey: "user-a", folders: folders.map((folder) => ({ ...folder, is_default: folder.system_key !== null })) };
   const dependencies: Record<string, unknown> = {
     "react/jsx-runtime": { jsx, jsxs: jsx },
-    "react": { useState: (initial: unknown) => [initial, () => {}], useEffect: () => {}, useRef: () => ({ current: null }) },
+    "react": { useState: (initial: unknown) => [initial, () => {}], useEffect: () => {}, useLayoutEffect: () => {}, useRef: () => ({ current: null }) },
+    "react-dom": { createPortal: (node: unknown) => node },
     "next/link": { __esModule: true, default: "Link" },
     "lucide-react": Object.fromEntries(["ChevronDown", "FileText", "Layers", "LockKeyhole", "MoreHorizontal", "Plus", "Search", "X"].map((name) => [name, name])),
     "@tanstack/react-query": { useQuery: (options: { queryKey: unknown[] }) => { queryOptions = options; return { data: { items, total: 42 }, isFetching: false, isPending: false, isError: false }; } },
@@ -83,6 +84,7 @@ function renderLibrary(props: { title?: string; folderId?: number; readingStatus
     "@/clients/backend/library": {},
     "../constants/folders": { READING_STATES },
     "../constants/folder-appearance": { getFolderAppearance },
+    "./library-select": { LibrarySelect: "Select" },
     "@/clients/backend/private-papers": { privatePaperFileHref },
     "@/components/auth/auth-provider": { useAuth: () => ({ openLogin: () => {} }) },
     "@/components/common/paper-thumbnail": { PaperThumbnail: "Thumbnail" },
