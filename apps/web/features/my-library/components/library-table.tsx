@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Layers, LockKeyhole, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { ChevronDown, FileText, Layers, LockKeyhole, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { fetchLibraryItems, updateLibraryFolders, updateLibraryReadingStatus, type LibraryItem, type LibraryQuery, type LibraryReadingStatus } from "@/clients/backend/library";
 import { deletePrivatePaper, privatePaperFileHref, uploadPrivatePaper } from "@/clients/backend/private-papers";
@@ -16,6 +16,7 @@ import { paperHref } from "@/lib/navigation/paper";
 import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
 import { READING_STATES } from "../constants/folders";
+import { getFolderAppearance } from "../constants/folder-appearance";
 
 const itemKey = (item: LibraryItem) => `${item.source_type}:${item.source_id}`;
 
@@ -35,6 +36,8 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
   const [status, setStatus] = useState<"" | LibraryReadingStatus>("");
   const [sort, setSort] = useState("added_at:desc");
   const [menu, setMenu] = useState<string | null>(null);
+  const [foldersExpanded, setFoldersExpanded] = useState(false);
+  const [selectedFolderIds, setSelectedFolderIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -165,6 +168,15 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
             const state = READING_STATES[item.reading_status];
             const customFolders = item.folders.filter((folder) => folder.system_key === null);
             const key = itemKey(item), open = menu === key;
+            const folderOptions = [
+              ...customFolders.filter((folder) => !folders.some((option) => option.id === folder.id)),
+              ...folders,
+            ].sort((a, b) => {
+              const priority = (id: number) => id === folderId ? 0 : customFolders.some((folder) => folder.id === id) ? 1 : 2;
+              return priority(a.id) - priority(b.id);
+            });
+            const foldersChanged = selectedFolderIds.length !== customFolders.length || customFolders.some((folder) => !selectedFolderIds.includes(folder.id));
+            const needsPrivateFolder = item.source_type === "private_upload" && selectedFolderIds.length === 0;
             const href = item.source_type === "platform" ? paperHref(item.source_id, { mode: "create", source: "/knowledge/papers" }) : privatePaperFileHref(Number(item.source_id));
             const titleNode = <span title={item.title} className="block min-w-0 truncate text-sm font-semibold leading-6 text-ink">{item.title}</span>;
             const sourceIdentity = { source_type: item.source_type, source_id: item.source_id };
@@ -183,10 +195,41 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
               <time dateTime={item.added_at} className="col-start-1 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0">{new Date(item.added_at).toLocaleDateString("zh-CN")}</time>
               <div className="col-start-1 min-w-0 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0"><span className="inline-flex items-center gap-1 rounded-md bg-chip px-2 py-1">{item.source_type === "private_upload" ? <LockKeyhole className="size-3" aria-label="仅自己可见" /> : <Layers className="size-3" aria-hidden="true" />}{item.source_type === "platform" ? "平台收藏" : "个人上传"}</span>{folderId === undefined && <p className="mt-1 truncate" title={customFolders.map((folder) => folder.name).join(" · ")}>{customFolders.map((folder) => folder.name).join(" · ")}</p>}</div>
               <div ref={open ? menuRoot : undefined} className="relative col-start-2 row-start-1 self-start lg:col-auto lg:row-auto lg:self-center">
-                <button type="button" aria-label={`${item.title}的文献操作`} aria-expanded={open} disabled={busy} onClick={() => setMenu(open ? null : key)} className="rounded-md p-2 text-faint hover:bg-chip"><MoreHorizontal className="size-4" /></button>
-                {open && <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-xl border border-line bg-card p-2 shadow-card">
+                <button type="button" aria-label={`${item.title}的文献操作`} aria-expanded={open} disabled={busy} onClick={() => {
+                  setMenu(open ? null : key);
+                  setFoldersExpanded(false);
+                  setSelectedFolderIds(customFolders.map((folder) => folder.id));
+                }} className="rounded-md p-2 text-faint hover:bg-chip"><MoreHorizontal className="size-4" /></button>
+                {open && <div className="absolute right-0 top-full z-20 mt-1 max-h-[70dvh] w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line bg-card p-2 shadow-card">
                   <label className="block px-2 py-1 text-xs text-faint">阅读状态<select aria-label="修改阅读状态" value={item.reading_status} disabled={busy} onChange={(event) => void mutate(() => updateLibraryReadingStatus(identityKey, sourceIdentity, event.target.value as LibraryReadingStatus))} className="mt-1 w-full rounded-lg border border-line bg-card px-2 py-2 text-xs text-ink">{Object.entries(READING_STATES).map(([value, reading]) => <option key={value} value={value}>{reading.label}</option>)}</select></label>
-                  <label className="block px-2 py-1 text-xs text-faint">移至文件夹<select aria-label="移动到自定义文件夹" value="" disabled={busy} onChange={(event) => { const target = Number(event.target.value); const next = folderId ? customFolders.filter((folder) => folder.id !== folderId).map((folder) => folder.id) : []; void mutate(() => updateLibraryFolders(identityKey, sourceIdentity, [...new Set([...next, target])])); }} className="mt-1 w-full rounded-lg border border-line bg-card px-2 py-2 text-xs text-ink"><option value="" disabled>选择文件夹</option>{folders.filter((folder) => folder.id !== folderId).map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select></label>
+                  <div className="px-2 py-1">
+                    <button type="button" aria-expanded={foldersExpanded} disabled={busy} onClick={() => setFoldersExpanded((value) => !value)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-line px-2 py-2 text-left text-xs text-ink hover:bg-chip">
+                      <span>所属文件夹<span className="ml-2 text-faint">已选 {selectedFolderIds.length} 个</span></span>
+                      <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", foldersExpanded && "rotate-180")} />
+                    </button>
+                    {foldersExpanded && <div className="mt-2" role="group" aria-label="所属文件夹（可多选）">
+                      <div className="max-h-48 space-y-0.5 overflow-y-auto">
+                        {folderOptions.map((folder) => {
+                          const appearance = getFolderAppearance(folder.icon_key, folder.color_key);
+                          const Icon = appearance.icon;
+                          return <label key={folder.id} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-2 text-xs text-ink-2 hover:bg-chip">
+                            <input type="checkbox" checked={selectedFolderIds.includes(folder.id)} disabled={busy} onChange={(event) => {
+                              const checked = event.target.checked;
+                              setSelectedFolderIds((current) => checked ? [...new Set([...current, folder.id])] : current.filter((id) => id !== folder.id));
+                            }} className="size-3.5 shrink-0 accent-primary" />
+                            <Icon className="size-3.5 shrink-0" style={{ color: appearance.color }} />
+                            <span className="min-w-0 flex-1 truncate" title={folder.name}>{folder.name}</span>
+                            {folder.id === folderId && <span className="shrink-0 text-[11px] text-faint">当前</span>}
+                          </label>;
+                        })}
+                      </div>
+                      {selectedFolderIds.length === 0 && <p className="mt-2 text-[11px] text-faint">{needsPrivateFolder ? "个人 PDF 至少保留一个自定义文件夹" : "取消全部勾选将取消收藏"}</p>}
+                      <div className="mt-2 flex justify-end gap-2 border-t border-line pt-2">
+                        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setSelectedFolderIds(customFolders.map((folder) => folder.id)); setFoldersExpanded(false); }}>取消</Button>
+                        <Button type="button" size="sm" disabled={busy || !foldersChanged || needsPrivateFolder} onClick={() => void mutate(() => updateLibraryFolders(identityKey, sourceIdentity, selectedFolderIds))}>{busy ? "保存中…" : "确认"}</Button>
+                      </div>
+                    </div>}
+                  </div>
                   {(item.source_type === "platform" || folderId !== undefined) && <button type="button" disabled={busy} onClick={() => void mutate(() => updateLibraryFolders(identityKey, sourceIdentity, folderId ? customFolders.filter((folder) => folder.id !== folderId).map((folder) => folder.id) : []))} className="mt-1 block w-full rounded-md px-2 py-2 text-left text-xs text-danger hover:bg-danger-soft">{folderId ? "移出文件夹" : "取消收藏"}</button>}
                   {item.source_type === "private_upload" && <button type="button" disabled={busy} onClick={() => { if (window.confirm("删除这篇个人 PDF 及其全部收藏关联？")) void mutate(() => deletePrivatePaper(Number(item.source_id))); }} className="mt-1 block w-full rounded-md px-2 py-2 text-left text-xs text-danger hover:bg-danger-soft">删除个人 PDF</button>}
                 </div>}

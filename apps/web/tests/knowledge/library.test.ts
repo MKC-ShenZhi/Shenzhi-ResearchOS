@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
 import { READING_STATES } from "../../features/my-library/constants/folders";
+import { getFolderAppearance } from "../../features/my-library/constants/folder-appearance";
 import { ApiError } from "../../clients/backend/http";
 import { fetchLibraryItems, updateLibraryFolders, updateLibraryReadingStatus, type LibraryItem } from "../../clients/backend/library";
 import { privatePaperFileHref } from "../../clients/backend/private-papers";
@@ -76,11 +77,12 @@ function renderLibrary(props: { title?: string; folderId?: number; readingStatus
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react": { useState: (initial: unknown) => [initial, () => {}], useEffect: () => {}, useRef: () => ({ current: null }) },
     "next/link": { __esModule: true, default: "Link" },
-    "lucide-react": Object.fromEntries(["FileText", "Layers", "LockKeyhole", "MoreHorizontal", "Plus", "Search", "X"].map((name) => [name, name])),
+    "lucide-react": Object.fromEntries(["ChevronDown", "FileText", "Layers", "LockKeyhole", "MoreHorizontal", "Plus", "Search", "X"].map((name) => [name, name])),
     "@tanstack/react-query": { useQuery: (options: { queryKey: unknown[] }) => { queryOptions = options; return { data: { items, total: 42 }, isFetching: false, isPending: false, isError: false }; } },
     "@/clients/backend/http": { ApiError },
     "@/clients/backend/library": {},
     "../constants/folders": { READING_STATES },
+    "../constants/folder-appearance": { getFolderAppearance },
     "@/clients/backend/private-papers": { privatePaperFileHref },
     "@/components/auth/auth-provider": { useAuth: () => ({ openLogin: () => {} }) },
     "@/components/common/paper-thumbnail": { PaperThumbnail: "Thumbnail" },

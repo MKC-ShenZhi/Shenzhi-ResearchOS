@@ -178,7 +178,7 @@ export function LibraryPanel({
                       <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
                       <span className={cn("text-xs tabular-nums", active ? "text-primary" : "text-faint")}>{folder.paper_count}</span>
                     </button>
-                    {!folder.is_default && <FolderMoreButton editLabel="编辑文件夹" onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />}
+                    {!folder.is_default && <FolderMoreButton editLabel="编辑" onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />}
                   </li>
                 );
               })}
