@@ -24,11 +24,12 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.database import session_scope
 from app.core.time import utc_now
 from app.models.home_daily_edition import HomeDailyEditionRow
+from app.models.stats import PaperStatDailyRow, StatsSnapshotRunRow
 from app.schemas.discovery import DiscoveryPaper, DiscoveryPaperPage
 from app.services.home_feed import config
 from app.services.home_feed.cache import cached, remember
@@ -72,6 +73,7 @@ class HomeList:
     """One fixed, ordered anonymous home list for a Shanghai day; cursors are bound to its id."""
     list_id: str
     ordering_date: date
+    sort: str
     papers: tuple[DiscoveryPaper, ...]
 
 
@@ -83,12 +85,17 @@ def edition_id(ordering_date: date, papers: list[DiscoveryPaper] | tuple[Discove
     return f'daily:{ordering_date.isoformat()}:{digest}'
 
 
-def home_list_id(ordering_date: date, papers: list[DiscoveryPaper] | tuple[DiscoveryPaper, ...]) -> str:
+def home_list_id(
+    ordering_date: date,
+    papers: list[DiscoveryPaper] | tuple[DiscoveryPaper, ...],
+    sort: str = 'latest',
+) -> str:
     """Bind cursors to the exact composed order, sources included."""
     digest = hashlib.sha256(
         '\n'.join(f'{paper.source}:{paper.id}' for paper in papers).encode('utf-8'),
     ).hexdigest()[:16]
-    return f'home:{ordering_date.isoformat()}:{digest}'
+    mode = '' if sort == 'latest' else f'{sort}:'
+    return f'home:{ordering_date.isoformat()}:{mode}{digest}'
 
 
 def parse_edition(payload: Any) -> tuple[DiscoveryPaper, ...] | None:
@@ -186,15 +193,18 @@ def _fallback_order(snapshot: DiscoverySnapshot, ordering_date: date) -> tuple[D
     return tuple(candidate.paper for candidate in sorted(snapshot.items, key=sort_key))
 
 
-def _encode_cursor(list_id: str, ordering_date: date, offset: int) -> str:
+def _encode_cursor(list_id: str, ordering_date: date, offset: int, sort: str = 'latest') -> str:
+    value = {'s': list_id, 'd': ordering_date.isoformat(), 'o': offset}
+    if sort != 'latest':
+        value['m'] = sort
     raw = json.dumps(
-        {'s': list_id, 'd': ordering_date.isoformat(), 'o': offset},
+        value,
         separators=(',', ':'),
     ).encode('utf-8')
     return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
 
 
-def _decode_cursor(cursor: str) -> tuple[str, date, int]:
+def _decode_cursor(cursor: str) -> tuple[str, date, int, str]:
     try:
         padding = '=' * (-len(cursor) % 4)
         raw = base64.b64decode(cursor + padding, altchars=b'-_', validate=True)
@@ -202,6 +212,7 @@ def _decode_cursor(cursor: str) -> tuple[str, date, int]:
         list_id = value['s']
         ordering_date_value = value['d']
         offset = value['o']
+        sort = value.get('m', 'latest')
     except (binascii.Error, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as error:
         raise DiscoveryCursorError('分页游标无效，请重新加载论文发现列表') from error
 
@@ -210,6 +221,7 @@ def _decode_cursor(cursor: str) -> tuple[str, date, int]:
         or not isinstance(ordering_date_value, str)
         or not isinstance(offset, int)
         or isinstance(offset, bool)
+        or sort not in ('latest', 'popular', 'collectors')
     ):
         raise DiscoveryCursorError('分页游标无效，请重新加载论文发现列表')
     if offset < 0:
@@ -220,7 +232,7 @@ def _decode_cursor(cursor: str) -> tuple[str, date, int]:
         raise DiscoveryCursorError('分页游标无效，请重新加载论文发现列表') from error
     if ordering_date.isoformat() != ordering_date_value:
         raise DiscoveryCursorError('分页游标无效，请重新加载论文发现列表')
-    return list_id, ordering_date, offset
+    return list_id, ordering_date, offset, sort
 
 
 class HomeDiscoveryService:
@@ -235,7 +247,7 @@ class HomeDiscoveryService:
         self._today_provider = today_provider
         self._edition_loader = edition_loader
         self._trending_loader = trending_loader
-        self._lists: dict[date, tuple[float, HomeList]] = {}
+        self._lists: dict[tuple[date, str], tuple[float, HomeList]] = {}
 
     def today(self) -> date:
         return self._today_provider()
@@ -243,7 +255,7 @@ class HomeDiscoveryService:
     def _fallback_list(self, ordering_date: date) -> HomeList:
         snapshot = self._snapshot_loader()
         return HomeList(
-            _fallback_list_id(snapshot.snapshot_id, ordering_date), ordering_date,
+            _fallback_list_id(snapshot.snapshot_id, ordering_date), ordering_date, 'latest',
             _fallback_order(snapshot, ordering_date),
         )
 
@@ -268,47 +280,91 @@ class HomeDiscoveryService:
         extra = [paper.model_copy(update={'source': 'fallback'}) for paper in fallback if paper.id not in seen]
         return (papers + extra)[:config.FEED_LIMIT]
 
-    async def list_for(self, ordering_date: date) -> HomeList:
-        """The composed anonymous list for a day, cached briefly per instance."""
-        if (hit := cached(self._lists, ordering_date)) is not None:
+    async def _sort_by_stats(
+        self,
+        papers: list[DiscoveryPaper],
+        ordering_date: date,
+        sort: str,
+    ) -> list[DiscoveryPaper]:
+        if sort == 'latest' or not papers:
+            return papers
+        counts: dict[str, tuple[int, int]] = {}
+        try:
+            async with session_scope() as session:
+                snapshot_date = await session.scalar(select(func.max(StatsSnapshotRunRow.snapshot_date)).where(
+                    StatsSnapshotRunRow.status == 'completed', StatsSnapshotRunRow.snapshot_date < ordering_date,
+                ))
+                if snapshot_date is not None:
+                    rows = await session.execute(select(
+                        PaperStatDailyRow.paper_id,
+                        PaperStatDailyRow.like_count,
+                        PaperStatDailyRow.collector_count,
+                    ).where(
+                        PaperStatDailyRow.snapshot_date == snapshot_date,
+                        PaperStatDailyRow.paper_id.in_([paper.id for paper in papers]),
+                    ))
+                    counts = {
+                        paper_id: (like_count, collector_count)
+                        for paper_id, like_count, collector_count in rows
+                    }
+        except Exception as error:  # noqa: BLE001 - keep discovery usable when aggregate storage is unavailable
+            logger.warning('Discovery sort statistics unavailable (%s)', type(error).__name__)
+
+        def rank(item: tuple[int, DiscoveryPaper]) -> tuple[int, int]:
+            index, paper = item
+            likes, collectors = counts.get(paper.id, (0, 0))
+            score = collectors if sort == 'collectors' else likes + collectors
+            return -score, index
+
+        return [paper for _index, paper in sorted(enumerate(papers), key=rank)]
+
+    async def list_for(self, ordering_date: date, sort: str = 'latest') -> HomeList:
+        """The composed list for a day and sort mode, cached briefly per instance."""
+        cache_key = (ordering_date, sort)
+        if (hit := cached(self._lists, cache_key)) is not None:
             return hit
         composed = compose(await self.shared_sources(ordering_date), config.ANONYMOUS_QUOTAS)
         papers = tuple(self.with_fallback(composed, ordering_date))
-        home = HomeList(home_list_id(ordering_date, papers), ordering_date, papers)
-        return remember(self._lists, ordering_date, home)
+        ordered = tuple(await self._sort_by_stats(list(papers), ordering_date, sort))
+        home = HomeList(home_list_id(ordering_date, ordered, sort), ordering_date, sort, ordered)
+        return remember(self._lists, cache_key, home)
 
     async def today_list(self) -> HomeList:
         return await self.list_for(self.today())
 
-    async def _list_for_cursor(self, list_id: str, ordering_date: date) -> HomeList:
+    async def _list_for_cursor(self, list_id: str, ordering_date: date, sort: str) -> HomeList:
         # Only a reader who started yesterday (and crossed midnight) needs an older list.
         # Any other date is client-supplied input: refusing it here keeps crafted
         # cursors from building and caching a list per arbitrary date.
         today = self.today()
         if not today - timedelta(days=1) <= ordering_date <= today:
             raise DiscoveryListChangedError('论文发现列表已更新，请重新加载后继续浏览')
-        home = await self.list_for(ordering_date)
+        home = await self.list_for(ordering_date, sort)
         if home.list_id == list_id:
             return home
         snapshot = self._snapshot_loader()
         # Cursors issued before composed lists carried the bare snapshot id.
-        if list_id in (snapshot.snapshot_id, _fallback_list_id(snapshot.snapshot_id, ordering_date)):
+        if sort == 'latest' and list_id in (snapshot.snapshot_id, _fallback_list_id(snapshot.snapshot_id, ordering_date)):
             return self._fallback_list(ordering_date)
         raise DiscoveryListChangedError('论文发现列表已更新，请重新加载后继续浏览')
 
-    async def page(self, *, limit: int, cursor: str | None = None) -> DiscoveryPaperPage:
+    async def page(self, *, limit: int, cursor: str | None = None, sort: str = 'latest') -> DiscoveryPaperPage:
+        if sort not in ('latest', 'popular', 'collectors'):
+            raise DiscoveryCursorError('排序方式无效')
         if cursor is None:
-            home, offset = await self.today_list(), 0
+            home, offset = await self.list_for(self.today(), sort), 0
         else:
-            list_id, ordering_date, offset = _decode_cursor(cursor)
-            home = await self._list_for_cursor(list_id, ordering_date)
+            list_id, ordering_date, offset, cursor_sort = _decode_cursor(cursor)
+            if cursor_sort != sort:
+                raise DiscoveryCursorError('排序方式已改变，请重新加载论文发现列表')
+            home = await self._list_for_cursor(list_id, ordering_date, sort)
             if offset > len(home.papers):
                 raise DiscoveryCursorError('分页游标超出当前论文列表范围')
         end = min(offset + limit, len(home.papers))
         has_more = end < len(home.papers)
         return DiscoveryPaperPage(
             items=list(home.papers[offset:end]),
-            next_cursor=_encode_cursor(home.list_id, home.ordering_date, end) if has_more else None,
+            next_cursor=_encode_cursor(home.list_id, home.ordering_date, end, home.sort) if has_more else None,
             has_more=has_more,
             list_id=home.list_id,
             total=len(home.papers),

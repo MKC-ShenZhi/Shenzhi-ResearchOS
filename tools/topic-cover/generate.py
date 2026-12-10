@@ -140,7 +140,7 @@ def load_figure(origin, paper, cache):
         return Figure(source, image, signature), None
     except HTTPError as error:
         return None, f"image_http_{error.code}"
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
         return None, f"unusable_{type(error).__name__}"
 
 

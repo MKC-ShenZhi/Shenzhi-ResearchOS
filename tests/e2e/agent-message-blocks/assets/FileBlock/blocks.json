@@ -1,0 +1,16 @@
+[
+  {
+    "id": "file_architecture_table",
+    "type": "file",
+    "filename": "Transformer架构对照表.csv",
+    "url": "/api/v2/agent/session/{session_id}/file?path=exports%2FTransformer%E6%9E%B6%E6%9E%84%E5%AF%B9%E7%85%A7%E8%A1%A8.csv&download=true",
+    "mime_type": "text/csv"
+  },
+  {
+    "id": "file_reading_notes",
+    "type": "file",
+    "filename": "Transformer阅读笔记.md",
+    "url": "/api/v2/agent/session/{session_id}/file?path=exports%2FTransformer%E9%98%85%E8%AF%BB%E7%AC%94%E8%AE%B0.md&download=true",
+    "mime_type": "text/markdown"
+  }
+]

@@ -133,8 +133,13 @@ async def apply(db, service, grant_id, body, principal, facts):
 
 
 async def validate_and_close(db, service, owner, root, grant, body, facts):
-    require(root.status == 'active' and root.overage, 'ACTIVE_HISTORICAL_OVERAGE_REQUIRED')
-    require(facts.get('task_status') == 'completed', 'TASK_NOT_COMPLETED')
+    is_overage = root.status == 'active' and root.overage
+    is_missing_usage = root.status == 'active' and not root.overage and root.settlement_status == 'reconciliation_required'
+    require(is_overage or is_missing_usage, 'ACTIVE_HISTORICAL_OVERAGE_REQUIRED')
+    if is_overage:
+        require(facts.get('task_status') == 'completed', 'TASK_NOT_COMPLETED')
+    else:
+        require(facts.get('task_status') in ('completed', 'failed', 'cancelled'), 'TASK_NOT_COMPLETED')
     try:
         manifest = TaskCloseManifest.model_validate(facts.get('manifest'))
     except ValidationError:
@@ -148,7 +153,13 @@ async def validate_and_close(db, service, owner, root, grant, body, facts):
         return {k: v for k, v in value.items() if k not in ('manifest_id', 'closed_at')}
     raw = manifest.model_dump(mode='json')
     require(any(content(c.payload) == content(raw) for c in closes), 'FINAL_CLOSE_MANIFEST_NOT_SUBMITTED')
-    require(await UsageSettlement(service).close_complete(db, manifest, root), 'CLOSE_INCOMPLETE_OR_CALLS_UNSETTLED')
+    settlement = UsageSettlement(service)
+    complete = await settlement.close_complete(db, manifest, root)
+    if is_overage:
+        require(complete, 'CLOSE_INCOMPLETE_OR_CALLS_UNSETTLED')
+    else:
+        sealed_failed = await settlement.close_sealed_failed_unknown(db, manifest, root)
+        require(complete or sealed_failed, 'CLOSE_INCOMPLETE_OR_CALLS_UNSETTLED')
     policy_row = await db.get(EntitlementPolicyRow, grant.policy_revision)
     require(policy_row and policy_row.approved, 'POLICY_NOT_APPROVED')
     policy = EntitlementPolicy.model_validate(policy_row.payload)
@@ -159,6 +170,7 @@ async def validate_and_close(db, service, owner, root, grant, body, facts):
     permits = (await db.scalars(select(CallPermitRow).where(CallPermitRow.grant_id == root.grant_id))).all()
     projections = (await db.scalars(select(UsageProjectionRow).where(UsageProjectionRow.task_id == root.bound_task_id))).all()
     # Verify latest immutable Inbox content, actual usage and adopted per-call charges.
+    all_measured = True
     for projection in projections:
         usage = UsageDelta.model_validate(projection.payload)
         inbox = await db.get(UsageInboxRow, usage.measurement_id)
@@ -169,16 +181,21 @@ async def validate_and_close(db, service, owner, root, grant, body, facts):
                 'LATEST_USAGE_NOT_SETTLED')
         permit = next((p for p in permits if p.permit_id == usage.permit_id), None)
         require(permit is not None and permit.call_id == usage.call_id, 'PERMIT_USAGE_CONFLICT')
-        require(usage.usage_status == 'measured' and usage.phase != 'started', 'USAGE_NOT_FINAL')
-        for allocation in allocations:
-            aid = allocation.allocation_id
-            if aid not in permit.held or allocation.allocation['window_ref']['accounting_basis'] == 'free':
-                continue
-            metric = allocation.allocation['metric']
-            parts = ((usage.prompt_tokens,) if policy.token_scope == 'prompt_only' else
-                     (usage.completion_tokens,) if policy.token_scope == 'completion_only' else
-                     (usage.prompt_tokens, usage.completion_tokens)) if metric == 'tokens' else (getattr(usage, metric),)
-            require(None not in parts and permit.adopted.get(aid) == sum(parts), 'ADOPTED_USAGE_CONFLICT')
+        if usage.usage_status == 'measured' and usage.phase != 'started':
+            for allocation in allocations:
+                aid = allocation.allocation_id
+                if aid not in permit.held or allocation.allocation['window_ref']['accounting_basis'] == 'free':
+                    continue
+                metric = allocation.allocation['metric']
+                parts = ((usage.prompt_tokens,) if policy.token_scope == 'prompt_only' else
+                         (usage.completion_tokens,) if policy.token_scope == 'completion_only' else
+                         (usage.prompt_tokens, usage.completion_tokens)) if metric == 'tokens' else (getattr(usage, metric),)
+                require(None not in parts and permit.adopted.get(aid) == sum(parts), 'ADOPTED_USAGE_CONFLICT')
+        else:
+            require(not is_overage and usage.phase != 'started'
+                    and usage.outcome in ('failed', 'timed_out') and permit.state == 'unknown',
+                    'USAGE_NOT_FINAL')
+            all_measured = False
     released = {}
     carries = {}
     for allocation in allocations:
@@ -186,7 +203,8 @@ async def validate_and_close(db, service, owner, root, grant, body, facts):
         entries = (await db.scalars(select(UsageLedgerRow).where(UsageLedgerRow.allocation_id == aid))).all()
         require(entries and all(e.owner_id == owner.owner_id and e.grant_id == root.grant_id for e in entries),
                 'ALLOCATION_LEDGER_IDENTITY_CONFLICT')
-        require(sum(e.held_delta for e in entries) == allocation.task_held and
+        call_held = sum(p.held.get(aid, 0) for p in permits)
+        require(sum(e.held_delta for e in entries) == allocation.task_held + call_held and
                 sum(e.used_delta for e in entries) == sum(p.adopted.get(aid, 0) for p in permits),
                 'ALLOCATION_LEDGER_BALANCE_CONFLICT')
         counter = await db.get(WindowCounterRow, allocation.window_id)
@@ -224,5 +242,5 @@ async def validate_and_close(db, service, owner, root, grant, body, facts):
                               'evidence_ref': body.evidence_ref, 'overage_acknowledged': True,
                               'historical_carry': carries.get(allocation.window_id)})
         root.status = 'closed'
-        root.settlement_status = 'settled'
+        root.settlement_status = 'settled' if all_measured else 'reconciliation_required'
     return result

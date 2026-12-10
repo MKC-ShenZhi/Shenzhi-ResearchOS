@@ -36,3 +36,7 @@ class ModelMetadata(BaseModel):
         if self.pricing and (self.source_url is None or self.verified_at is None):
             raise ValueError('Prices require a source and verification time')
         return self
+
+
+class ModelMetadataCatalogResponse(BaseModel):
+    items: dict[str, ModelMetadata]

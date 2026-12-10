@@ -21,7 +21,7 @@ async def get_capabilities():
         if any(not isinstance(m.get('value'), str) or not isinstance(m.get('label'), str)
                or not isinstance(m.get('enabled'), bool) for m in config.models):
             raise ValueError('invalid model')
-        if any(not s.get('name') for s in config.skills):
+        if any(not s.name for s in config.skills):
             raise ValueError('invalid skill')
     except (httpx.HTTPError, ValidationError, ValueError):
         raise BusinessError(10002, 'Agent 能力配置不可用或响应无效，请检查服务与凭据', 503) from None

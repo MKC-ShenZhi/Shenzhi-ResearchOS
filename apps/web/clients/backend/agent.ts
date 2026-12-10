@@ -56,7 +56,13 @@ export interface AgentActivity {
   summary?: string;
 }
 
-export interface AgentSkillInfo { name: string; description: string }
+export interface AgentSkillInfo {
+  name: string;
+  label?: string;
+  description: string;
+  available?: boolean;
+  unavailable_reason?: string | null;
+}
 
 export interface AgentConfig {
   models: ModelOption[];

@@ -4,7 +4,7 @@ import {
   attachAgentSessionRun, getAgentSession, streamAgentRun, streamAgentSessionRun,
   type AgentRunResult, type AgentStoredTurn, type AgentSessionDetail,
 } from "../../clients/backend/agent";
-import { AgentMessageProtocolError } from "../../clients/backend/agent-message";
+import { AgentMessageProtocolError, isMarkdownBlock } from "../../clients/backend/agent-message";
 import { applyMessageEvent, initialMessageState, reconcileMessage, startMessageRun } from "../../features/agent-chat/message-state";
 import { sessionExportMessages } from "../../features/agent-chat/session-export";
 import { storedTurns } from "../../features/agent-chat/session-state";
@@ -127,7 +127,8 @@ test("mock EOF or malformed structured event retains the last valid partial bloc
         onDelta() {}, onMeta() {}, onToolCall() {}, onToolEnd() {},
         onResult() { assert.fail("no terminal result was sent"); },
       }), malformed ? AgentMessageProtocolError : /连接已中断/);
-      assert.equal(state.message?.blocks[0].content, messageFixture().blocks[0].content.slice(0, 23));
+      assert.equal(state.message?.blocks.filter(isMarkdownBlock)[0].content,
+        messageFixture().blocks.filter(isMarkdownBlock)[0].content.slice(0, 23));
       assert.equal(state.message?.status, "running");
       assert.equal(state.ended, false);
     }

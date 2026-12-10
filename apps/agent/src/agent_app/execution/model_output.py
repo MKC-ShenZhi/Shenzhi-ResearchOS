@@ -1,4 +1,8 @@
-"""Split streamed Markdown from a model-authored references JSON sidecar."""
+"""Hide obsolete references sidecars echoed from legacy context.
+
+New replies contain Markdown only. Parsed sidecar records are never registered
+as sources by MessageStream; registration belongs to tool evidence adapters.
+"""
 from __future__ import annotations
 
 import json

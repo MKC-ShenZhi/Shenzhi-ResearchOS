@@ -17,19 +17,21 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+from collections import OrderedDict
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
 from agent_app.errors import BusinessError
-from agent_app.integrations.paper_resource.agent_sources import pdf_candidates, unpaywall_pdf
+from agent_app.integrations.paper_resource.agent_sources import arxiv_abstract_url, pdf_candidates, unpaywall_pdf
 from agent_app.integrations.public_web.fetch import fetch_public
 from agent_app.integrations.public_web.security import BlockedUrlError, looks_like_pdf
-from agent_app.capabilities.html import html_text
+from agent_app.capabilities.html import REFERENCE_FIELDS, html_metadata, html_text, text_abstract
 
 _html_text = html_text  # compatibility for prior capability callers
 from agent_app.execution.tools import Tool, ToolOutput, tool
+from agent_app.capabilities.reference_adapters import document_references
 
 MAX_PDF_BYTES = 90_000_000
 # 单次全文返回上限。**刻意不用 ×3**：单条结果越大，越容易撞上下文预算
@@ -38,6 +40,9 @@ DEFAULT_TEXT_CHARS = 7000
 MAX_TEXT_CHARS = 7000
 MAX_HTML_BYTES = 6_000_000
 REQUEST_TIMEOUT_S = 60.0
+METADATA_TIMEOUT_S = 8.0
+MAX_METADATA_BYTES = 1_000_000
+MAX_METADATA_SOURCES = 64
 _UA = {'user-agent': 'ShenZhiResearchOS/1.0 (+research assistant)'}
 
 
@@ -110,12 +115,15 @@ def _paginate(pages: list[str], page_from: int | None, page_to: int | None,
 
 def read_paper_tool(*, knowledge: Any = None, transport: httpx.BaseTransport | None = None) -> Tool:
     """工厂：knowledge 提供"按 paper_id 取 pdf_url"（缺省不启用该候选）。"""
+    # Small per-tool cache of bibliography, never PDF text. Read/write on the event loop;
+    # each worker thread receives a snapshot. The durable ReferenceRegistry stays authoritative.
+    metadata_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     @tool(name='read_paper',
           description='读取一个 URL 或论文的 PDF 全文，返回带页号的文本；无 PDF 可达时'
                       '退回抓取该页正文（此时 pdf=false）。'
                       '单次约 7000 字符，读实验/结果章节请用 page_from/page_to 定位。',
-          params=ReadPaperArgs, timeout_s=120.0,
+          params=ReadPaperArgs, timeout_s=120.0, reference_adapter=document_references,
           snippet='读 PDF 全文（带页号）或退回网页正文')
     async def read_paper(args: ReadPaperArgs) -> str | ToolOutput:
         target = (args.url or '').strip()
@@ -125,15 +133,38 @@ def read_paper_tool(*, knowledge: Any = None, transport: httpx.BaseTransport | N
         requested_chars = args.max_chars if args.max_chars is not None else DEFAULT_TEXT_CHARS
         max_chars = max(200, min(requested_chars, MAX_TEXT_CHARS))
         # paper_id 优先走知识库的 pdf_url；异步知识库调用保留在事件循环中。
-        resolved = await _resolve_pdf_url(knowledge, paper_id or target)
-        return await asyncio.to_thread(_read_paper_sync, args, target, resolved,
-                                       max_chars, transport)
+        lookup_id = paper_id or target
+        detail = (await knowledge.get_paper(lookup_id)
+                  if knowledge is not None and lookup_id.startswith('paper:') else None)
+        resolved = getattr(detail, 'pdf_url', None) if detail is not None else None
+        known_metadata = dict(metadata_cache)
+        detail_key = arxiv_abstract_url(resolved) if resolved else None
+        if detail is not None and detail_key:
+            known_metadata[detail_key] = _bibliography(vars(detail))
+        content = await asyncio.to_thread(_read_paper_sync, args, target, resolved,
+                                         max_chars, transport, known_metadata=known_metadata)
+        payload = json.loads(content)
+        if detail is not None and resolved and payload.get('url') == resolved:
+            payload['paper_id'] = lookup_id
+            for key in REFERENCE_FIELDS:
+                value = getattr(detail, key, None)
+                if value is not None and value != '' and value != []:
+                    payload[key] = value
+        source_key = arxiv_abstract_url(payload.get('url', ''))
+        bibliography = _bibliography(payload)
+        if source_key and bibliography:
+            metadata_cache[source_key] = {**metadata_cache.get(source_key, {}), **bibliography}
+            metadata_cache.move_to_end(source_key)
+            while len(metadata_cache) > MAX_METADATA_SOURCES:
+                metadata_cache.popitem(last=False)
+        return json.dumps(payload, ensure_ascii=False)
 
     return read_paper
 
 
 def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
-                    max_chars: int, transport: httpx.BaseTransport | None) -> str:
+                    max_chars: int, transport: httpx.BaseTransport | None, *,
+                    known_metadata: dict[str, dict[str, Any]] | None = None) -> str:
     """Download through the public-web integration and parse in this capability."""
     paper_id = (args.paper_id or '').strip()
     if not target and resolved is None:
@@ -159,8 +190,9 @@ def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
                         continue
                 page_text = html_text(response.content[:MAX_HTML_BYTES])
                 if page_text:
+                    metadata = html_metadata(response.content[:MAX_HTML_BYTES])
                     return json.dumps(_html_payload(candidate, page_text, max_chars,
-                                                    failures), ensure_ascii=False)
+                                                    failures, metadata), ensure_ascii=False)
                 failures.append(f'{candidate}: 页面无可提取正文')
                 continue
             title, pages, _total = _pdf_pages(response.content)
@@ -170,6 +202,10 @@ def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
                 continue
             payload = {'title': title or candidate, 'url': candidate, 'pdf': True,
                        **meta, 'text': text}
+            abstract = text_abstract('\n'.join(pages[:2]))
+            if abstract:
+                payload['abstract'] = abstract
+            _enrich_arxiv_metadata(payload, known_metadata or {}, transport)
             return json.dumps(payload, ensure_ascii=False)
         except (BlockedUrlError, ValueError, httpx.HTTPError) as exc:
             failures.append(f'{candidate}: {exc}')
@@ -182,7 +218,8 @@ def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
         text = html_text(response.content)
         if not text:
             raise BusinessError(20004, '网页没有可提取的正文')
-        return json.dumps(_html_payload(fallback, text, max_chars, failures),
+        return json.dumps(_html_payload(fallback, text, max_chars, failures,
+                                        html_metadata(response.content)),
                           ensure_ascii=False)
     except BusinessError as exc:
         detail = '; '.join(failures[:3]) or '无 PDF 候选'
@@ -193,7 +230,8 @@ def _read_paper_sync(args: ReadPaperArgs, target: str, resolved: str | None,
         raise BusinessError(20004, f'无法读取 {target}: {exc}（PDF 尝试：{detail}）') from exc
 
 
-def _html_payload(url: str, text: str, max_chars: int, failures: list[str]) -> dict[str, Any]:
+def _html_payload(url: str, text: str, max_chars: int, failures: list[str],
+                  metadata: dict[str, Any] | None = None) -> dict[str, Any]:
     """网页正文制品：显式 pdf=false，说明这是页面级证据而非全文。"""
     clipped = text[:max_chars]
     return {
@@ -202,7 +240,38 @@ def _html_payload(url: str, text: str, max_chars: int, failures: list[str]) -> d
         'truncated': {'by': 'max_chars', 'limit': max_chars} if len(text) > max_chars else None,
         'pdf_failures': failures[:4],
         'text': clipped,
+        **(metadata or {}),
     }
+
+
+def _bibliography(payload: dict[str, Any]) -> dict[str, Any]:
+    fields = {key: payload[key] for key in REFERENCE_FIELDS if payload.get(key)}
+    if fields.get('title') == payload.get('url'):
+        fields.pop('title', None)
+    return fields
+
+
+def _enrich_arxiv_metadata(payload: dict[str, Any], known: dict[str, dict[str, Any]],
+                           transport: httpx.BaseTransport | None) -> None:
+    """Optional metadata fetch; a failure must never discard successful PDF evidence."""
+    abstract_url = arxiv_abstract_url(payload['url'])
+    if not abstract_url:
+        return
+    payload.update(known.get(abstract_url, {}))
+    bibliography = _bibliography(payload)
+    if all(bibliography.get(key) for key in ('title', 'authors', 'year')):
+        return
+    try:
+        response = fetch_public(abstract_url, timeout=METADATA_TIMEOUT_S,
+                                max_bytes=MAX_METADATA_BYTES, headers=_UA, transport=transport)
+        if response.status_code >= 400:
+            return
+        metadata = html_metadata(response.content)
+        # Do not turn an HTML error/login page's <title> into a paper title.
+        if metadata.get('document_type') == 'paper':
+            payload.update(_bibliography(metadata))
+    except (BlockedUrlError, ValueError, httpx.HTTPError):
+        pass
 
 
 async def _resolve_pdf_url(knowledge: Any, paper_id: str) -> str | None:

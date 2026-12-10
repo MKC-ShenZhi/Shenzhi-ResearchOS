@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import {
   ArrowUp,
   ChevronRight,
@@ -29,6 +30,11 @@ import type {
 } from "@/types/ai-search";
 
 export type { ComposerEntryMode, ComposerSubmitPayload } from "@/types";
+
+const MarkdownEditor = dynamic(
+  () => import("./markdown-editor").then((module) => module.MarkdownEditor),
+  { ssr: false, loading: () => <div className="inline-block h-[3.25rem] w-full" /> },
+);
 
 const PLAIN_BTN =
   "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted transition-colors hover:bg-chip hover:text-ink";
@@ -131,7 +137,10 @@ function RightSubmenuRow({
 
 export interface ComposerSkill {
   name: string;
+  label?: string;
   description: string;
+  available?: boolean;
+  unavailable_reason?: string | null;
 }
 
 function PlusMenu({
@@ -185,36 +194,53 @@ function PlusMenu({
           </RightSubmenuRow>
           <RightSubmenuRow
             label="技能"
-            value={skills?.length ? `${skills.length} 个可用` : "即将上线"}
+            value={skills?.length ? `${skills.filter((s) => s.available !== false).length} 个可用` : "即将上线"}
           >
             {skills?.length ? (
               <div className="max-h-64 w-full sm:w-72 overflow-y-auto rounded-xl border border-line bg-card p-1.5 shadow-pop">
                 {onToggleSkill
                   ? skills.map((skill) => {
-                      const selected = selectedSkills?.includes(skill.name);
+                      const available = skill.available !== false;
+                      const selected = available && selectedSkills?.includes(skill.name);
+                      const displayName = skill.label ?? skill.name;
+                      const title = available
+                        ? skill.description.split("。")[0]
+                        : (skill.unavailable_reason ?? "当前套餐暂未开放该能力");
                       return (
                         <button key={skill.name} type="button"
-                          onClick={() => onToggleSkill(skill.name)}
-                          title={skill.description.split("。")[0]}
-                          className={cn("flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-chip",
-                            selected && "bg-primary-soft")}>
+                          disabled={!available}
+                          onClick={() => { if (available) onToggleSkill(skill.name); }}
+                          title={title}
+                          className={cn(
+                            "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                            available ? "cursor-pointer hover:bg-chip" : "cursor-not-allowed opacity-50",
+                            selected && "bg-primary-soft",
+                          )}>
                           <span className={cn("mt-0.5 size-3.5 shrink-0 rounded-full border",
                             selected ? "border-primary bg-primary" : "border-line")}>
                             {selected && <span className="block size-full scale-50 rounded-full bg-white" />}
                           </span>
                           <span className="min-w-0">
-                            <span className="block text-[13px] font-medium text-ink">{skill.name}</span>
-                            <span className="block truncate text-[11px] leading-4 text-muted">{skill.description.split("。")[0]}</span>
+                            <span className="block text-[13px] font-medium text-ink">{displayName}</span>
+                            <span className="block truncate text-[11px] leading-4 text-muted">
+                              {available ? skill.description.split("。")[0] : (skill.unavailable_reason ?? "当前套餐暂未开放该能力")}
+                            </span>
                           </span>
                         </button>
                       );
                     })
-                  : skills.map((skill) => (
-                  <div key={skill.name} className="rounded-lg px-2.5 py-1.5">
-                    <div className="text-[13px] font-medium text-ink">{skill.name}</div>
-                    <div className="text-[11px] leading-4 text-muted">{skill.description}</div>
-                  </div>
-                ))}
+                  : skills.map((skill) => {
+                      const available = skill.available !== false;
+                      const displayName = skill.label ?? skill.name;
+                      return (
+                        <div key={skill.name} className={cn("rounded-lg px-2.5 py-1.5", !available && "opacity-50")}>
+                          <div className="text-[13px] font-medium text-ink">{displayName}</div>
+                          <div className="text-[11px] leading-4 text-muted">
+                            {available ? skill.description : (skill.unavailable_reason ?? "当前套餐暂未开放该能力")}
+                          </div>
+                        </div>
+                      );
+                    })}
               </div>
             ) : (
               <div className="w-40 rounded-xl border border-line bg-card p-2 text-[11px] text-muted shadow-pop">
@@ -385,6 +411,13 @@ export function ComposerShell({
     onSend(buildPayload(intent));
   };
 
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (busy || disabled) return;
+    submit(isHome && (entryMode === "search" || event.altKey) ? "search" : undefined);
+  };
+
   return (
     <div className="relative overflow-visible rounded-2xl border border-line/80 bg-card p-3 shadow-pop">
       {isSmartSearch && selectedSkills && selectedSkills.length > 0 && (
@@ -392,10 +425,10 @@ export function ComposerShell({
           {selectedSkills.map((skill) => (
             <span key={skill.name} title={skill.description.split("。")[0]}
               className="flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-1 text-[11px] font-medium text-primary">
-              {skill.name}
+              {skill.label ?? skill.name}
               {onRemoveSkill && (
                 <button type="button" onClick={() => onRemoveSkill(skill.name)}
-                  className="cursor-pointer text-primary/60 hover:text-primary" aria-label={`移除 ${skill.name}`}>✕</button>
+                  className="cursor-pointer text-primary/60 hover:text-primary" aria-label={`移除 ${skill.label ?? skill.name}`}>✕</button>
               )}
             </span>
           ))}
@@ -421,45 +454,68 @@ export function ComposerShell({
         </div>
       )}
 
-      <textarea
-        ref={textareaRef}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => {
-          if (!e.target.value) setExpandedDraft(false);
-          onChange(e.target.value);
-        }}
-        onKeyDown={(e) => {
-          if (
-            e.key === "Enter" &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-          ) {
-            e.preventDefault();
-            if (busy || disabled) return;
-            if (isHome && entryMode === "search") {
-              submit("search");
-              return;
+      {isSmartSearch ? (
+        <div
+          ref={(element) => {
+            // The existing resize hook only uses shared HTMLElement properties.
+            textareaRef.current = element as unknown as HTMLTextAreaElement | null;
+            if (!element) return;
+            // Recheck overflow when the lazy editor or rendered Markdown changes size.
+            const observer = new ResizeObserver(() => window.dispatchEvent(new Event("resize")));
+            if (element.firstElementChild) observer.observe(element.firstElementChild);
+            return () => observer.disconnect();
+          }}
+          tabIndex={-1}
+          onFocus={(event) => {
+            if (event.target === event.currentTarget) {
+              event.currentTarget.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]')?.focus({ preventScroll: true });
             }
-            if (isHome && e.altKey) {
-              submit("search");
-              return;
-            }
-            submit();
-          }
-        }}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        rows={2}
-        maxLength={2000}
-        className={cn(
-          "block w-full resize-none bg-transparent px-0.5 py-0 text-base sm:text-[15px] leading-6 text-ink outline-none placeholder:text-faint",
-          isHome ? "min-h-[52px]" : "min-h-[72px]",
-          expanded
-            ? "max-h-[min(420px,50dvh)]"
-            : isHome ? "max-h-[min(160px,24dvh)]" : "max-h-[min(240px,30dvh)]",
-        )}
-      />
+          }}
+          className={cn(
+            "w-full overflow-y-auto outline-none [&_.composer-markdown-editor]:block! [&_.composer-markdown-editor]:h-auto! [&_.composer-markdown-editor]:overflow-visible!",
+            isHome ? "min-h-[52px]" : "min-h-[72px]",
+            expanded
+              ? "max-h-[min(420px,50dvh)]"
+              : isHome ? "max-h-[min(160px,24dvh)]" : "max-h-[min(240px,30dvh)]",
+          )}
+        >
+          <div>
+            <MarkdownEditor
+              value={value}
+              onChange={(markdown) => {
+                if (!markdown) setExpandedDraft(false);
+                onChange(markdown);
+              }}
+              disabled={disabled}
+              onKeyDown={handleInputKeyDown}
+              placeholder={placeholder}
+              maxLength={2000}
+            />
+          </div>
+        </div>
+      ) : (
+        <textarea
+          ref={textareaRef}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => {
+            if (!e.target.value) setExpandedDraft(false);
+            onChange(e.target.value);
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          rows={2}
+          maxLength={2000}
+          className={cn(
+            "block w-full resize-none bg-transparent px-0.5 py-0 text-base sm:text-[15px] leading-6 text-ink outline-none placeholder:text-faint",
+            isHome ? "min-h-[52px]" : "min-h-[72px]",
+            expanded
+              ? "max-h-[min(420px,50dvh)]"
+              : isHome ? "max-h-[min(160px,24dvh)]" : "max-h-[min(240px,30dvh)]",
+          )}
+        />
+      )}
 
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {modeSwitch && <SearchModeSwitch mode={entryMode} onChange={setEntryMode} />}

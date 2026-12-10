@@ -235,7 +235,7 @@ class MembershipTests(unittest.IsolatedAsyncioTestCase):
             from app.services.agent_entitlements.policy import EntitlementPolicy
             from app.services.agent_entitlements.admin import daily_balance
             policy = EntitlementPolicy.model_validate((await db.get(EntitlementPolicyRow, 'research-v1-test')).payload)
-            self.assertEqual(policy.rules[0].limit_units, 3000000)
+            self.assertEqual(policy.rules[0].limit_units, 10000000)
             window = policy.rules[0].window('user:test', policy.policy_revision, now_utc())
             self.assertEqual(await daily_balance(db, 'user:test', window), (123, 0))
 

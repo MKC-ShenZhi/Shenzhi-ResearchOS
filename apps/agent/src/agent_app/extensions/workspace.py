@@ -22,7 +22,11 @@ import signal
 import subprocess
 
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlencode
+
+from agent_contracts.messages import FileBlock
+from agent_app.execution.tools import Tool, ToolOutput, tool
 
 from pydantic import BaseModel
 
@@ -384,7 +388,8 @@ def _child_env(root: Path | None = None) -> dict[str, str]:
     return env
 
 
-def build_workspace_tools(workspace: Workspace, *, allow_shell: bool = True) -> list[Tool]:
+def build_workspace_tools(workspace: Workspace, *, allow_shell: bool = True,
+                          session_id: str | None = None) -> list[Tool]:
     """挂载工作区后暴露给模型的工具组。
 
     ``allow_shell`` is deliberately explicit: the local CLI can opt into the
@@ -432,8 +437,22 @@ def build_workspace_tools(workspace: Workspace, *, allow_shell: bool = True) -> 
               '文件制品（综述/报告/文档）要完整深入：结构、论证与引用充分展开——'
               '"简洁回答"约束对话正文，不约束写入文件的内容',
           ))
-    async def write_file(args: WriteArgs) -> str:
-        return await workspace.write(args.path, args.content)
+    async def write_file(args: WriteArgs) -> str | ToolOutput:
+        text = await workspace.write(args.path, args.content)
+        if session_id and SESSION_ID_PATTERN.match(session_id):
+            target = workspace.resolve(args.path)
+            rel_path = target.relative_to(workspace.root).as_posix()
+            filename = PurePosixPath(rel_path).name
+            mime_type = _TEXT_MEDIA_TYPES.get(PurePosixPath(rel_path).suffix.lower(), 'application/octet-stream')
+            url = f'/api/v2/agent/session/{session_id}/file?{urlencode({"path": rel_path, "download": "true"})}'
+            block = FileBlock(
+                id=f'block_{uuid.uuid4().hex}',
+                filename=filename,
+                url=url,
+                mime_type=mime_type,
+            )
+            return ToolOutput(content=text, blocks=(block,))
+        return text
 
     @tool(name='edit_file',
           description='精确文本替换编辑工作区内文件。每处 old_text 必须在文件中唯一匹配；'

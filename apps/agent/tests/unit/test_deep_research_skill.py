@@ -24,8 +24,10 @@ from tests.unit.test_agent import FakeProvider
 
 SKILL_DIR = Path(__file__).resolve().parents[2] / 'skills' / 'deep-research'
 REQUIRED_TOOLS = {
-    'paper_search', 'paper_detail', 'citation_graph', 'read_paper',
-    'web_search', 'fetch_url', 'ask_user',
+    'paper_search', 'paper_detail', 'citation_graph',
+    'scholar_search', 'scholar_detail', 'scholar_papers',
+    'funding_search', 'funding_papers',
+    'read_paper', 'web_search', 'fetch_url', 'ask_user',
 }
 WORKSPACE_TOOLS = {'read_file', 'write_file', 'edit_file', 'run_command'}
 OWNER_ID = '00000000-0000-4000-8000-000000000031'
@@ -86,8 +88,9 @@ class DeepResearchRuntimeTests(unittest.TestCase):
         self.assertIn('## 参考来源', forced.system)
 
         plain = agent_service.build_run_runtime(owner=f'anon:{OWNER_ID}', mode='deep')
-        self.assertTrue(REQUIRED_TOOLS <= set(plain.registry.tools))
-        self.assertIn('<available_skills>', plain.system)
+        self.assertTrue(REQUIRED_TOOLS - {'read_skill'} <= set(plain.registry.tools))
+        self.assertNotIn('read_skill', plain.registry.tools)
+        self.assertNotIn('<available_skills>', plain.system)
         self.assertNotIn('工作单元：证据槽', plain.system)
 
     def test_workspace_tools_are_available(self):

@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Union
 
-from agent_contracts.messages import AIMessage, Reference
+from agent_contracts.messages import AIMessage, ContentBlock, Reference
+from agent_contracts.block_candidates import BlockCandidate
 
 from agent_app.errors import BusinessError
 
@@ -65,6 +66,8 @@ class ToolResult:
     # 通用属性——任何工具（或 policy 钩子）都能声明，不与具体工具绑定。
     pinned: bool = False
     references: tuple[Reference, ...] = ()
+    blocks: tuple[ContentBlock, ...] = ()
+    block_candidates: tuple[BlockCandidate, ...] = ()
 
 
 @dataclass
@@ -91,6 +94,7 @@ class ToolResultMessage:
     is_error: bool = False
     pinned: bool = False  # 指令性内容（如 read_skill 结果）豁免上下文截断
     references: tuple[Reference, ...] = ()
+    block_candidates: tuple[BlockCandidate, ...] = ()
 
 
 AgentMessage = Union[UserMessage, AssistantMessage, ToolResultMessage]
@@ -196,6 +200,8 @@ def message_to_dict(message: AgentMessage) -> dict[str, Any]:
         'pinned': message.pinned,
         **({'references': [ref.model_dump(exclude_none=True) for ref in message.references]}
            if message.references else {}),
+        **({'block_candidates': [candidate.model_dump() for candidate in message.block_candidates]}
+           if message.block_candidates else {}),
     }
 
 
@@ -235,5 +241,6 @@ def message_from_dict(data: dict[str, Any]) -> AgentMessage:
             is_error=bool(data.get('is_error', False)),
             pinned=bool(data.get('pinned', False)),
             references=tuple(Reference.model_validate(ref) for ref in data.get('references', [])),
+            block_candidates=tuple(BlockCandidate.model_validate(item) for item in data.get('block_candidates', [])),
         )
     raise ValueError(f'未知消息类型: {kind!r}')

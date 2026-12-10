@@ -5,7 +5,6 @@ shenzhi_a_line_*. No production URLs are inferred. Only our random schemas are
 created/dropped. The inherited suite also exercises the HTTP/MockProvider loop.
 """
 import asyncio
-import importlib.util
 import os
 from pathlib import Path
 import unittest
@@ -14,6 +13,7 @@ import uuid
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
@@ -22,6 +22,18 @@ from agent_contracts.wire import TaskSubmissionWire
 from app.models.agent_entitlements import WindowCounterRow
 from agent_contracts.v2 import PermitStart
 from app.services.agent_entitlements.service import EntitlementError
+
+
+def _migrate_schema(connection, app_name: str, *, roundtrip_from: str | None = None) -> None:
+    migrations = Path(__file__).resolve().parents[4] / 'apps' / app_name / 'migrations'
+    scripts = ScriptDirectory(str(migrations))
+    revisions = list(scripts.iterate_revisions('heads', roundtrip_from or 'base'))
+    with Operations.context(MigrationContext.configure(connection)):
+        if roundtrip_from is not None:
+            for revision in revisions:
+                revision.module.downgrade()
+        for revision in reversed(revisions):
+            revision.module.upgrade()
 
 
 @unittest.skipUnless(os.getenv('AGENT_A_LINE_TEST_DATABASE_URL') and os.getenv('BACKEND_A_LINE_TEST_DATABASE_URL'),
@@ -135,32 +147,14 @@ class PostgresALineTests(suite.ALinePersistenceTests):
             raise RuntimeError('Agent and Backend test databases must differ')
         self.schemas=[]
         engines=[]
-        root=Path(__file__).resolve().parents[4]
-        paths=[root/'apps/agent/migrations/versions/0003_agent_metering.py',
-               root/'apps/backend/migrations/versions/027_agent_entitlements.py']
-        for index,url in enumerate(urls):
+        for app_name, url in zip(('agent', 'backend'), urls, strict=True):
             schema='a_line_'+uuid.uuid4().hex
             engine=create_async_engine(url,connect_args={'server_settings':{'search_path':schema}})
             self.schemas.append((url,schema))
             engines.append(engine)
             async with engine.begin() as connection:
                 await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
-                def migrate(sync):
-                    if index==0:
-                        legacy=['agent_tasks','agent_runs','agent_run_events','agent_run_controls','agent_outbox']
-                        suite.AgentBase.metadata.create_all(sync,tables=[suite.AgentBase.metadata.tables[n] for n in legacy])
-                    spec=importlib.util.spec_from_file_location('a_line_migration',paths[index])
-                    module=importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    with Operations.context(MigrationContext.configure(sync)):
-                        module.upgrade()
-                        if index == 1:
-                            # Current Owner ORM includes Billing expiry/source fields.
-                            for name in ('028_formal_plans', '029_billing'):
-                                spec=importlib.util.spec_from_file_location(name, root/'apps/backend/migrations/versions'/f'{name}.py')
-                                extra=importlib.util.module_from_spec(spec);spec.loader.exec_module(extra)
-                                extra.upgrade()
-                await connection.run_sync(migrate)
+                await connection.run_sync(_migrate_schema, app_name)
         self.agent_engine,self.backend_engine=engines
         self.agent=async_sessionmaker(self.agent_engine,expire_on_commit=False)
         self.backend=async_sessionmaker(self.backend_engine,expire_on_commit=False)
@@ -237,25 +231,11 @@ class PostgresALineTests(suite.ALinePersistenceTests):
             self.assertEqual((await db.scalar(select(WindowCounterRow))).held,50)
 
     async def test_new_migrations_roundtrip_preserves_agent_legacy_tables(self):
-        root=Path(__file__).resolve().parents[4]
-        for engine,path in ((self.agent_engine,root/'apps/agent/migrations/versions/0003_agent_metering.py'),
-                            (self.backend_engine,root/'apps/backend/migrations/versions/027_agent_entitlements.py')):
-            async with engine.begin() as c:
-                def roundtrip(sync):
-                    spec=importlib.util.spec_from_file_location('a_line_roundtrip',path)
-                    module=importlib.util.module_from_spec(spec)
-                    spec.loader.exec_module(module)
-                    with Operations.context(MigrationContext.configure(sync)):
-                        extras=[]
-                        if path.name == '027_agent_entitlements.py':
-                            for name in ('028_formal_plans', '029_billing'):
-                                extra_spec=importlib.util.spec_from_file_location(name,path.parent/f'{name}.py')
-                                extra=importlib.util.module_from_spec(extra_spec);extra_spec.loader.exec_module(extra)
-                                extras.append(extra)
-                            for extra in reversed(extras):extra.downgrade()
-                        module.downgrade()
-                        module.upgrade()
-                        for extra in extras:extra.upgrade()
-                await c.run_sync(roundtrip)
+        for engine, app_name, revision in (
+            (self.agent_engine, 'agent', '0002_agent_run_controls'),
+            (self.backend_engine, 'backend', '026_home_scheduler_state'),
+        ):
+            async with engine.begin() as connection:
+                await connection.run_sync(_migrate_schema, app_name, roundtrip_from=revision)
         async with self.agent() as db:
             self.assertEqual(await db.scalar(text("SELECT to_regclass('agent_tasks')::text")),'agent_tasks')

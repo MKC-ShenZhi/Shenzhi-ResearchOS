@@ -32,7 +32,7 @@ export function useAgentLauncher() {
   const toggleSkill = (name: string) => {
     setSelectedSkills((current) => current.some((skill) => skill.name === name)
       ? current.filter((skill) => skill.name !== name)
-      : [...current, ...(agentConfig?.skills.filter((skill) => skill.name === name) ?? [])]);
+      : [...current, ...(agentConfig?.skills.filter((skill) => skill.name === name && skill.available !== false) ?? [])]);
   };
 
   const changeMode = (next: ReplyMode) => {

@@ -12,8 +12,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from agent_contracts import (
+    KnowledgeFundingSearchResponseWire, KnowledgeFundingWire,
     KnowledgeGraphQueryWire, KnowledgePaperDetailWire, KnowledgePaperGraphWire,
-    KnowledgeSearchRequestWire, KnowledgeSearchResponseWire, validate_history,
+    KnowledgeScholarPapersResponseWire, KnowledgeScholarProfileWire,
+    KnowledgeScholarSearchResponseWire, KnowledgeSearchRequestWire,
+    KnowledgeSearchResponseWire, validate_history,
 )
 from agent_contracts.canonical import digest
 from agent_contracts.v2 import V2
@@ -38,7 +41,9 @@ from app.services.agent_gateway.client import read_run_update
 from app.services.agent_attachments import resolve_agent_attachments
 from app.services.agent_uploads import agent_upload_store
 from app.services.uploads.parser import parse_document
-from app.schemas.knowledge import KnowledgeSearchRequest
+from app.schemas.knowledge import (
+    FundingSearchRequest, KnowledgeSearchRequest, ScholarProfile, ScholarSearchRequest,
+)
 from app.api.agent_control import V2Route
 
 router = APIRouter(prefix='/api/v2/agent', tags=['agent'])
@@ -174,7 +179,7 @@ async def agent_knowledge_paper(paper_id: str):
 
     result = await knowledge_service.get_paper(paper_id)
     return KnowledgePaperDetailWire.model_validate(
-        result.model_dump(mode='json', by_alias=True, exclude={'topics'}),
+        result.model_dump(mode='json', by_alias=True, include=set(KnowledgePaperDetailWire.model_fields)),
     ).model_dump(mode='json', by_alias=True)
 
 
@@ -190,14 +195,267 @@ async def agent_knowledge_graph(paper_id: str, depth: int = Query(default=1, ge=
     ).model_dump(mode='json', by_alias=True)
 
 
+def _project_scholar_wire(profile: ScholarProfile) -> dict:
+    """Project ScholarProfile strictly to J's AuthorData-aligned wire fields."""
+    raw = profile.model_dump(mode='json', by_alias=True)
+    metrics = raw.get('metrics')
+    projected_metrics = None
+    if isinstance(metrics, dict):
+        projected_metrics = {
+            key: metrics.get(key)
+            for key in ('source_work_count', 'citation_count', 'h_index', 'i10_index')
+        }
+    return KnowledgeScholarProfileWire.model_validate({
+        'scholar_id': raw['scholar_id'],
+        'name_zh': raw.get('name_zh'),
+        'name_en': raw.get('name_en'),
+        'avatar_path': raw.get('avatar_path'),
+        'affiliations': raw.get('affiliations'),
+        'topics': raw.get('topics') or [],
+        'bio_zh': raw.get('bio_zh'),
+        'bio_en': raw.get('bio_en'),
+        'metrics': projected_metrics,
+    }).model_dump(mode='json', by_alias=True)
+
+
+@router.get('/internal/knowledge/scholars/search',
+            dependencies=[Depends(require_agent_service)])
+async def agent_knowledge_scholars_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(default=10, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+):
+    from app.api.knowledge import service as knowledge_service
+
+    page = await knowledge_service.search_scholar_profiles(
+        ScholarSearchRequest(query=q, limit=limit, offset=offset),
+    )
+    return KnowledgeScholarSearchResponseWire.model_validate({
+        'items': [_project_scholar_wire(item) for item in page.items],
+        'limit': page.limit,
+        'offset': page.offset,
+        'total': page.total,
+        'has_more': page.has_more,
+    }).model_dump(mode='json', by_alias=True)
+
+
+@router.get('/internal/knowledge/scholar-papers',
+            dependencies=[Depends(require_agent_service)])
+async def agent_knowledge_scholar_papers(
+    scholarId: str = Query(..., min_length=1),
+    limit: int = Query(default=10, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+):
+    from app.api.knowledge import service as knowledge_service
+
+    page = await knowledge_service.get_scholar_papers(scholarId, limit=limit, offset=offset)
+    items = [
+        KnowledgePaperDetailWire.model_validate(
+            item.model_dump(mode='json', by_alias=True, include=set(KnowledgePaperDetailWire.model_fields)),
+        ).model_dump(mode='json', by_alias=True)
+        for item in page.items
+    ]
+    return KnowledgeScholarPapersResponseWire.model_validate({
+        'items': items,
+        'limit': page.limit,
+        'offset': page.offset,
+        'total': page.total,
+        'has_more': page.offset + len(items) < page.total,
+    }).model_dump(mode='json', by_alias=True)
+
+
+@router.get('/internal/knowledge/scholars/{scholar_id:path}',
+            dependencies=[Depends(require_agent_service)])
+async def agent_knowledge_scholar(scholar_id: str):
+    from app.api.knowledge import service as knowledge_service
+
+    profile = await knowledge_service.get_scholar_profile(scholar_id)
+    return _project_scholar_wire(profile)
+
+
+def _project_funding_wire(item) -> dict:
+    """Project FundingSummary strictly to J's FundingData-aligned wire fields."""
+    return KnowledgeFundingWire.model_validate({
+        'funding_id': item.id,
+        'name': item.name,
+        'funding_type': getattr(item, 'funding_type', None),
+        'program_category': getattr(item, 'program_category', None),
+        'navigation_categories': getattr(item, 'navigation_categories', None),
+        'paper_count': item.paper_count,
+    }).model_dump(mode='json', by_alias=True)
+
+
+def _project_nsfc_project_wire(proj) -> dict:
+    """Project NSFC ProjectSummary strictly to J's FundingData-aligned wire fields."""
+    return KnowledgeFundingWire.model_validate({
+        'funding_id': proj.award_number,
+        'name': proj.name,
+        'funding_type': 'nsfc',
+        'program_category': proj.program or None,
+        'navigation_categories': None,
+        'paper_count': proj.paper_count,
+    }).model_dump(mode='json', by_alias=True)
+
+
+@router.get('/internal/knowledge/fundings/search',
+            dependencies=[Depends(require_agent_service)])
+async def agent_knowledge_fundings_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(default=10, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+):
+    from app.api.knowledge import service as knowledge_service
+    from app.services.knowledge.service import KnowledgeServiceError
+
+    nsfc_res, funding_res = await asyncio.gather(
+        knowledge_service.search_nsfc_projects(q.strip(), limit, offset),
+        knowledge_service.search_fundings(FundingSearchRequest(query=q, limit=limit, offset=offset)),
+        return_exceptions=True,
+    )
+    nsfc_page = None if isinstance(nsfc_res, BaseException) else nsfc_res
+    funding_page = None if isinstance(funding_res, BaseException) else funding_res
+    if nsfc_page is None and funding_page is None:
+        first_err = nsfc_res if isinstance(nsfc_res, KnowledgeServiceError) else funding_res
+        if isinstance(first_err, BaseException):
+            raise first_err
+
+    seen: set[str] = set()
+    merged: list[dict] = []
+    if nsfc_page is not None:
+        for proj in nsfc_page.items:
+            wire = _project_nsfc_project_wire(proj)
+            if wire['funding_id'] not in seen:
+                seen.add(wire['funding_id'])
+                merged.append(wire)
+    funding_items: list[dict] = []
+    if funding_page is not None:
+        for item in funding_page.results:
+            wire = _project_funding_wire(item)
+            if wire['funding_id'] not in seen:
+                seen.add(wire['funding_id'])
+                funding_items.append(wire)
+    merged.extend(funding_items)
+    items = merged[:limit]
+    total = nsfc_page.total if nsfc_page is not None and not funding_items else None
+    has_more = (
+        offset + len(items) < nsfc_page.total
+        if nsfc_page is not None and nsfc_page.total is not None and not funding_items
+        else len(items) == limit
+    )
+    return KnowledgeFundingSearchResponseWire.model_validate({
+        'items': items,
+        'limit': limit,
+        'offset': offset,
+        'total': total,
+        'has_more': has_more,
+    }).model_dump(mode='json', by_alias=True)
+
+
+@router.get('/internal/knowledge/funding-papers',
+            dependencies=[Depends(require_agent_service)])
+async def agent_knowledge_funding_papers(
+    funding: str = Query(..., min_length=1, max_length=200),
+    topK: int = Query(default=10, ge=1, le=50),
+):
+    from app.api.knowledge import service as knowledge_service
+
+    response = await knowledge_service.search_by_funding(funding, top_k=topK)
+    return KnowledgeSearchResponseWire.model_validate(
+        response.model_dump(mode='json', by_alias=True, exclude={'results': {'__all__': {'topics'}}}),
+    ).model_dump(mode='json', by_alias=True)
+
+
+async def _annotate_config_skills(request: Request, raw_skills: list[dict]) -> list[dict]:
+    from app.core.database import database_url, session_scope
+    from app.core.identity import _valid_user_id
+    from app.core.time import utc_now
+    from app.models.agent_entitlements import EntitlementPolicyRow, OwnerEntitlementRow
+    from app.services.agent_entitlements.lifecycle import basic_release
+    from app.services.agent_entitlements.policy import EntitlementPolicy
+    from app.services.agent_entitlements.service import entitlement_active
+
+    user_id = request.headers.get('x-shenzhi-user-id')
+    allowed_skill_versions: dict[str, str] | None = None
+    default_reason = '当前套餐暂未开放该能力'
+
+    if (
+        os.getenv('AGENT_V2_ADMISSION', 'disabled') == 'authorized'
+        and user_id is not None
+        and _valid_user_id(user_id)
+        and database_url()
+    ):
+        owner_id = f'user:{user_id}'
+        async with session_scope() as db:
+            owner_row = await db.get(OwnerEntitlementRow, owner_id)
+            revision: str | None = None
+            if owner_row is not None:
+                if not entitlement_active(owner_row):
+                    allowed_skill_versions = {}
+                    default_reason = '当前账号权益暂不可用'
+                elif (
+                    owner_row.plan_id in ('pro', 'research')
+                    and owner_row.expires_at is not None
+                    and utc_now() >= owner_row.expires_at
+                ):
+                    revision = await basic_release(db)
+                else:
+                    revision = owner_row.policy_revision
+            else:
+                revision = await basic_release(db)
+
+            if allowed_skill_versions is None:
+                policy_row = await db.get(EntitlementPolicyRow, revision) if revision is not None else None
+                if policy_row is not None and policy_row.approved and not policy_row.test_only:
+                    policy = EntitlementPolicy.model_validate(policy_row.payload)
+                    allowed_skill_versions = {
+                        cap.capability_id: cap.capability_version
+                        for cap in policy.permission_snapshot.capabilities
+                        if cap.capability_id.startswith('skill:')
+                    }
+                else:
+                    allowed_skill_versions = {}
+                    default_reason = '当前账号套餐尚未生效'
+
+    annotated: list[dict] = []
+    for item in raw_skills:
+        name = item.get('name', '')
+        cap_id = f'skill:{name}'
+        current_version = item.get('capability_version')
+        if allowed_skill_versions is None:
+            available = True
+            reason = None
+        elif cap_id not in allowed_skill_versions:
+            available = False
+            reason = default_reason
+        elif not current_version:
+            available = False
+            reason = '能力版本缺失，请重新生成并发布套餐包'
+        elif allowed_skill_versions[cap_id] != current_version:
+            available = False
+            reason = '能力版本尚未发布，请重新生成并发布套餐包'
+        else:
+            available = True
+            reason = None
+        annotated.append({
+            'name': name,
+            'label': item.get('label') or name,
+            'description': item.get('description', ''),
+            'capability_version': current_version,
+            'available': available,
+            'unavailable_reason': reason,
+        })
+    return annotated
+
+
 @router.get('/config')
-async def config(_credential: None = Depends(require_bff)):
-    """运行配置：可选模型、技能清单、附件限制。"""
-    config = await submission_gateway().config()
+async def config(request: Request, _credential: None = Depends(require_bff)):
+    """运行配置：可选模型、技能清单（含展示名与套餐可用态）、附件限制。"""
+    config_data = await submission_gateway().config()
+    skills = await _annotate_config_skills(request, list(config_data.get('skills', [])))
     return ok({
-        'models': config.get('models', []),
-        'default_model': config.get('default_model'),
-        'skills': config.get('skills', []),
+        'models': config_data.get('models', []),
+        'default_model': config_data.get('default_model'),
+        'skills': skills,
         'upload': {'max_size_mb': 20, 'max_files': MAX_FILES, 'accept': UPLOAD_ACCEPT},
     })
 

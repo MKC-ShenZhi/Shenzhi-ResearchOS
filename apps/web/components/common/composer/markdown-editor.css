@@ -1,0 +1,66 @@
+/* Composer keeps its own shell, spacing and theme; no Crepe page/theme reset. */
+.composer-markdown-editor {
+  /* Match the original textarea's inline baseline and the space below it. */
+  display: inline-block;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+.composer-markdown-editor:has(.composer-editor-empty)::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  color: var(--color-faint);
+  pointer-events: none;
+}
+
+.composer-markdown-editor .ProseMirror {
+  min-height: 3.25rem;
+  outline: none;
+  white-space: pre-wrap;
+}
+
+.composer-markdown-editor .ProseMirror > * + * { margin-top: 0.35em; }
+.composer-markdown-editor :is(p, h1, h2, h3, h4, h5, h6) { margin-bottom: 0; }
+.composer-markdown-editor :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+.composer-markdown-editor h1 { font-size: 1.5em; }
+.composer-markdown-editor h2 { font-size: 1.3em; }
+.composer-markdown-editor h3 { font-size: 1.15em; }
+.composer-markdown-editor strong { font-weight: 700; }
+.composer-markdown-editor em { font-style: italic; }
+.composer-markdown-editor ul { list-style: disc; padding-left: 1.5em; }
+.composer-markdown-editor ol { list-style: decimal; padding-left: 1.5em; }
+.composer-markdown-editor blockquote { border-left: 2px solid var(--color-line); padding-left: 0.75em; color: var(--color-muted); }
+.composer-markdown-editor a { color: var(--color-primary); text-decoration: underline; }
+.composer-markdown-editor :is(code, .cm-editor) { font-family: ui-monospace, monospace; }
+.composer-markdown-editor code { background: var(--color-chip); border-radius: 0.25rem; padding: 0.1em 0.25em; }
+.composer-markdown-editor .milkdown-code-block { position: relative; border-radius: 0.5rem; background: var(--color-chip); }
+.composer-markdown-editor .cm-editor { background: transparent; font-size: 0.9em; }
+.composer-markdown-editor .cm-editor.cm-focused { outline: none; }
+.composer-markdown-editor .cm-gutters { display: none; }
+.composer-markdown-editor .cm-scroller { font-family: inherit; }
+.composer-markdown-editor .milkdown-code-block .tools,
+.composer-markdown-editor .preview-label,
+.composer-markdown-editor .preview-divider { display: none; }
+
+/* Block math shows its rendered value; the native formula field is available
+   on focus, including by keyboard, without a toolbar or a source-mode switch. */
+.composer-markdown-editor .milkdown-code-block:has(.preview-panel):not(:focus-within) .codemirror-host {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.composer-markdown-editor .milkdown-code-block:focus-within .preview-panel { display: none; }
+.composer-markdown-editor .preview-panel { cursor: text; padding: 0.25em 0.5em; }
+.composer-markdown-editor .katex-display { margin: 0.25em 0; overflow-x: auto; overflow-y: hidden; }
+.composer-markdown-editor table { border-collapse: collapse; white-space: normal; }
+.composer-markdown-editor :is(th, td) { min-width: 4em; border: 1px solid var(--color-line); padding: 0.2em 0.5em; vertical-align: top; }
+.composer-markdown-editor th { background: var(--color-chip); font-weight: 600; }
+.composer-markdown-editor .selectedCell { background: var(--color-primary-soft); }
+.composer-markdown-editor .ProseMirror-selectednode { outline: 1px solid var(--color-primary); }
+.composer-markdown-editor .milkdown-latex-inline-edit { position: absolute; z-index: 10; border: 1px solid var(--color-line); border-radius: 0.5rem; padding: 0.25em 0.5em; background: var(--color-card); box-shadow: var(--shadow-pop); }
+.composer-markdown-editor .milkdown-latex-inline-edit[data-show="false"] { display: none; }
+.composer-markdown-editor .milkdown-latex-inline-edit .container { display: flex; align-items: center; gap: 0.5em; }
+.composer-markdown-editor .milkdown-latex-inline-edit .ProseMirror { min-height: 0; min-width: 8em; font-family: ui-monospace, monospace; }
+.composer-markdown-editor .milkdown-latex-inline-edit button { width: 1.5em; height: 1.5em; cursor: pointer; }

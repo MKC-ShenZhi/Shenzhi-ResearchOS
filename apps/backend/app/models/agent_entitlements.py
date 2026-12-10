@@ -162,6 +162,7 @@ class UsageProjectionRow(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     start_fact: Mapped[dict] = mapped_column(JSON)
     settlement_status: Mapped[str] = mapped_column(String(40))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
 
 
 class UsageLedgerRow(Base):

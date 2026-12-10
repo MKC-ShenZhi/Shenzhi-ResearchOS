@@ -21,7 +21,7 @@ def build_run_runtime(*, owner: str, model: str | None = None, mode: str = 'fast
     return composition.build_runtime(
         owner=owner, model=model, mode=mode, workspace_id=workspace_id,
         forced_skills=forced_skills, session_id=session_id, allow_shell=allow_shell,
-        runtime_factory=default_runtime,
+        runtime_factory=lambda **kw: default_runtime(skills=None, ask_user=False, **kw),
     )
 
 
