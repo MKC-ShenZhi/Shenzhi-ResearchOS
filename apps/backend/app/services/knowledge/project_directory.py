@@ -72,10 +72,12 @@ class ProjectDirectory:
         return items
 
 
-def filter_projects(items, q, keyword, program, year, status, institution, papers, order, limit, offset):
+def filter_projects(items, q, keyword, program, year, status, institution, papers, order, limit, offset, program_ids=()):
+    allowed_programs = set(program_ids)
+    scope = [item for item in items if not allowed_programs or item.program_id in allowed_programs]
     query = q.strip().casefold()
     matches = []
-    for item in items:
+    for item in scope:
         if program and item.program_id != program or year and item.award_year != year:
             continue
         if status and item.status != status or institution and institution not in item.institutions:
@@ -90,8 +92,8 @@ def filter_projects(items, q, keyword, program, year, status, institution, paper
     return {
         'items': [p.model_dump(by_alias=True) for p in matches[offset:offset + limit]],
         'total': len(matches),
-        'programs': sorted({p.program_id for p in items if p.program_id}),
-        'years': sorted({p.award_year for p in items}, reverse=True),
-        'statuses': sorted({p.status for p in items if p.status}),
-        'institutions': sorted({name for p in items for name in p.institutions if name}),
+        'programs': sorted({p.program_id for p in scope if p.program_id}),
+        'years': sorted({p.award_year for p in scope}, reverse=True),
+        'statuses': sorted({p.status for p in scope if p.status}),
+        'institutions': sorted({name for p in scope for name in p.institutions if name}),
     }

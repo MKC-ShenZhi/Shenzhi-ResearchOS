@@ -5,7 +5,6 @@ export default async function Page({ params, searchParams }: {
   params: Promise<{ layout: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  if (process.env.NODE_ENV !== "development") notFound();
   const { layout } = await params;
   if (layout === "tree" || layout === "drawer") {
     const query = new URLSearchParams();
@@ -17,6 +16,6 @@ export default async function Page({ params, searchParams }: {
     redirect("/knowledge/funding/index-preview/steps" + (query.size ? "?" + query : ""));
   }
   if (layout !== "steps") notFound();
-  const { FundingIndexDemo } = await import("@/features/knowledge/funding/FundingIndexDemo");
-  return <Suspense fallback={null}><FundingIndexDemo /></Suspense>;
+  const { FundingIndex } = await import("@/features/knowledge/funding/FundingIndex");
+  return <Suspense fallback={null}><FundingIndex /></Suspense>;
 }

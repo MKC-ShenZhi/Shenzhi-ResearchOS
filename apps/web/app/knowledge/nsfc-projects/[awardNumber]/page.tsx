@@ -9,9 +9,9 @@ export default async function Page({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ awardNumber }, query] = await Promise.all([params, searchParams]);
-  if (process.env.NODE_ENV === "development" && query.from === "funding-preview") {
+  if (query.from === "funding-index" || query.from === "funding-preview") {
     const preview = new URLSearchParams();
-    for (const key of ["source", "category", "keyword", "startYear", "status", "sidebar"]) {
+    for (const key of ["source", "category", "keyword", "year", "status", "sidebar", "page", "filters"]) {
       const values = query[key];
       for (const value of Array.isArray(values) ? values : values ? [values] : []) {
         preview.append(key, value);

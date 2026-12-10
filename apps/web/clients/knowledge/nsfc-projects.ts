@@ -43,6 +43,6 @@ export function getNsfcProject(awardNumber: string, signal?: AbortSignal) {
 
 export function browseProjects(params: URLSearchParams, signal: AbortSignal) {
   return apiJson<ProjectList & { programs: string[]; years: number[]; statuses: string[]; institutions: string[] }>(
-    `/knowledge/projects/browse?${params}`, { signal },
+    `/knowledge/projects/browse?${params}`, { signal }, "v1", 90_000,
   );
 }

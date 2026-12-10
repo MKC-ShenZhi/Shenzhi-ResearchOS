@@ -89,13 +89,17 @@ class ProjectDirectoryTests(unittest.IsolatedAsyncioTestCase):
         app.dependency_overrides[knowledge.require_bff] = lambda: None
         service = KnowledgeService()
         service.nsfc_projects = AsyncMock()
-        items = [project(1), project(2, year=2024), project(3, status='在研'), project(4, papers=0)]
+        items = [
+            project(1), project(2, year=2024), project(3, status='在研'), project(4, papers=0),
+            project(5, year=2025).model_copy(update={'program_id': 'program:其他'}),
+        ]
         service.nsfc_projects.search_projects.return_value = ProjectList(items=items, total=len(items))
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             with patch.object(knowledge, 'service', service):
                 response = await client.get('/api/v1/knowledge/projects/browse', params={
-                    'program': 'program:面上', 'status': '结项', 'papers': 'true', 'limit': 1, 'offset': 1,
+                    'program_ids': ['program:面上', 'program:重点'],
+                    'status': '结项', 'papers': 'true', 'limit': 1, 'offset': 1,
                 })
         self.assertEqual(response.status_code, 200)
         data = response.json()['data']

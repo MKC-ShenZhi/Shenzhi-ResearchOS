@@ -18,9 +18,9 @@ export function FundingPage({ showFundings }: { showFundings: boolean }) {
         <Link href="/knowledge/funding?view=fundings" aria-current={showFundings ? "page" : undefined} className={`${tabClass} ${showFundings ? activeClass : inactiveClass}`}>
           基金与关联论文
         </Link>
-        {process.env.NODE_ENV === "development" && <Link href="/knowledge/funding/index-preview/steps" className={`${tabClass} ${inactiveClass}`}>
-          基金索引预览
-        </Link>}
+        <Link href="/knowledge/funding/index-preview/steps" className={`${tabClass} ${inactiveClass}`}>
+          基金索引
+        </Link>
       </nav>
       <Suspense fallback={<p className="text-sm text-muted">正在加载项目基金库…</p>}>
         {showFundings ? <FundingBrowser /> : <NsfcProjectDirectory />}
