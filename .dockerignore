@@ -28,3 +28,6 @@ data/paper-thumbnails
 
 apps/payment/server
 /apps/payment/target/
+
+# Required frontend test fixture; keep other repository tests excluded.
+!tests/e2e/agent-message-blocks/assets/markdown-card-context.json

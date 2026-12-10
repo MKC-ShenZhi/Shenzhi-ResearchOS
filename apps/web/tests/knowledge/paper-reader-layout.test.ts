@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 
 const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
 const abstractView = readFileSync("features/knowledge/paper/components/paper-abstract-view.tsx", "utf8");
@@ -47,7 +48,7 @@ test("摘要页把论文操作放在阅读全文旁，并在左上角保留热�
   assert.match(topbar, /paper-resource\/pdf/);
   assert.match(detailPage, /engagement=\{<PaperEngagementCounts paperId=\{paper\.id\} \/>\}/);
   assert.match(abstractView, /<div aria-label="论文操作"/);
-  assert.match(detailPage, /<PaperShareButton paper=\{paper\} \/>[\s\S]*aria-label="引用信息"[\s\S]*<CollectionPicker paperId=\{paper\.id\} iconOnly \/>[\s\S]*<PaperLikeButton paperId=\{paper\.id\} \/>/);
+  assert.match(detailPage, /<PaperShareButton paper=\{paper\} \/>[\s\S]*aria-label="引用信息"[\s\S]*<CollectionPicker paperId=\{paper\.id\}[^>]*\/>[\s\S]*<PaperLikeButton paperId=\{paper\.id\}[^>]*\/>/);
 });
 
 test("信息面板对缺失统计和机构数据不编造值", () => {
@@ -62,14 +63,15 @@ test("论文分享复制规范地址，不唤起可能卡住的系统分享面�
   assert.doesNotMatch(shareButton, /navigator\.share/);
   assert.match(shareButton, /navigator\.clipboard\.writeText/);
   assert.match(shareButton, /paperHref\(paper\.id\)/);
-  assert.match(shareButton, /role="alert"/);
+  assert.match(shareButton, /role=\{error \? "alert" : "status"\}/);
   assert.match(shareButton, /setCopying\(false\)/);
   assert.match(shareButton, /论文分享链接已复制/);
 });
 
 test("论文分享成功与失败提示对普通用户可见", () => {
-  assert.match(shareButton, /role="status"[^>]*aria-live="polite"/);
-  assert.match(shareButton, /role="alert"[^>]*aria-live="assertive"/);
+  assert.match(shareButton, /role=\{error \? "alert" : "status"\}/);
+  assert.match(shareButton, /aria-live=\{error \? "assertive" : "polite"\}/);
+  assert.doesNotMatch(shareButton, /sr-only/);
   assert.doesNotMatch(shareButton, /role="status" className="sr-only"/);
   assert.doesNotMatch(shareButton, /role="alert" className="sr-only"/);
 });
@@ -98,6 +100,22 @@ test("引用入口切换论文信息标签并定位到 DOI 与引用区", () => 
   assert.match(rightPanel, /focusCitationToken/);
   assert.match(infoPanel, /id="paper-citation-information"/);
   assert.match(infoPanel, /scrollIntoView/);
+  assert.match(detailPage, /focusCitationToken=\{focusCitationToken\}/);
+  const body = detailPage.match(/const focusCitations = \(\) => \{([\s\S]*?)\n  \};/)?.[1];
+  assert.ok(body);
+  const state = { tab: "assistant", mobile: "reader", collapsed: true, focused: true, expanded: {} as object | null, token: 1 };
+  const open = () => runInNewContext(body, {
+    setExpandedTranslation: (value: null) => { state.expanded = value; },
+    setAssistantCollapsed: (value: boolean) => { state.collapsed = value; },
+    setFocusReading: (value: boolean) => { state.focused = value; },
+    setRightPanelTab: (value: string) => { state.tab = value; },
+    setMobilePanel: (value: string) => { state.mobile = value; },
+    setFocusCitationToken: (update: (value: number) => number) => { state.token = update(state.token); },
+  });
+  open();
+  assert.deepEqual(state, { tab: "info", mobile: "assistant", collapsed: false, focused: false, expanded: null, token: 2 });
+  open();
+  assert.equal(state.token, 3, "repeated clicks must retrigger citation scrolling");
 });
 
 test("工作台响应式规则继续限定在论文阅读布局", () => {

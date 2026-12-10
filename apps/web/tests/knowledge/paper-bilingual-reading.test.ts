@@ -7,11 +7,11 @@ const translationHook = readFileSync("features/knowledge/paper/use-paper-transla
 const abstractView = readFileSync("features/knowledge/paper/components/paper-abstract-view.tsx", "utf8");
 const rightPanel = readFileSync("features/knowledge/paper/components/right-panel.tsx", "utf8");
 const translationView = readFileSync("features/knowledge/paper/components/paper-translation-view.tsx", "utf8");
-const assistantPanel = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
+const translationPopover = readFileSync("features/knowledge/paper/components/paper-translation-popover.tsx", "utf8");
 
 test("摘要区提供三态双语阅读模式", () => {
   assert.match(detailPage, /const \[translationMode, setTranslationMode\] = useState<TranslationMode>/);
-  assert.match(detailPage, /translationMode=\{translationMode\} onTranslationModeChange=\{handleTranslationModeChange\}/);
+  assert.match(detailPage, /translationMode=\{translationMode\}\s+onTranslationModeChange=\{handleTranslationModeChange\}/);
   assert.match(abstractView, /\[\s*\["original", "原文"\], \["translated", "中文"\], \["bilingual", "双语"\]\s*\]/);
   assert.match(abstractView, /aria-pressed=\{translationMode === mode\}/);
 });
@@ -47,8 +47,11 @@ test("展开译文使用独立视图，助手保留挂载且关闭后恢复原�
 });
 
 test("选段翻译只展示当前锚点的结果，流式译文完成后才能复制、展开或保存", () => {
-  assert.match(assistantPanel, /translation\.activeKey === selectionTranslationKey/);
-  assert.match(assistantPanel, /paperTranslationMatchesSelection\(translation\.result, translation\.selection/);
-  assert.match(assistantPanel, /disabled=\{!selectionTranslationCompleted\}/g);
-  assert.match(assistantPanel, /translationAnnotationInput\(translation\.selection!, activeSelectionTranslation\.translatedText\)/);
+  assert.match(translationPopover, /paperTranslationMatchesSelection\(controls\.result, selection, controls\.targetLanguage\)/);
+  assert.match(translationPopover, /controls\.activeKey === requestKey/);
+  assert.match(translationPopover, /const completed = Boolean\(current && \(cached \|\| \(active && controls\.status === "completed"\)\)\)/);
+  assert.match(translationPopover, /if \(!current \|\| !completed \|\| savingNote\) return/);
+  assert.match(translationPopover, /translationAnnotationInput\(selection, current\.translatedText\)/);
+  assert.match(translationPopover, /completed && <button[\s\S]*?clipboard\.writeText/);
+  assert.match(translationPopover, /completed && <div[\s\S]*?onExpand\(current\)[\s\S]*?saveAsNote\(\)/);
 });

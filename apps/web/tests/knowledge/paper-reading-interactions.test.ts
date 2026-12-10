@@ -60,9 +60,10 @@ test("论文翻译请求使用独立且长于 Backend 总时限的 HTTP 超时",
   assert.match(translationClient, /},\s*['"]?v1['"]?,\s*100_000\)/);
 });
 
-test("PDF 浮卡和论文助手共用可访问的胶囊语言选择器", () => {
+test("选段翻译在 PDF 浮卡使用语言选择器，助手保留问答职责", () => {
   assert.match(translationPopover, /<TranslationLanguagePicker/);
-  assert.match(assistantPanel, /<TranslationLanguagePicker/);
+  assert.doesNotMatch(assistantPanel, /<TranslationLanguagePicker/);
+  assert.match(assistantPanel, /向论文 Assistant 提问/);
   assert.doesNotMatch(translationPopover, /<select[\s\S]*?翻译目标语言/);
   assert.doesNotMatch(assistantPanel, /<select[\s\S]*?翻译目标语言/);
 });

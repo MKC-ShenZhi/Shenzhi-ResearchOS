@@ -53,12 +53,10 @@ test("mock responses cannot mutate subsequent profile or publication results", a
   first.metrics!.citation_count = 999;
   assert.equal((await provider.search("")).items[0].name_zh, "林知遥");
   const detail = (await provider.detail(DEMO_SCHOLARS[0].scholar_id))!;
-  detail.papers[0].authorDetails?.push({ name: "mutated", scholarId: null, avatarPath: null, institutions: [] });
-  assert.ok(
-    !(await provider.detail(
-      DEMO_SCHOLARS[0].scholar_id,
-    ))!.papers[0].authorDetails?.every((author) => author.name !== "mutated"),
-  );
+  const before = structuredClone(detail);
+  assert.ok(detail.papers[0].authorDetails?.length);
+  detail.papers[0].authorDetails.push({ name: "mutated", scholarId: null, avatarPath: null, institutions: [] });
+  assert.deepEqual(await provider.detail(DEMO_SCHOLARS[0].scholar_id), before);
 });
 
 test("publication relationships reuse existing paper IDs and metadata, without author-name matching", async () => {
