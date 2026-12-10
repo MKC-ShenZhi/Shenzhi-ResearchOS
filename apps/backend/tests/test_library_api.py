@@ -52,7 +52,7 @@ class LibraryApiTests(unittest.TestCase):
             patch('app.api.collections.service.folders', new=AsyncMock(return_value=folders)) as get_folders,
             patch('app.api.collections.service.collected_papers', new=AsyncMock(return_value=collected)) as get_collected,
             patch('app.api.history.service.list', new=AsyncMock(return_value=history)) as get_history,
-            patch('app.api.history.service.record', new=AsyncMock()) as record,
+            patch('app.api.history.service.record', new=AsyncMock(return_value=None)) as record,
             patch('app.api.history.service.mark_read', new=AsyncMock()) as mark_read,
         ):
             self.assertEqual(self.client.get('/api/v1/collections/folders', headers=self.user_headers).json()['data']['folders'][0]['name'], '想读')

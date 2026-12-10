@@ -2,7 +2,7 @@ import unittest
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.schemas.knowledge import PaperSummary, Provenance
 from app.services.library.reading_history import ReadingHistoryService
@@ -141,7 +141,8 @@ class ReadingHistoryRecordTests(unittest.IsolatedAsyncioTestCase):
         async def fake_scope():
             yield session
 
-        with patch("app.services.library.reading_history.session_scope", fake_scope):
+        with (patch("app.services.library.reading_history.session_scope", fake_scope),
+              patch("app.services.library.reading_history.CollectionService.advance_reading", new=AsyncMock(return_value=None))):
             await ReadingHistoryService().record("user-1", "paper:1")
 
     async def test_record_locks_before_debounce_check_and_event_write(self):

@@ -5,13 +5,35 @@ from app.core.identity import RequestIdentity, require_user
 from app.core.responses import ok
 from app.schemas.collections import (
     FolderCreateRequest, FolderUpdateRequest, MoveCollectionItemRequest,
-    PaperCollectionUpdateRequest,
+    PaperCollectionUpdateRequest, DocumentCollectionUpdateRequest, DocumentReadingStatusRequest,
 )
 from app.services.library.collections import CollectionService
 
 
 router = APIRouter(prefix='/api/v1', tags=['collections'])
 service = CollectionService()
+
+
+@router.get('/collections/items')
+async def documents(
+    identity: RequestIdentity = Depends(require_user),
+    folder_id: int | None = Query(default=None, ge=1),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    return ok((await service.documents(identity.subject_id, page, page_size, folder_id)).model_dump(mode='json'))
+
+
+@router.put('/collections/items/folders')
+async def update_document_collections(body: DocumentCollectionUpdateRequest, identity: RequestIdentity = Depends(require_user)):
+    await service.update_document_folders(identity.subject_id, body.source_type, body.source_id, body.folder_ids)
+    return ok({'success': True})
+
+
+@router.put('/collections/items/reading-status')
+async def update_document_reading_status(body: DocumentReadingStatusRequest, identity: RequestIdentity = Depends(require_user)):
+    await service.set_reading_status(identity.subject_id, body.source_type, body.source_id, body.reading_status)
+    return ok({'success': True})
 
 
 @router.get('/collections/folders')

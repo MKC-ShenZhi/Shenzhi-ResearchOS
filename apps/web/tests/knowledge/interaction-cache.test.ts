@@ -63,12 +63,12 @@ test("account switches and sign-out clear all personal interaction lists", () =>
 
 test("collection and follow changes invalidate every affected view and keep other private lists separate", async () => {
   const cache = client();
-  for (const kind of ["paper-interaction", "my-collected-papers", "collection-folder-papers", "topic-interaction", "my-topic-follows"]) {
+  for (const kind of ["paper-interaction", "my-collected-papers", "collection-folder-papers", "paper-read-status", "topic-interaction", "my-topic-follows"]) {
     for (const user of ["", "a", "b"]) cache.setQueryData([kind, user, "id"], { marker: user });
   }
   await refreshCollectionQueries(cache, "a", "id");
   await refreshTopicQueries(cache, "a", "id");
-  for (const kind of ["my-collected-papers", "collection-folder-papers", "my-topic-follows"]) {
+  for (const kind of ["my-collected-papers", "collection-folder-papers", "paper-read-status", "my-topic-follows"]) {
     assert.equal(cache.getQueryState([kind, "a", "id"])?.isInvalidated, true);
     assert.equal(cache.getQueryState([kind, "b", "id"])?.isInvalidated, false);
   }

@@ -20,6 +20,8 @@ from app.models.private_paper import PrivatePaperRow
 from app.services.library.private_papers import (
     COMPRESSED_PREFIX, PRIVATE_PAPER_QUOTA_BYTES, _prepare_pdf, _restore_pdf,
 )
+from app.services.library.collections import CollectionService
+from app.services.user.account_deletion import AccountDeletionService
 
 
 def sample_pdf() -> bytes:
@@ -96,9 +98,14 @@ class PrivatePaperQuotaPersistenceTests(unittest.IsolatedAsyncioTestCase):
             db.add_all(folders)
             await db.flush()
             folder_ids = [folder.id for folder in folders]
-            db.add(PrivatePaperRow(user_id=user_id, folder_id=folder_ids[0],
+            existing = PrivatePaperRow(user_id=user_id,
                                    filename='old.pdf', title='old', content=content,
-                                   size_bytes=PRIVATE_PAPER_QUOTA_BYTES - len(content)))
+                                   size_bytes=PRIVATE_PAPER_QUOTA_BYTES - len(content))
+            db.add(existing)
+            await db.flush()
+            collections = CollectionService()
+            owned_folders = await collections._ensure_defaults(db, user_id)
+            await collections._replace(db, user_id, 'private_upload', str(existing.id), [folder_ids[0]], owned_folders)
         try:
             results = await asyncio.gather(
                 service.save(user_id, folder_ids[1], 'new-1.pdf', content),
@@ -120,8 +127,5 @@ class PrivatePaperQuotaPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(stored.content.startswith(COMPRESSED_PREFIX))
                 self.assertEqual(stored.size_bytes, len(compressible))
         finally:
-            async with session_scope() as db:
-                for folder_id in folder_ids:
-                    folder = await db.get(CollectionFolderRow, folder_id)
-                    if folder is not None:
-                        await db.delete(folder)
+            await AccountDeletionService().delete_all_for_user(user_id)
+            await AccountDeletionService().delete_all_for_user(other_id)

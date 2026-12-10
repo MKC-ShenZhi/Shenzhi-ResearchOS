@@ -8,6 +8,7 @@ export interface CollectionFolder {
   id: number;
   name: string;
   is_default: boolean;
+  system_key: "want_to_read" | "reading" | "read" | null;
   paper_count: number;
 }
 
@@ -29,9 +30,9 @@ interface CollectionState {
  * 使用负数 id，保证未登录时不会命中任何真实文件夹。
  */
 const UNAUTHENTICATED_FOLDERS: CollectionFolder[] = [
-  { id: -1, name: "想读", is_default: true, paper_count: 0 },
-  { id: -2, name: "在读", is_default: true, paper_count: 0 },
-  { id: -3, name: "已读", is_default: true, paper_count: 0 },
+  { id: -1, name: "想读", is_default: true, system_key: "want_to_read", paper_count: 0 },
+  { id: -2, name: "在读", is_default: true, system_key: "reading", paper_count: 0 },
+  { id: -3, name: "已读", is_default: true, system_key: "read", paper_count: 0 },
 ];
 
 export const useCollections = create<CollectionState>((set, get) => ({

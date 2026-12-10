@@ -19,7 +19,7 @@ export async function refreshPaperQueries(client: QueryClient, userId: string, p
 export async function refreshCollectionQueries(client: QueryClient, userId: string, paperId?: string) {
   await Promise.all([
     refreshPaperQueries(client, userId, paperId),
-    ...["my-collected-papers", "collection-folder-papers"].map(async (kind) => {
+    ...["my-collected-papers", "collection-folder-papers", "paper-read-status"].map(async (kind) => {
       const filter = { queryKey: [kind, userId] };
       await client.cancelQueries(filter);
       await client.invalidateQueries(filter);

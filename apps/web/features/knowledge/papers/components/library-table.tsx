@@ -28,6 +28,7 @@ export function LibraryTable({ folderId }: { folderId: number | null }) {
   const [uploadError, setUploadError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const folders = useCollections((state) => state.folders);
+  const isSystemFolder = folders.some((folder) => folder.id === folderId && folder.is_default);
   const loadFolders = useCollections((state) => state.loadFolders);
   const refreshCollectorCounts = useRefreshPaperInteraction();
   const { identityKey, isSessionPending } = useInteractionIdentity();
@@ -102,7 +103,11 @@ export function LibraryTable({ folderId }: { folderId: number | null }) {
   async function removePaper(paperId: string) {
     if (!folderId) return;
     try {
-      await apiJson<unknown>(`/collections/folders/${folderId}/papers/${encodeURIComponent(paperId)}`, { method: "DELETE", headers: expectedUserHeaders(identityKey) });
+      if (isSystemFolder) {
+        await apiJson<unknown>(`/papers/${encodeURIComponent(paperId)}/collections`, { method: "PUT", headers: expectedUserHeaders(identityKey), body: JSON.stringify({ folder_ids: [] }) });
+      } else {
+        await apiJson<unknown>(`/collections/folders/${folderId}/papers/${encodeURIComponent(paperId)}`, { method: "DELETE", headers: expectedUserHeaders(identityKey) });
+      }
       await loadPage(page);
       await loadFolders();
       void refreshCollectorCounts();
@@ -143,7 +148,7 @@ export function LibraryTable({ folderId }: { folderId: number | null }) {
         {normalizedQuery && <span className="text-xs text-faint">已显示匹配 {items.length + matchingPrivatePapers.length} 篇</span>}
         {folderId !== null && folderId > 0 && <div className="ml-auto shrink-0">
           <input ref={fileInput} type="file" accept=".pdf,application/pdf" className="hidden" onChange={(event) => { void handlePrivateUpload(event.target.files?.[0]); event.target.value = ""; }} />
-          <Button className="rounded-xl" disabled={uploading} onClick={() => fileInput.current?.click()}><Plus className="size-4" />{uploading ? "上传中…" : "添加文献"}</Button>
+          <Button className="rounded-xl" disabled={uploading || isSystemFolder} title={isSystemFolder ? "请选择自定义文件夹后添加文献" : undefined} onClick={() => fileInput.current?.click()}><Plus className="size-4" />{uploading ? "上传中…" : "添加文献"}</Button>
         </div>}
       </div>
       <section className="mt-5 rounded-2xl bg-card p-3 sm:p-5 shadow-card" aria-label="深知论文">

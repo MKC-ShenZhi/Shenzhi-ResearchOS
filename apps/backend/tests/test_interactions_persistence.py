@@ -76,6 +76,7 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         collections = CollectionService()
         folders = (await collections.folders(self.user_a)).folders
         self.assertEqual(len(folders), 3)
+        folders = [await collections.create_folder(self.user_a, f'custom-{index}') for index in range(3)]
         folder_ids = [folder.id for folder in folders]
 
         # One user holding the same paper in three folders counts once.
@@ -91,7 +92,7 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             {self.paper_id: sorted(folder_ids)},
         )
 
-        second_user_folder = (await collections.folders(self.user_b)).folders[0].id
+        second_user_folder = (await collections.create_folder(self.user_b, 'custom')).id
         await collections.update_paper_folders(self.user_b, self.paper_id, [second_user_folder])
         self.assertEqual(await collections.collector_counts([self.paper_id]), {self.paper_id: 2})
 
@@ -155,7 +156,7 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         from app.main import app
 
         collections = CollectionService()
-        folder_id = (await collections.folders(self.user_a)).folders[0].id
+        folder_id = (await collections.create_folder(self.user_a, 'custom')).id
         await collections.update_paper_folders(self.user_a, self.paper_id, [folder_id])
         await PaperLikeService().like(self.user_b, self.paper_id)
         await TopicFollowService().follow(self.user_a, self.topic_id)
@@ -262,7 +263,7 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_disjoint_collection_replacements_do_not_union(self):
         collections = CollectionService()
-        folders = [item.id for item in (await collections.folders(self.user_a)).folders]
+        folders = [(await collections.create_folder(self.user_a, f'custom-{index}')).id for index in range(3)]
         for _ in range(4):
             await collections.update_paper_folders(self.user_a, self.paper_id, [])
             await asyncio.gather(*(
@@ -278,12 +279,12 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_move_preserves_counts_and_rolls_back_if_target_is_full(self):
         collections = CollectionService()
-        folders = [item.id for item in (await collections.folders(self.user_a)).folders]
+        folders = [(await collections.create_folder(self.user_a, f'custom-{index}')).id for index in range(3)]
         await collections.update_paper_folders(self.user_a, self.paper_id, [folders[0]])
         await collections.move_paper(self.user_a, folders[0], self.paper_id, folders[1])
         self.assertEqual(await collections.collector_counts([self.paper_id]), {self.paper_id: 1})
         async with session_scope() as db:
-            db.add_all([CollectionItemRow(folder_id=folders[2], paper_id=f'capacity:{i}') for i in range(100)])
+            db.add_all([CollectionItemRow(folder_id=folders[2], source_type='platform', source_id=f'capacity:{i}') for i in range(100)])
         with self.assertRaises(BusinessError) as caught:
             await collections.move_paper(self.user_a, folders[1], self.paper_id, folders[2])
         self.assertEqual(caught.exception.status, 400)

@@ -33,11 +33,11 @@ test("切换侧栏标签时助手仍保持挂载", () => {
   assert.match(rightPanel, /aria-labelledby=\{tabIds\.assistant\} hidden=\{tab !== "assistant"\}/);
 });
 
-test("P1 保留阅读进度和 PDF 延迟加载边界", () => {
+test("保留有效阅读和 PDF 延迟加载，末页不再自动标记已读", () => {
   assert.match(detailPage, /hasOpenedPaper/);
   assert.match(detailPage, /ActiveReadTracker/);
-  assert.match(detailPage, /\/papers\/read/);
-  assert.match(detailPage, /onReachedEnd=\{handleReachedEnd\}/);
+  assert.doesNotMatch(detailPage, /"\/papers\/read"|onReachedEnd=\{handleReachedEnd\}/);
+  assert.match(detailPage, /publishPaperRead\(userId, loadedPaperId, result\.reading_status\)/);
   assert.match(detailPage, /mobilePanel/);
 });
 

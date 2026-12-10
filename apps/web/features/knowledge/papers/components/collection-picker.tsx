@@ -50,7 +50,7 @@ function CollectionPickerContent({
   const refreshInteraction = useRefreshPaperInteraction(paperId);
   const collections = useCollections();
   const { loadFolders, createFolder, updatePaperFolders } = collections;
-  const folders = collections.identityKey === session?.user?.id ? collections.folders : [];
+  const folders = collections.identityKey === session?.user?.id ? collections.folders.filter((folder) => !folder.is_default) : [];
   const checked = interaction?.folderIds ?? [];
 
   const changeOpen = useCallback((nextOpen: boolean) => {
@@ -76,7 +76,7 @@ function CollectionPickerContent({
       .then(([, result]) => {
         if (cancelled) return;
         if (result.isError || !result.data?.folderIds) throw new Error("收藏信息加载失败");
-        setSelected(result.data.folderIds);
+        setSelected(result.data.folderIds.filter((id) => useCollections.getState().folders.some((folder) => folder.id === id && !folder.is_default)));
         setReady(true);
       })
       .catch((error) => {
@@ -208,7 +208,7 @@ function CollectionPickerContent({
   );
 }
 
-export function FolderMoreButton({ onRename, onDelete }: { onRename: () => void; onDelete: () => void }) {
+export function FolderMoreButton({ onRename, onDelete }: { onRename: () => void; onDelete?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <span className="relative shrink-0">
@@ -216,7 +216,7 @@ export function FolderMoreButton({ onRename, onDelete }: { onRename: () => void;
       {open && (
         <span className="absolute right-0 top-full z-20 mt-1 w-24 rounded-lg border border-line bg-card p-1 text-xs shadow-card">
           <button type="button" onClick={() => { setOpen(false); onRename(); }} className="block w-full rounded-md px-2 py-1.5 text-left text-ink-2 hover:bg-chip">重命名</button>
-          <button type="button" onClick={() => { setOpen(false); onDelete(); }} className="block w-full rounded-md px-2 py-1.5 text-left text-danger hover:bg-danger-soft">删除</button>
+          {onDelete && <button type="button" onClick={() => { setOpen(false); onDelete(); }} className="block w-full rounded-md px-2 py-1.5 text-left text-danger hover:bg-danger-soft">删除</button>}
         </span>
       )}
     </span>

@@ -119,7 +119,7 @@ export function LibraryPanel({
               {!loading && groupFolders.length === 0 && <li className="px-2 py-3 text-xs text-faint">{label === "阅读状态" ? "暂无阅读状态文件夹" : "暂无自定义文件夹"}</li>}
               {groupFolders.map((folder) => {
                 const active = !historyActive && !interactionsActive && folder.id === selectedFolderId;
-                const Icon = !folder.is_default ? Folder : folder.name === "在读" ? BookOpen : folder.name === "已读" ? CircleCheck : Bookmark;
+                const Icon = !folder.is_default ? Folder : folder.system_key === "reading" ? BookOpen : folder.system_key === "read" ? CircleCheck : Bookmark;
                 return (
                   <li key={folder.id} className="flex items-center gap-1">
                     <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
@@ -127,7 +127,7 @@ export function LibraryPanel({
                       <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
                       <span className={cn("text-xs tabular-nums", active ? "text-primary" : "text-faint")}>{folder.paper_count}</span>
                     </button>
-                    <FolderMoreButton onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />
+                    {!folder.is_default && <FolderMoreButton onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />}
                   </li>
                 );
               })}

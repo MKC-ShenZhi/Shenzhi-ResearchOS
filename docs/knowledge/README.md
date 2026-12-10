@@ -1,5 +1,7 @@
 # 知识底座接入说明
 
+个人文献收藏、阅读状态、私有 PDF 与接口兼容规则见 [我的文献库](library.md)。
+
 本文说明 ShenZhi Knowledge V1（论文、学者、主题、Funding 候选/关联检索与论文关系图谱）的
 工程边界、运行配置和稳定契约。科研组 Knowledge Base 是外部 Capability：
 ShenZhi 只调用、隔离并适配，不修改其内部实现。
