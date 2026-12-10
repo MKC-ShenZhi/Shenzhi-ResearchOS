@@ -66,7 +66,7 @@ export function fetchPaperReadStatus(userId: string, paperId: string): Promise<P
   });
 }
 
-export function publishPaperRead(userId: string, paperId: string, status: Exclude<PaperReadStatus, null>) {
+export function publishPaperRead(userId: string, paperId: string, status: PaperReadStatus) {
   if (typeof BroadcastChannel === "undefined") return;
   publishChannel ??= new BroadcastChannel(PAPER_READ_CHANNEL);
   publishChannel.postMessage({ userId, paperId, status });

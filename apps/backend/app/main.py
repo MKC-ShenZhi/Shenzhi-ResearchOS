@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 import httpx
 from fastapi.exceptions import RequestValidationError
-from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_audio_guide, paper_resource, paper_translation, private_papers, profile, recommendations, settings, stats
+from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, library, maintenance, paper_annotations, paper_audio_guide, paper_resource, paper_translation, private_papers, profile, recommendations, settings, stats
 from app.core.config import paper_translation_config
 from app.core.logging import configure_logging, http_logging_middleware, log_exception, request_duration_ms
 from app.core.errors import BusinessError, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE
@@ -81,6 +81,7 @@ for router in (
     paper_audio_guide.router,
     paper_translation.router,
     collections.router,
+    library.router,
     interactions.router,
     history.router,
     identity.router,

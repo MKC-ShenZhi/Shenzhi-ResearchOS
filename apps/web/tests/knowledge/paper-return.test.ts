@@ -6,13 +6,13 @@ import { paperHref } from "../../lib/navigation/paper";
 import {
   navigateBackFromPaper,
   PAPER_DETAIL_FALLBACK_ROUTE,
-} from "../../features/papers/[id]/paper-back-navigation";
+} from "../../features/knowledge/paper/paper-back-navigation";
 import {
   initialRenderedPageCount,
   isFinalPageVisible,
   nextRenderedPageCount,
   renderedPageCountForTarget,
-} from "../../features/papers/[id]/components/pdf-pagination.js";
+} from "../../features/knowledge/paper/components/pdf-pagination.js";
 
 
 test("Paper Detail rejects external, protocol-relative, and malformed returnTo values", () => {
@@ -108,9 +108,9 @@ test("a protocol-relative returnTo falls back to the homepage", () => {
 });
 
 test("Paper Detail uses the generic Back label without a source-specific parent", () => {
-  const detail = readFileSync("features/papers/[id]/components/paper-topbar.tsx", "utf8");
-  const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-  const navigation = readFileSync("features/papers/[id]/paper-back-navigation.ts", "utf8");
+  const detail = readFileSync("features/knowledge/paper/components/paper-topbar.tsx", "utf8");
+  const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+  const navigation = readFileSync("features/knowledge/paper/paper-back-navigation.ts", "utf8");
 
   assert.match(detail, />\s*返回\s*</);
   assert.match(detail, /navigateBackFromPaper\(router, returnTo\)/);
@@ -168,10 +168,10 @@ test("Topic paper links preserve subject and page in returnTo", () => {
 });
 
 test("paper journey uses one real detail and graph implementation with compatibility redirects", () => {
-  const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-  const assistant = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
-  const pdf = readFileSync("features/papers/[id]/components/paper-pdf-viewer.tsx", "utf8");
-  const rightPanel = readFileSync("features/papers/[id]/components/right-panel.tsx", "utf8");
+  const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+  const assistant = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
+  const pdf = readFileSync("features/knowledge/paper/components/paper-pdf-viewer.tsx", "utf8");
+  const rightPanel = readFileSync("features/knowledge/paper/components/right-panel.tsx", "utf8");
   const graphRoute = readFileSync("app/papers/[id]/graph/page.tsx", "utf8");
   const legacyDetail = readFileSync("app/knowledge/search/[paperId]/page.tsx", "utf8");
   const legacyGraph = readFileSync("app/knowledge/search/[paperId]/graph/page.tsx", "utf8");
@@ -194,8 +194,8 @@ test("paper journey uses one real detail and graph implementation with compatibi
 });
 
 test("Paper Detail loads the PDF only after opening Paper and keeps the viewer mounted", () => {
-  const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-  const pdf = readFileSync("features/papers/[id]/components/paper-pdf-viewer.tsx", "utf8");
+  const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+  const pdf = readFileSync("features/knowledge/paper/components/paper-pdf-viewer.tsx", "utf8");
 
   assert.match(detailPage, /type PaperViewMode = "abstract" \| "paper"/);
   assert.match(detailPage, /useState<PaperViewMode>\("abstract"\)/);
@@ -210,9 +210,9 @@ test("Paper Detail loads the PDF only after opening Paper and keeps the viewer m
 });
 
 test("PDF reader keeps only zoom and download controls without a hidden header slot", () => {
-  const pdf = readFileSync("features/papers/[id]/components/paper-pdf-viewer.tsx", "utf8");
-  const documentView = readFileSync("features/papers/[id]/components/pdf-document-view.tsx", "utf8");
-  const topbar = readFileSync("features/papers/[id]/components/paper-topbar.tsx", "utf8");
+  const pdf = readFileSync("features/knowledge/paper/components/paper-pdf-viewer.tsx", "utf8");
+  const documentView = readFileSync("features/knowledge/paper/components/pdf-document-view.tsx", "utf8");
+  const topbar = readFileSync("features/knowledge/paper/components/paper-topbar.tsx", "utf8");
 
   assert.doesNotMatch(pdf, /pageNumber|pageInputValue|currentPageRef|pageRefs|scrollToPage|handlePageInputKeyDown|canNavigate/);
   assert.doesNotMatch(pdf, /ChevronLeft|ChevronRight|Highlighter|PdfHighlight|PdfSelection|PdfTextRange|readPdfTextSelection|HIGHLIGHT_COLOR_OPTIONS/);
@@ -274,10 +274,10 @@ test("PDF reader pagination starts small and grows in bounded batches", () => {
 });
 
 test("Paper Detail uses a slim reader header and a proportional dual workspace", () => {
-  const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-  const topbar = readFileSync("features/papers/[id]/components/paper-topbar.tsx", "utf8");
-  const abstract = readFileSync("features/papers/[id]/components/paper-abstract-view.tsx", "utf8");
-  const rightPanel = readFileSync("features/papers/[id]/components/right-panel.tsx", "utf8");
+  const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+  const topbar = readFileSync("features/knowledge/paper/components/paper-topbar.tsx", "utf8");
+  const abstract = readFileSync("features/knowledge/paper/components/paper-abstract-view.tsx", "utf8");
+  const rightPanel = readFileSync("features/knowledge/paper/components/right-panel.tsx", "utf8");
   const layoutStyles = readFileSync("styles/globals.css", "utf8");
 
   assert.match(topbar, /h-14/);
@@ -312,7 +312,7 @@ test("Paper Detail uses a slim reader header and a proportional dual workspace",
 });
 
 test("Paper Assistant uses PDF-aware prompt cards and role-specific message surfaces", () => {
-  const assistant = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
+  const assistant = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
 
   assert.match(assistant, /Assistant 可读取当前论文 PDF/);
   assert.match(assistant, /扫描件、图表和图片中的内容可能无法识别/);
@@ -327,9 +327,9 @@ test("Paper Assistant uses PDF-aware prompt cards and role-specific message surf
 });
 
 test("Paper controls share the page zoom state without moving PDF state ownership", () => {
-  const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-  const topbar = readFileSync("features/papers/[id]/components/paper-topbar.tsx", "utf8");
-  const pdf = readFileSync("features/papers/[id]/components/paper-pdf-viewer.tsx", "utf8");
+  const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+  const topbar = readFileSync("features/knowledge/paper/components/paper-topbar.tsx", "utf8");
+  const pdf = readFileSync("features/knowledge/paper/components/paper-pdf-viewer.tsx", "utf8");
 
   assert.match(detailPage, /const \[zoom, setZoom\] = useState\(1\)/);
   assert.match(topbar, /setZoom\(\(prev\) => Math\.max\(0\.75, prev - 0\.1\)\)/);

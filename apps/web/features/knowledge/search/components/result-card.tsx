@@ -6,9 +6,9 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { recordPaperBehavior } from "@/clients/backend/behavior";
 import { Button } from "@/components/ui/button";
 import { paperHref } from "@/lib/navigation/paper";
-import { CollectionPicker } from "@/features/knowledge/papers/components/collection-picker";
-import { PaperCardLayout } from "@/features/knowledge/papers/components/paper-card-layout";
-import { toPaperCardModel } from "@/features/knowledge/papers/paper-card-model";
+import { CollectionPicker } from "@/features/my-library/components/collection-picker";
+import { PaperCardLayout } from "@/features/knowledge/paper/components/paper-card-layout";
+import { toPaperCardModel } from "@/features/knowledge/paper/paper-card-model";
 import { PaperCollectorCount } from "@/features/knowledge/interactions/components/paper-collector-count";
 import { PaperLikeButton } from "@/features/knowledge/interactions/components/paper-like-button";
 

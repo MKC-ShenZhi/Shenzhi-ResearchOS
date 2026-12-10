@@ -13,7 +13,6 @@ from app.integrations.knowledge.adapter import is_openalex_topic_id
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.models.collections import CollectionFolderRow, CollectionItemRow
 from app.models.interactions import PaperLikeRow, TopicFollowRow
-from app.models.reading_history import ReadingHistoryRow
 from app.models.recommendation import BehaviorEventRow, UserInterestProfileRow
 from app.services.recommendation.config import (
     ALGORITHM_VERSION,
@@ -90,20 +89,23 @@ class UserProfileService:
                 PaperLikeRow.user_id == user_id,
             ).order_by(PaperLikeRow.created_at.desc()).limit(MAX_PROFILE_PAPERS))).all())
             collections = list((await session.execute(select(
-                CollectionItemRow.paper_id, func.max(CollectionItemRow.created_at),
+                CollectionItemRow.source_id, func.min(CollectionItemRow.created_at),
             ).join(CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id).where(
                 CollectionFolderRow.user_id == user_id,
-            ).group_by(CollectionItemRow.paper_id).order_by(func.max(CollectionItemRow.created_at).desc())
+                CollectionItemRow.source_type == 'platform',
+                CollectionFolderRow.system_key.is_(None),
+            ).group_by(CollectionItemRow.source_id).order_by(func.min(CollectionItemRow.created_at).desc())
               .limit(MAX_PROFILE_PAPERS))).all())
             follows = list((await session.execute(select(TopicFollowRow.topic_id).where(
                 TopicFollowRow.user_id == user_id,
             ))).scalars())
             reads = list((await session.execute(select(
-                ReadingHistoryRow.paper_id, ReadingHistoryRow.read_at,
-            ).where(
-                ReadingHistoryRow.user_id == user_id,
-                ReadingHistoryRow.read_at.is_not(None),
-            ).order_by(ReadingHistoryRow.read_at.desc()).limit(MAX_PROFILE_PAPERS))).all())
+                CollectionItemRow.source_id, CollectionItemRow.created_at,
+            ).join(CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id).where(
+                CollectionFolderRow.user_id == user_id,
+                CollectionFolderRow.system_key == 'read',
+                CollectionItemRow.source_type == 'platform',
+            ).order_by(CollectionItemRow.created_at.desc()).limit(MAX_PROFILE_PAPERS))).all())
             events = list((await session.execute(select(BehaviorEventRow).where(
                 BehaviorEventRow.user_id == user_id,
                 BehaviorEventRow.received_at >= now - timedelta(days=90),

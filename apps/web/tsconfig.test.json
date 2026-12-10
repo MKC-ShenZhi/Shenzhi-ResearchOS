@@ -13,5 +13,5 @@
     "rootDir": ".",
     "outDir": ".next/test-output"
   },
-  "include": ["tests/**/*.test.ts", "features/papers/[id]/use-paper-translation.ts"]
+  "include": ["tests/**/*.test.ts", "features/knowledge/paper/use-paper-translation.ts"]
 }

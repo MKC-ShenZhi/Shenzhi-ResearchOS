@@ -1,5 +1,5 @@
 import { apiJson, expectedUserHeaders } from "./http";
-import type { CollectionPaperListResponse, KnowledgePaperDetail } from "@/clients/knowledge";
+import type { KnowledgePaperDetail } from "@/clients/knowledge";
 
 /**
  * 论文收藏/点赞与主题关注的服务端状态。
@@ -265,10 +265,6 @@ export async function unfollowTopic(topicId: string, userId: string): Promise<To
 
 export function fetchMyLikes(userId: string, page = 1, pageSize = 20): Promise<LikedPaperListResponse> {
   return apiJson<LikedPaperListResponse>(`/likes?page=${page}&page_size=${pageSize}`, { headers: expectedUserHeaders(userId) });
-}
-
-export function fetchMyCollectedPapers(userId: string, page = 1, pageSize = 20): Promise<CollectionPaperListResponse> {
-  return apiJson<CollectionPaperListResponse>(`/collections/papers?page=${page}&page_size=${pageSize}`, { headers: expectedUserHeaders(userId) });
 }
 
 export function fetchMyTopicFollows(userId: string): Promise<TopicFollowListResponse> {

@@ -143,11 +143,12 @@ class SnapshotService:
     async def _collector_counts(session: AsyncSession) -> dict[str, int]:
         rows = await session.execute(
             select(
-                CollectionItemRow.paper_id,
+                CollectionItemRow.source_id,
                 func.count(func.distinct(CollectionFolderRow.user_id)),
             )
             .join(CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id)
-            .group_by(CollectionItemRow.paper_id)
+            .where(CollectionItemRow.source_type == 'platform', CollectionFolderRow.system_key.is_(None))
+            .group_by(CollectionItemRow.source_id)
         )
         return {paper_id: int(total) for paper_id, total in rows}
 

@@ -16,7 +16,7 @@ import { paperReadStatusQueryKey, publishPaperRead } from "@/clients/backend/rea
 import { KnowledgeClientError } from "@/clients/knowledge";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CollectionPicker } from "@/features/knowledge/papers/components/collection-picker";
+import { CollectionPicker } from "@/features/my-library/components/collection-picker";
 import { PaperEngagementCounts } from "@/features/knowledge/interactions/components/paper-engagement-counts";
 import { PaperLikeButton } from "@/features/knowledge/interactions/components/paper-like-button";
 import { useKnowledgePaper } from "@/features/knowledge/paper/use-knowledge-paper";
@@ -28,7 +28,7 @@ import { PaperPdfViewer, type ViewerState } from "./components/paper-pdf-viewer"
 import { PaperRightPanel } from "./components/right-panel";
 import { PaperShareButton } from "./components/paper-share-button";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
-import { ActiveReadTracker } from "../active-read-tracker";
+import { ActiveReadTracker } from "./active-read-tracker";
 import { PaperAnnotationsProvider, usePaperAnnotations } from "./annotations/paper-annotations-context";
 import type { PaperSelectionContext } from "./paper-agent";
 import type { AnnotationItem } from "@/clients/backend/paper-annotations";
@@ -285,16 +285,15 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
   useEffect(() => {
     if (!loadedPaperId || !userId || isIdentityPending) return;
     // 详情加载成功才记录；写入成功后立即更新当前账户的卡片状态。
-    void apiJson<{ success: boolean; user_id: string }>(
+    void apiJson<{ success: boolean; user_id: string; reading_status: "read" | "reading" | null }>(
       "/papers/view", {
         method: "POST",
         body: JSON.stringify({ paper_id: loadedPaperId }),
       },
     ).then((result) => {
       if (!result.success || result.user_id !== userId) return;
-      // A visit is still in progress until the PDF's final page is reached.
-      queryClient.invalidateQueries({ queryKey: paperReadStatusQueryKey(userId, loadedPaperId) });
-      publishPaperRead(userId, loadedPaperId, "reading");
+      queryClient.setQueryData(paperReadStatusQueryKey(userId, loadedPaperId), result.reading_status);
+      publishPaperRead(userId, loadedPaperId, result.reading_status);
     }).catch(() => {});
   }, [isIdentityPending, loadedPaperId, queryClient, userId]);
 
@@ -322,17 +321,6 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
     };
   }, [loadedPaperId, mobilePanel, userId, viewMode, viewerState]);
 
-  const handleReachedEnd = useCallback(() => {
-    if (!loadedPaperId || !userId || isIdentityPending) return;
-    void apiJson<{ success: boolean; user_id: string }>("/papers/read", {
-      method: "POST",
-      body: JSON.stringify({ paper_id: loadedPaperId }),
-    }).then((result) => {
-      if (!result.success || result.user_id !== userId) return;
-      queryClient.setQueryData(paperReadStatusQueryKey(userId, loadedPaperId), "read");
-      publishPaperRead(userId, loadedPaperId, "read");
-    }).catch(() => {});
-  }, [isIdentityPending, loadedPaperId, queryClient, userId]);
   const handleSelectionLocated = useCallback(() => setSelectionToLocate(null), []);
 
   return (
@@ -450,7 +438,6 @@ function PaperDetailContent({ paperId, returnTo }: { paperId: string; returnTo?:
                         zoom={zoom}
                         setZoom={setZoom}
                         onViewerStateChange={setViewerState}
-                        onReachedEnd={handleReachedEnd}
                         onAnnotationCreated={(kind) => { if (kind === "note") { setFocusReading(false); setAssistantCollapsed(false); setRightPanelTab("notes"); setMobilePanel("assistant"); } }}
                         onAskAISelection={handleAskSelection}
                         onTranslateSelection={handleTranslateSelection}

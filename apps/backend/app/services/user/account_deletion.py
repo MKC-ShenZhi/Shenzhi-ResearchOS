@@ -10,6 +10,7 @@ from app.models.agent_upload import AgentUploadRow
 from app.models.collections import CollectionFolderRow, CollectionItemRow, CollectionUserStateRow
 from app.models.interactions import ConferenceFollowRow, PaperLikeRow, TopicFollowRow
 from app.models.profile import UserProfileRow
+from app.models.private_paper import PrivatePaperRow
 from app.models.reading_history import ReadingHistoryRow
 from app.models.recommendation import BehaviorEventRow, RecommendationSnapshotRow, UserInterestProfileRow
 from app.models.settings import UserSettingsRow
@@ -34,9 +35,13 @@ class AccountDeletionService:
     async def delete_all_for_user(self, user_id: str) -> BusinessDataDeletionResult:
         owner = f'user:{user_id}'
         async with session_scope() as db:
+            await db.execute(select(CollectionUserStateRow).where(
+                CollectionUserStateRow.user_id == user_id,
+            ).with_for_update())
             await db.execute(delete(AgentUploadRow).where(AgentUploadRow.owner == owner))
             folder_ids = select(CollectionFolderRow.id).where(CollectionFolderRow.user_id == user_id)
             await db.execute(delete(CollectionItemRow).where(CollectionItemRow.folder_id.in_(folder_ids)))
+            await db.execute(delete(PrivatePaperRow).where(PrivatePaperRow.user_id == user_id))
             await db.execute(delete(CollectionFolderRow).where(CollectionFolderRow.user_id == user_id))
             await db.execute(delete(CollectionUserStateRow).where(CollectionUserStateRow.user_id == user_id))
             await db.execute(delete(PaperLikeRow).where(PaperLikeRow.user_id == user_id))

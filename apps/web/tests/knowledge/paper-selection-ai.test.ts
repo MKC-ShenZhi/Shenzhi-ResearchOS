@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initialPaperAgentState, paperAgentHistory, paperAgentReducer, paperAgentRetryKey, paperAgentRunRequest, type PaperAgentTurn } from "../../features/papers/[id]/paper-agent";
+import { initialPaperAgentState, paperAgentHistory, paperAgentReducer, paperAgentRetryKey, paperAgentRunRequest, type PaperAgentTurn } from "../../features/knowledge/paper/paper-agent";
 
 const paper = { id: "paper-1", title: "A paper" };
 const selection = {

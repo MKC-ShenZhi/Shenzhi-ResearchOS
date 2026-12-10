@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { pickPaperTopics, toPaperCardModel } from "../../features/knowledge/papers/paper-card-model.js";
+import { pickPaperTopics, toPaperCardModel } from "../../features/knowledge/paper/paper-card-model.js";
 import { topicHref, topicIdFromRouteParam } from "../../features/knowledge/topics/topic-url-state.js";
 
 const RESULT_CARD_SOURCE = readFileSync(
   "features/knowledge/search/components/result-card.tsx",
   "utf8",
 );
-const CARD_LAYOUT_SOURCE = readFileSync("features/knowledge/papers/components/paper-card-layout.tsx", "utf8");
-const CARD_MODEL_SOURCE = readFileSync("features/knowledge/papers/paper-card-model.ts", "utf8");
+const CARD_LAYOUT_SOURCE = readFileSync("features/knowledge/paper/components/paper-card-layout.tsx", "utf8");
+const CARD_MODEL_SOURCE = readFileSync("features/knowledge/paper/paper-card-model.ts", "utf8");
 const KNOWLEDGE_TYPES_SOURCE = readFileSync("clients/knowledge/types.ts", "utf8");
 
 test("Knowledge result card does not convert score into a percentage", () => {

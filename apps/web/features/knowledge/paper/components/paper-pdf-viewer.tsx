@@ -83,7 +83,7 @@ export function PaperPdfViewer({
   zoom: number;
   setZoom: Dispatch<SetStateAction<number>>;
   onViewerStateChange: (state: ViewerState) => void;
-  onReachedEnd: () => void;
+  onReachedEnd?: () => void;
   onAnnotationCreated?: (kind: "note" | "highlight") => void;
   onAskAISelection?: (selection: PaperSelectionContext) => void;
   onTranslateSelection?: (selection: PaperSelectionContext) => void;

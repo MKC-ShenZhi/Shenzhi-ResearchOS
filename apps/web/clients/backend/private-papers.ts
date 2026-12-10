@@ -8,10 +8,6 @@ export interface PrivatePaper {
   created_at: string;
 }
 
-export function listPrivatePapers(folderId: number) {
-  return apiJson<{ items: PrivatePaper[] }>(`/private-papers?folder_id=${folderId}`);
-}
-
 export async function uploadPrivatePaper(folderId: number, file: File) {
   if (file.size > 20 * 1024 * 1024) throw new ApiError(20006, "私有论文不能超过 20 MB", 413);
   const body = new FormData();

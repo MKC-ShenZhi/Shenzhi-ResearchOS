@@ -1,8 +1,8 @@
-"""Read badges must query the signed-in user's paper history only."""
+"""Legacy read endpoints delegate to collection state, never history flags."""
 
 import unittest
 from contextlib import asynccontextmanager
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from app.services.library.reading_history import ReadingHistoryService
 
@@ -28,28 +28,14 @@ class CaptureSession:
         return None
 
     def all(self):
-        return [('paper:a', None), ('paper:b', '2026-10-14')]
+        return [('paper:a', 'reading'), ('paper:b', 'read')]
 
 
 class PaperReadStatusTests(unittest.IsolatedAsyncioTestCase):
-    async def test_completion_upserts_without_replacing_last_visit_time(self):
-        session = CaptureSession()
-
-        @asynccontextmanager
-        async def fake_scope():
-            yield session
-
-        with patch('app.services.library.reading_history.session_scope', fake_scope):
+    async def test_explicit_completion_delegates_without_writing_history(self):
+        with patch('app.services.library.reading_history.CollectionService.set_reading_status', new=AsyncMock()) as set_status:
             await ReadingHistoryService().mark_read('user-a', 'paper:a')
-
-        sql = str(session.statement.compile())
-        self.assertIn('ON CONFLICT', sql)
-        self.assertIn('read_at', sql)
-        self.assertNotIn('last_viewed_at =', sql)
-        # A repeated completion keeps the first read_at instead of moving it.
-        self.assertIn('WHERE reading_history.read_at IS NULL', sql)
-        self.assertIn('user-a', session.parameters.values())
-        self.assertIn('paper:a', session.parameters.values())
+        set_status.assert_awaited_once_with('user-a', 'platform', 'paper:a', 'read')
 
     async def test_batch_is_filtered_by_user_and_requested_papers(self):
         session = CaptureSession()
@@ -66,6 +52,8 @@ class PaperReadStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (['paper:b'], ['paper:a']))
         self.assertIn('user-a', session.parameters.values())
         self.assertIn(['paper:a', 'paper:b'], session.parameters.values())
+        self.assertIn('platform', session.parameters.values())
+        self.assertNotIn('reading_history', str(session.statement))
 
 
 if __name__ == '__main__':

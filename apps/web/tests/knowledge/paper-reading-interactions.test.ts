@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createPaperReadTracker } from "../../features/papers/[id]/paper-audio-guide";
+import { createPaperReadTracker } from "../../features/knowledge/paper/paper-audio-guide";
 
-const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
+const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+const translationHook = readFileSync("features/knowledge/paper/use-paper-translation.ts", "utf8");
 const translationClient = readFileSync("clients/backend/paper-translation.ts", "utf8");
-const translationPopover = readFileSync("features/papers/[id]/components/paper-translation-popover.tsx", "utf8");
-const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
+const translationPopover = readFileSync("features/knowledge/paper/components/paper-translation-popover.tsx", "utf8");
+const assistantPanel = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
 const styles = readFileSync("styles/globals.css", "utf8");
 
 function bodyOf(name: string) {
@@ -90,7 +90,7 @@ test("音频导读只接受当前论文 read_paper 成功结束后的稿件", ()
 });
 
 test("音频导读 Hook 连接 read_paper 追踪并拒绝无读取证据的终稿", () => {
-  const audioHook = readFileSync("features/papers/[id]/use-paper-audio-guide.ts", "utf8");
+  const audioHook = readFileSync("features/knowledge/paper/use-paper-audio-guide.ts", "utf8");
   assert.match(audioHook, /createPaperReadTracker\(paper\.id\)/);
   assert.match(audioHook, /readTracker\.onToolCall/);
   assert.match(audioHook, /readTracker\.onToolEnd/);
@@ -98,7 +98,7 @@ test("音频导读 Hook 连接 read_paper 追踪并拒绝无读取证据的终�
 });
 
 test("音频导读身份或论文切换时，不在副作用中同步重置 React 状态", () => {
-  const audioHook = readFileSync("features/papers/[id]/use-paper-audio-guide.ts", "utf8");
+  const audioHook = readFileSync("features/knowledge/paper/use-paper-audio-guide.ts", "utf8");
   const resetEffect = audioHook.slice(audioHook.indexOf("useEffect(() =>"), audioHook.indexOf("const generateScript"));
   assert.doesNotMatch(resetEffect, /releaseAudio\(\)|setScript\(|setError\(|setStatus\(/);
 });

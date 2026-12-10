@@ -70,8 +70,8 @@ class AccountDeletionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([target_folder, other_folder])
             await db.flush()
             db.add_all([
-                CollectionItemRow(folder_id=target_folder.id, paper_id='paper-a'),
-                CollectionItemRow(folder_id=other_folder.id, paper_id='paper-b'),
+                CollectionItemRow(folder_id=target_folder.id, source_type='platform', source_id='paper-a'),
+                CollectionItemRow(folder_id=other_folder.id, source_type='platform', source_id='paper-b'),
             ])
 
         target_folder_id = target_folder.id

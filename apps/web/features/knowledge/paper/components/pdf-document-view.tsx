@@ -206,7 +206,7 @@ export function PdfDocumentView({
   onLoadSuccess: (value: { numPages: number; fingerprints: (string | null)[] }) => void;
   onLoadError: (error: Error) => void;
   onFirstPageReady: () => void;
-  onReachedEnd: () => void;
+  onReachedEnd?: () => void;
   className?: string;
   onAnnotationCreated?: (kind: "note" | "highlight") => void;
   paperTitle: string;
@@ -395,7 +395,7 @@ export function PdfDocumentView({
     if (!root || !lastPage || !lastReadyRef.current || reachedEndRef.current) return;
     if (!isFinalPageVisible(lastPage.getBoundingClientRect(), root.getBoundingClientRect())) return;
     reachedEndRef.current = true;
-    onReachedEnd();
+    onReachedEnd?.();
   }, [onReachedEnd, scrollRootRef]);
 
   const handlePageRenderSuccess = useCallback((pageNumber: number) => {

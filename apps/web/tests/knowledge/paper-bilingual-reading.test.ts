@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
-const abstractView = readFileSync("features/papers/[id]/components/paper-abstract-view.tsx", "utf8");
-const rightPanel = readFileSync("features/papers/[id]/components/right-panel.tsx", "utf8");
-const translationView = readFileSync("features/papers/[id]/components/paper-translation-view.tsx", "utf8");
-const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
+const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+const translationHook = readFileSync("features/knowledge/paper/use-paper-translation.ts", "utf8");
+const abstractView = readFileSync("features/knowledge/paper/components/paper-abstract-view.tsx", "utf8");
+const rightPanel = readFileSync("features/knowledge/paper/components/right-panel.tsx", "utf8");
+const translationView = readFileSync("features/knowledge/paper/components/paper-translation-view.tsx", "utf8");
+const assistantPanel = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
 
 test("摘要区提供三态双语阅读模式", () => {
   assert.match(detailPage, /const \[translationMode, setTranslationMode\] = useState<TranslationMode>/);

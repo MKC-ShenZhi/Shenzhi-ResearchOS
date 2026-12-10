@@ -69,8 +69,8 @@ class SnapshotPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def _seed(self) -> None:
         collections = CollectionService()
-        folders_a = (await collections.folders(self.user_a)).folders
-        folders_b = (await collections.folders(self.user_b)).folders
+        folders_a = [await collections.create_folder(self.user_a, f'custom-{index}') for index in range(2)]
+        folders_b = [await collections.create_folder(self.user_b, 'custom')]
         await collections.update_paper_folders(
             self.user_a, self.paper_id, [folders_a[0].id, folders_a[1].id],
         )

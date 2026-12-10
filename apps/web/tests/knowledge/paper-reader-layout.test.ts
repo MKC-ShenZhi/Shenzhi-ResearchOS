@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
-const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-const abstractView = readFileSync("features/papers/[id]/components/paper-abstract-view.tsx", "utf8");
-const rightPanel = readFileSync("features/papers/[id]/components/right-panel.tsx", "utf8");
-const topbar = readFileSync("features/papers/[id]/components/paper-topbar.tsx", "utf8");
+const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+const abstractView = readFileSync("features/knowledge/paper/components/paper-abstract-view.tsx", "utf8");
+const rightPanel = readFileSync("features/knowledge/paper/components/right-panel.tsx", "utf8");
+const topbar = readFileSync("features/knowledge/paper/components/paper-topbar.tsx", "utf8");
 const styles = readFileSync("styles/globals.css", "utf8");
-const infoPanelPath = "features/papers/[id]/components/paper-info-panel.tsx";
-const authorsPath = "features/papers/[id]/components/paper-authors.tsx";
-const sharePath = "features/papers/[id]/components/paper-share-button.tsx";
+const infoPanelPath = "features/knowledge/paper/components/paper-info-panel.tsx";
+const authorsPath = "features/knowledge/paper/components/paper-authors.tsx";
+const sharePath = "features/knowledge/paper/components/paper-share-button.tsx";
 const infoPanel = existsSync(infoPanelPath) ? readFileSync(infoPanelPath, "utf8") : "";
 const authors = existsSync(authorsPath) ? readFileSync(authorsPath, "utf8") : "";
 const shareButton = existsSync(sharePath) ? readFileSync(sharePath, "utf8") : "";
@@ -33,11 +33,11 @@ test("切换侧栏标签时助手仍保持挂载", () => {
   assert.match(rightPanel, /aria-labelledby=\{tabIds\.assistant\} hidden=\{tab !== "assistant"\}/);
 });
 
-test("P1 保留阅读进度和 PDF 延迟加载边界", () => {
+test("保留有效阅读和 PDF 延迟加载，末页不再自动标记已读", () => {
   assert.match(detailPage, /hasOpenedPaper/);
   assert.match(detailPage, /ActiveReadTracker/);
-  assert.match(detailPage, /\/papers\/read/);
-  assert.match(detailPage, /onReachedEnd=\{handleReachedEnd\}/);
+  assert.doesNotMatch(detailPage, /"\/papers\/read"|onReachedEnd=\{handleReachedEnd\}/);
+  assert.match(detailPage, /publishPaperRead\(userId, loadedPaperId, result\.reading_status\)/);
   assert.match(detailPage, /mobilePanel/);
 });
 
