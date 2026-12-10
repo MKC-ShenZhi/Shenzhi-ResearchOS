@@ -139,7 +139,7 @@ test("large result grids are split at the backend's 100-id limit", async () => {
 const TOPIC_CARD = readFileSync("features/knowledge/topics/topic-card.tsx", "utf8");
 const PAPER_CARD = readFileSync("features/search/components/paper-card.tsx", "utf8");
 const RESULT_CARD = readFileSync("features/knowledge/search/components/result-card.tsx", "utf8");
-const PICKER = readFileSync("features/knowledge/papers/components/collection-picker.tsx", "utf8");
+const PICKER = readFileSync("features/my-library/components/collection-picker.tsx", "utf8");
 const LIKE_BUTTON = readFileSync(
   "features/knowledge/interactions/components/paper-like-button.tsx",
   "utf8",

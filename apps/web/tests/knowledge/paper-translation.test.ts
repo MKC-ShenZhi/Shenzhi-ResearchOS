@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizePdfSelectionText, paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput } from "../../features/papers/[id]/paper-translation";
-import type { PaperSelectionContext } from "../../features/papers/[id]/paper-agent";
+import { normalizePdfSelectionText, paperTranslationCacheKey, paperTranslationMatchesSelection, translationAnnotationInput } from "../../features/knowledge/paper/paper-translation";
+import type { PaperSelectionContext } from "../../features/knowledge/paper/paper-agent";
 
 const selection: PaperSelectionContext = {
   paperId: "p1", paperTitle: "Paper", pageNumber: 4, selectedText: "The  x_i = 2 & y.", documentFingerprint: null,

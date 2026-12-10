@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/use-refresh-paper-interaction";
-import { Bookmark, BookOpen, CircleCheck, FileText, Folder, History, LoaderCircle, Network, PanelLeftClose, PanelLeftOpen, Plus, Star, ThumbsUp } from "lucide-react";
+import { FileText, History, LoaderCircle, Network, PanelLeftClose, PanelLeftOpen, Plus, Star, ThumbsUp } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { fetchMyLikes } from "@/clients/backend/interactions";
 import { fetchLibraryItems } from "@/clients/backend/library";
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
 import { FeatureNavigationLink } from "@/components/common/feature-availability-provider";
 import { FolderMoreButton } from "./collection-picker";
+import { CUSTOM_FOLDER_ICON, READING_STATES } from "../constants/folders";
 import type { SavedInteractionsTab } from "./saved-interactions";
 
 /** 我的文献库导航：快捷视图、阅读状态与自定义文件夹。 */
@@ -158,7 +159,7 @@ export function LibraryPanel({
               {!loading && groupFolders.length === 0 && <li className="px-2 py-3 text-xs text-faint">{label === "阅读状态" ? "暂无阅读状态文件夹" : "暂无自定义文件夹"}</li>}
               {groupFolders.map((folder) => {
                 const active = !allActive && !historyActive && !interactionsActive && folder.id === selectedFolderId;
-                const Icon = !folder.is_default ? Folder : folder.system_key === "reading" ? BookOpen : folder.system_key === "read" ? CircleCheck : Bookmark;
+                const Icon = !folder.is_default ? CUSTOM_FOLDER_ICON : READING_STATES[folder.system_key ?? "want_to_read"].icon;
                 return (
                   <li key={folder.id} className="flex items-center gap-1">
                     <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>

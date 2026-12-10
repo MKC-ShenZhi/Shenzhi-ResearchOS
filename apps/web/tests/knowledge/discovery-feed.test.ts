@@ -10,7 +10,7 @@ import {
 
 const FEED_LIST_SOURCE = readFileSync("features/search/components/feed-list.tsx", "utf8");
 const PAPER_CARD_SOURCE = readFileSync("features/search/components/paper-card.tsx", "utf8");
-const CARD_LAYOUT_SOURCE = readFileSync("features/knowledge/papers/components/paper-card-layout.tsx", "utf8");
+const CARD_LAYOUT_SOURCE = readFileSync("features/knowledge/paper/components/paper-card-layout.tsx", "utf8");
 const HOME_SOURCE = readFileSync("features/home/HomePage.tsx", "utf8");
 const BACKEND_CLIENT_SOURCE = readFileSync("clients/backend/discovery.ts", "utf8");
 

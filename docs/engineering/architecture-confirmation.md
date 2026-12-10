@@ -578,7 +578,7 @@ Reference.abstract 为 paper/webpage 的可选字段，经原工具来源通道�
 
 ```text
 knowledge
-├── papers
+├── paper
 ├── patents
 ├── scholars
 └── institutions
@@ -597,19 +597,19 @@ docs/
 例如：
 
 ```text
-app/knowledge/papers/[id]/page.tsx
+app/papers/[id]/page.tsx
 ```
 
 并不要求存在：
 
 ```text
-features/knowledge/papers/[id]/
+features/knowledge/paper/[id]/
 ```
 
 业务实现仍可统一维护在：
 
 ```text
-features/knowledge/papers/
+features/knowledge/paper/
 ```
 
 ---

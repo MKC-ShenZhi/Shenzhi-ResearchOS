@@ -1,4 +1,4 @@
-import { PaperDetailPage } from "@/features/papers/[id]/PaperDetailPage";
+import { PaperDetailPage } from "@/features/knowledge/paper/PaperDetailPage";
 import { normalizeInternalReturnTo } from "@/lib/navigation/internal-return-to";
 import { paperIdFromRouteParam } from "@/lib/navigation/paper";
 

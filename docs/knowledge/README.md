@@ -39,10 +39,10 @@ External Knowledge Base
 | `apps/web/features/knowledge/retry.ts` | Knowledge 查询的局部 retry predicate |
 | `apps/web/features/knowledge/{search,paper,graph,scholars,topics,funding}` | 页面、交互和展示逻辑 |
 | `apps/web/features/knowledge/components/knowledge-dashboard.tsx`、`lib/overview-cache.ts` | `/knowledge` 总览、混合检索入口及按身份复用的概览请求缓存 |
-| `apps/web/features/knowledge/papers` | 我的文献（收藏、文件夹、阅读历史、点赞与收藏面板）；共用论文卡片版式 `components/paper-card-layout.tsx` 与 `paper-card-model.ts` |
+| `apps/web/features/my-library` | 我的文献库主页面 `MyLibraryPage.tsx`，收藏、文件夹、阅读历史和点赞面板在 `components/`，文件夹外观配置在 `constants/` |
 | `apps/web/features/knowledge/interactions` | 收藏人数、论文点赞、主题关注的批量读取、写入 hook 与按钮 |
 | `apps/web/features/knowledge/{institutions,patents}` | 兼容路由使用的原型页面，不进入正式导航 |
-| `apps/web/features/papers/[id]` | 统一论文详情、PDF 阅读器与论文助手 |
+| `apps/web/features/knowledge/paper` | 统一论文详情、PDF 阅读器与论文助手；论文公共卡片版式 `components/paper-card-layout.tsx` 与 `paper-card-model.ts` |
 
 ### Backend
 
@@ -247,7 +247,7 @@ Topic Catalog、分页上限、错误重试、数据核对与本地验收见
 
 当前 Knowledge MVP 打通 Search → 统一 Paper Detail → Graph；Agent 通过
 `services/agent/knowledge_tools.py` 以工具形式复用同一 Knowledge Service。论文详情页的
-Assistant 运行在 Agent Runtime 上：`features/papers/[id]/use-paper-agent.ts` 经
+Assistant 运行在 Agent Runtime 上：`features/knowledge/paper/use-paper-agent.ts` 经
 `streamAgentRun` 调用 `POST /api/v2/agent/run`，提示词显式绑定当前 `paperId` 与标题，
 涉及正文内容时要求调用 `read_paper` 工具。`apps/backend/app/services/agent/read_paper.py`
 经知识库详情的 `pdf_url`（及 arXiv / OpenReview / DOI 候选）读取 PDF 分页文本并保留页号，

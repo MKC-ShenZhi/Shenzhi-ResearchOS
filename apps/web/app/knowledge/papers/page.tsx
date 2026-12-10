@@ -1,5 +1,5 @@
-import { KnowledgePapersPage } from "@/features/knowledge/papers/KnowledgePapersPage";
+import { MyLibraryPage } from "@/features/my-library/MyLibraryPage";
 
 export default function Page() {
-  return <KnowledgePapersPage />;
+  return <MyLibraryPage />;
 }

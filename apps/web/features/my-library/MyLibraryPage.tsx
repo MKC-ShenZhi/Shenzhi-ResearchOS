@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
-import { LibraryPanel } from "@/features/knowledge/papers/components/library-panel";
-import { LibraryTable } from "@/features/knowledge/papers/components/library-table";
-import { ReadingHistory } from "@/features/knowledge/papers/components/reading-history";
-import { SavedInteractions, type SavedInteractionsTab } from "@/features/knowledge/papers/components/saved-interactions";
+import { LibraryPanel } from "@/features/my-library/components/library-panel";
+import { LibraryTable } from "@/features/my-library/components/library-table";
+import { ReadingHistory } from "@/features/my-library/components/reading-history";
+import { SavedInteractions, type SavedInteractionsTab } from "@/features/my-library/components/saved-interactions";
 import { useCollections } from "@/stores/collections";
 
 type LibraryView = "all" | "history" | SavedInteractionsTab | number;
 
 /** All, reading-state and custom-folder views share the same library query. */
-export function KnowledgePapersPage() {
+export function MyLibraryPage() {
   const { session, isPending } = useAuth();
   const identityKey = isPending ? "pending" : session?.user?.id ?? "anonymous";
   const [view, setView] = useState<LibraryView>("all");

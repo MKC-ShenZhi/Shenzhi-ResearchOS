@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
+import { CUSTOM_FOLDER_ICON, READING_STATES } from "../../features/my-library/constants/folders";
 
 type Element = { type: unknown; props: Record<string, unknown> };
 type QueryOptions = {
@@ -11,7 +12,7 @@ type QueryOptions = {
   queryFn: (context: { signal?: AbortSignal }) => unknown;
   select: (data: { total: number }) => number;
 };
-const source = readFileSync("features/knowledge/papers/components/library-panel.tsx", "utf8");
+const source = readFileSync("features/my-library/components/library-panel.tsx", "utf8");
 
 function renderPanel({ userId = "user-a", storeIdentity = userId, pending = false, failed = false, likes = 9 }: {
   userId?: string; storeIdentity?: string; pending?: boolean; failed?: boolean; likes?: number;
@@ -41,6 +42,7 @@ function renderPanel({ userId = "user-a", storeIdentity = userId, pending = fals
     "@/stores/collections": { useCollections: (selector?: (value: typeof store) => unknown) => selector ? selector(store) : store },
     "@/components/common/feature-availability-provider": { FeatureNavigationLink: "Link" },
     "./collection-picker": { FolderMoreButton: "FolderMoreButton" },
+    "../constants/folders": { CUSTOM_FOLDER_ICON, READING_STATES },
   };
   runInNewContext(transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX } }).outputText,
     { exports: exported, require: (name: string) => { assert.ok(name in dependencies, `unexpected import ${name}`); return dependencies[name]; } });

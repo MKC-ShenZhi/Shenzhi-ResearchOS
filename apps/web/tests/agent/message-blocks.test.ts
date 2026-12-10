@@ -4,7 +4,7 @@ import { AgentMessageProtocolError, isMarkdownBlock, parseAgentMessage, parseAge
 import {
   applyMessageEvent, initialMessageState, reconcileMessage, startMessageRun, type AgentMessageState,
 } from "../../features/agent-chat/message-state";
-import { initialPaperAgentState, paperAgentReducer } from "../../features/papers/[id]/paper-agent";
+import { initialPaperAgentState, paperAgentReducer } from "../../features/knowledge/paper/paper-agent";
 import { messageEvents, messageFixture, type MockMessageEvent } from "./message-fixtures";
 import { filePresentation } from "../../features/agent-chat/components/blocks/file-presentation";
 import { authorPresentation } from "../../features/agent-chat/components/blocks/entities/author-presentation";

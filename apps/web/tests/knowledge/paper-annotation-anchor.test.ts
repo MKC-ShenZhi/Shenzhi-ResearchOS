@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getSelectionToolbarPosition, mergeSelectionRects, normalizeSelectionRects, validateAnchor } from "../../features/papers/[id]/annotations/anchor";
+import { getSelectionToolbarPosition, mergeSelectionRects, normalizeSelectionRects, validateAnchor } from "../../features/knowledge/paper/annotations/anchor";
 
 test("PDF 选区矩形按页面归一化并裁切越界部分", () => {
   const rects = normalizeSelectionRects([

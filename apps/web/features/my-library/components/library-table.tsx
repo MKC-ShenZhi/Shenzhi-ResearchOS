@@ -15,12 +15,8 @@ import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/us
 import { paperHref } from "@/lib/navigation/paper";
 import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
+import { READING_STATES } from "../constants/folders";
 
-const READING_STATES = {
-  want_to_read: { label: "想读", tone: "bg-primary" },
-  reading: { label: "在读", tone: "bg-[#a16207]" },
-  read: { label: "已读", tone: "bg-[#15803d]" },
-};
 const itemKey = (item: LibraryItem) => `${item.source_type}:${item.source_id}`;
 
 export function LibraryTable({ title = "全部文献", folderId, readingStatus, platformOnly = false }: {

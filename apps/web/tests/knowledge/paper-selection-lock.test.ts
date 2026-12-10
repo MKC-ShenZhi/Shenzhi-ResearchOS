@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runSelectionSaveOnce } from "../../features/papers/[id]/annotations/selection-save-lock";
+import { runSelectionSaveOnce } from "../../features/knowledge/paper/annotations/selection-save-lock";
 
 test("同一选区保存过程中拒绝重复提交，完成后允许再次提交", async () => {
   const lock = { current: false };

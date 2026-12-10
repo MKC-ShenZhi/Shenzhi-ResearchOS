@@ -16,7 +16,7 @@ import { paperReadStatusQueryKey, publishPaperRead } from "@/clients/backend/rea
 import { KnowledgeClientError } from "@/clients/knowledge";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CollectionPicker } from "@/features/knowledge/papers/components/collection-picker";
+import { CollectionPicker } from "@/features/my-library/components/collection-picker";
 import { PaperEngagementCounts } from "@/features/knowledge/interactions/components/paper-engagement-counts";
 import { PaperLikeButton } from "@/features/knowledge/interactions/components/paper-like-button";
 import { useKnowledgePaper } from "@/features/knowledge/paper/use-knowledge-paper";
@@ -28,7 +28,7 @@ import { PaperPdfViewer, type ViewerState } from "./components/paper-pdf-viewer"
 import { PaperRightPanel } from "./components/right-panel";
 import { PaperShareButton } from "./components/paper-share-button";
 import { useVisualViewport } from "@/hooks/use-visual-viewport";
-import { ActiveReadTracker } from "../active-read-tracker";
+import { ActiveReadTracker } from "./active-read-tracker";
 import { PaperAnnotationsProvider, usePaperAnnotations } from "./annotations/paper-annotations-context";
 import type { PaperSelectionContext } from "./paper-agent";
 import type { AnnotationItem } from "@/clients/backend/paper-annotations";

@@ -4,8 +4,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import type { PaperTranslationResult } from "../../features/papers/[id]/paper-translation";
-import type { PaperSelectionContext } from "../../features/papers/[id]/paper-agent";
+import type { PaperTranslationResult } from "../../features/knowledge/paper/paper-translation";
+import type { PaperSelectionContext } from "../../features/knowledge/paper/paper-agent";
 
 type TranslationRequest = {
   paperId: string;
@@ -53,7 +53,7 @@ moduleLoader._resolveFilename = function (request: unknown, ...args: unknown[]) 
 const translationClient = nodeRequire("@/clients/backend/paper-translation") as {
   translatePaperText: (...args: [string, string, TranslationRequest["input"], AbortSignal]) => Promise<TranslationResponse>;
 };
-const { usePaperTranslation } = nodeRequire(`${process.cwd()}/.next/test-output/features/papers/[id]/use-paper-translation.js`) as {
+const { usePaperTranslation } = nodeRequire(`${process.cwd()}/.next/test-output/features/knowledge/paper/use-paper-translation.js`) as {
   usePaperTranslation: (paperId: string, userId: string | null) => TranslationHook;
 };
 moduleLoader._resolveFilename = resolveFilename;

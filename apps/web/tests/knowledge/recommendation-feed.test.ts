@@ -8,7 +8,7 @@ import {
   type DiscoveryFeedPage,
 } from "../../features/search/services/discovery-feed.js";
 import { recordPaperBehavior, recordSearchSubmit } from "../../clients/backend/behavior.js";
-import { ActiveReadTracker } from "../../features/papers/active-read-tracker.js";
+import { ActiveReadTracker } from "../../features/knowledge/paper/active-read-tracker.js";
 
 const paper = {
   id: "paper:1", title: "Paper one", abstract: "Abstract",
