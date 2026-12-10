@@ -210,7 +210,11 @@ def _project_scholar_wire(profile: ScholarProfile) -> dict:
         'name_zh': raw.get('name_zh'),
         'name_en': raw.get('name_en'),
         'avatar_path': raw.get('avatar_path'),
-        'affiliations': raw.get('affiliations'),
+        # Web-only presentation fields must not leak into the strict Agent wire.
+        'affiliations': [
+            {key: affiliation.get(key) for key in ('institution', 'position')}
+            for affiliation in raw['affiliations']
+        ] if raw.get('affiliations') is not None else None,
         'topics': raw.get('topics') or [],
         'bio_zh': raw.get('bio_zh'),
         'bio_en': raw.get('bio_en'),

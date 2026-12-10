@@ -12,6 +12,7 @@ ShenZhi V1 当前采用：
 
 - Next.js 前端应用
 - FastAPI 核心业务后端
+- Java 21 Payment 内部服务：支付宝／微信官方 SDK、通知验签与支付事实，不连接业务数据库；Billing 和权益履约仍在 FastAPI
 - 模块化 Feature 业务组织
 - 前后端核心业务分离
 - 外部服务与科研能力通过 Client / Adapter / Service 隔离
@@ -578,7 +579,7 @@ Reference.abstract 为 paper/webpage 的可选字段，经原工具来源通道�
 
 ```text
 knowledge
-├── papers
+├── paper
 ├── patents
 ├── scholars
 └── institutions
@@ -597,19 +598,19 @@ docs/
 例如：
 
 ```text
-app/knowledge/papers/[id]/page.tsx
+app/papers/[id]/page.tsx
 ```
 
 并不要求存在：
 
 ```text
-features/knowledge/papers/[id]/
+features/knowledge/paper/[id]/
 ```
 
 业务实现仍可统一维护在：
 
 ```text
-features/knowledge/papers/
+features/knowledge/paper/
 ```
 
 ---

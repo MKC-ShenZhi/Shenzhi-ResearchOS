@@ -13,7 +13,6 @@ import { KnowledgeResultCard } from "../components/result-card";
 import { KnowledgeSearchSkeleton } from "../components/search-states";
 import { KnowledgeSearchPagination } from "../components/search-pagination";
 import { rememberSearchScroll, saveCurrentSearchScroll, useSearchScrollRestoration } from "../use-search-scroll-restoration";
-import { LibraryModeNav } from "./library-mode-nav";
 import { ConferenceDirectoryNotice, ConferenceEmpty, ConferenceError, ConferenceSkeleton } from "./conference-states";
 import { ConferenceCarousel } from "./conference-carousel";
 import { conferenceQueryOptions, paperBrowseQueryOptions } from "./conference-queries";
@@ -36,11 +35,10 @@ export function ConferenceBrowser() {
     normalizeConferenceBrowse(items);
   }, [items, params]);
 
-  return <div className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+  return <div data-knowledge-library className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
     <KnowledgeSearchHero initialQuery={query} onQueryChange={setQuery} onSearch={(text) => {
       if (text.trim()) router.push(`/knowledge/search?q=${encodeURIComponent(text.trim())}&page=1`);
     }} />
-    <LibraryModeNav mode="conference" />
     <section aria-labelledby="conference-navigation-title">
       <div className="mb-2 flex items-center justify-between gap-4">
         <h2 id="conference-navigation-title" className="text-base font-semibold text-ink">会议导览</h2>

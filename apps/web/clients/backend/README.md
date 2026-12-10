@@ -13,6 +13,7 @@
 - `uploads.ts`：Agent 附件上传，正文不返回浏览器。
 - `discovery.ts`、`recommendations.ts`、`behavior.ts`：首页论文 Feed、个人推荐与行为事件上报。
 - `interactions.ts`、`read-status.ts`、`private-papers.ts`：收藏/点赞/关注、已读状态、私有论文。
+- `library.ts`：统一文献查询 `/library/items`，以及平台论文/个人 PDF 的归属替换与手动阅读状态请求；列表组件不直接拼接请求。
 - `conferences.ts`：会议截稿与分类。
 
 业务编排在对应 `features/{module}/services` 或 Feature hook 中。

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createPaperReadTracker } from "../../features/papers/[id]/paper-audio-guide";
+import { createPaperReadTracker } from "../../features/knowledge/paper/paper-audio-guide";
 
-const detailPage = readFileSync("features/papers/[id]/PaperDetailPage.tsx", "utf8");
-const translationHook = readFileSync("features/papers/[id]/use-paper-translation.ts", "utf8");
+const detailPage = readFileSync("features/knowledge/paper/PaperDetailPage.tsx", "utf8");
+const translationHook = readFileSync("features/knowledge/paper/use-paper-translation.ts", "utf8");
 const translationClient = readFileSync("clients/backend/paper-translation.ts", "utf8");
-const translationPopover = readFileSync("features/papers/[id]/components/paper-translation-popover.tsx", "utf8");
-const assistantPanel = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
+const translationPopover = readFileSync("features/knowledge/paper/components/paper-translation-popover.tsx", "utf8");
+const assistantPanel = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
 const styles = readFileSync("styles/globals.css", "utf8");
 
 function bodyOf(name: string) {
@@ -60,9 +60,10 @@ test("论文翻译请求使用独立且长于 Backend 总时限的 HTTP 超时",
   assert.match(translationClient, /},\s*['"]?v1['"]?,\s*100_000\)/);
 });
 
-test("PDF 浮卡和论文助手共用可访问的胶囊语言选择器", () => {
+test("选段翻译在 PDF 浮卡使用语言选择器，助手保留问答职责", () => {
   assert.match(translationPopover, /<TranslationLanguagePicker/);
-  assert.match(assistantPanel, /<TranslationLanguagePicker/);
+  assert.doesNotMatch(assistantPanel, /<TranslationLanguagePicker/);
+  assert.match(assistantPanel, /向论文 Assistant 提问/);
   assert.doesNotMatch(translationPopover, /<select[\s\S]*?翻译目标语言/);
   assert.doesNotMatch(assistantPanel, /<select[\s\S]*?翻译目标语言/);
 });
@@ -90,7 +91,7 @@ test("音频导读只接受当前论文 read_paper 成功结束后的稿件", ()
 });
 
 test("音频导读 Hook 连接 read_paper 追踪并拒绝无读取证据的终稿", () => {
-  const audioHook = readFileSync("features/papers/[id]/use-paper-audio-guide.ts", "utf8");
+  const audioHook = readFileSync("features/knowledge/paper/use-paper-audio-guide.ts", "utf8");
   assert.match(audioHook, /createPaperReadTracker\(paper\.id\)/);
   assert.match(audioHook, /readTracker\.onToolCall/);
   assert.match(audioHook, /readTracker\.onToolEnd/);
@@ -98,7 +99,7 @@ test("音频导读 Hook 连接 read_paper 追踪并拒绝无读取证据的终�
 });
 
 test("音频导读身份或论文切换时，不在副作用中同步重置 React 状态", () => {
-  const audioHook = readFileSync("features/papers/[id]/use-paper-audio-guide.ts", "utf8");
+  const audioHook = readFileSync("features/knowledge/paper/use-paper-audio-guide.ts", "utf8");
   const resetEffect = audioHook.slice(audioHook.indexOf("useEffect(() =>"), audioHook.indexOf("const generateScript"));
   assert.doesNotMatch(resetEffect, /releaseAudio\(\)|setScript\(|setError\(|setStatus\(/);
 });

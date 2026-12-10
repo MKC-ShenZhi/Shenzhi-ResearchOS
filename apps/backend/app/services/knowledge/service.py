@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
+from pydantic import ValidationError
+
 from app.integrations.knowledge.adapter import KnowledgeAdapter, paper_summary
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.nsfc_projects import NsfcProjectsAdapter
-from app.schemas.nsfc_project import ProjectDetail, ProjectList
+from app.schemas.nsfc_project import FundingEntity, FundingNavigation, ProjectDetail, ProjectList
+from app.services.knowledge.project_directory import ProjectDirectory, filter_projects
 from app.services.knowledge.cache import (
     PaperDetailTTLCache,
     ScholarBrowseCache,
@@ -91,6 +94,7 @@ class KnowledgeService:
         scholar_browse_cache: ScholarBrowseCache | None = None,
     ):
         self.adapter = adapter or KnowledgeAdapter()
+        self.project_directory = ProjectDirectory()
         self.nsfc_projects = NsfcProjectsAdapter()
         # Default production services share one process-local cache. Injected adapters
         # remain isolated unless their caller explicitly supplies a cache.
@@ -106,6 +110,31 @@ class KnowledgeService:
             return await self.adapter.search(request)
         except KnowledgeIntegrationError as error:
             raise KnowledgeServiceError.from_integration_error(error) from error
+
+    async def funding_entity(self, target_id: str):
+        try:
+            body = await self.nsfc_projects.funding_entity(target_id)
+            return FundingEntity.model_validate(body)
+        except ValidationError as error:
+            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.contract_violation()) from error
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+
+    async def funding_navigation(self, parent_id: int | None):
+        try:
+            body = await self.nsfc_projects.navigation_tree(parent_id)
+            return FundingNavigation.model_validate(body)
+        except ValidationError as error:
+            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.contract_violation()) from error
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+
+    async def browse_nsfc_projects(self, **filters):
+        try:
+            items = await self.project_directory.catalog(self.nsfc_projects)
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+        return filter_projects(items, **filters)
 
     async def search_nsfc_projects(self, q: str, limit: int, offset: int, *, keyword: str = '') -> ProjectList:
         cache = shared_project_first_page_cache if not (q or keyword or offset) else None

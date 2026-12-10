@@ -37,7 +37,7 @@ export function ScholarAvatar({
         "relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-primary/10 bg-primary-soft font-medium tracking-wide text-primary",
         large
           ? "size-20 text-2xl sm:size-28 sm:text-3xl"
-          : "size-12 text-lg sm:size-14 sm:text-xl",
+          : "size-12 text-base sm:size-14 sm:text-lg",
       )}
     >
       {src ? (
@@ -93,11 +93,26 @@ export function Affiliations({
   );
 }
 
-export function ScholarTopics({ topics }: { topics: string[] }) {
+export function ScholarTopics({
+  topics,
+  className,
+  compact = false,
+}: {
+  topics: string[];
+  className?: string;
+  compact?: boolean;
+}) {
   return (
-    <ul aria-label="研究主题" className="mt-3 flex flex-wrap gap-2">
+    <ul aria-label="研究主题" className={cn("mt-3 flex flex-wrap gap-2", className)}>
       {topics.map((topic) => (
-        <li key={topic} className="max-w-full break-words rounded-md border border-line px-2.5 py-1 text-xs text-primary">
+        <li
+          key={topic}
+          title={topic}
+          className={cn(
+            "max-w-full break-words rounded-md border border-line px-2.5 py-1 text-xs text-primary",
+            compact && "min-h-7 min-w-0 truncate rounded-full border-primary/10 bg-primary-soft/55 px-3 py-1 text-[11px] leading-4 sm:text-xs",
+          )}
+        >
           {topic}
         </li>
       ))}
@@ -120,12 +135,17 @@ export function ScholarMetrics({
     { label: "总引用次数", value: metrics?.citation_count },
     { label: "h 指数", value: metrics?.h_index },
     { label: "i10 指数", value: metrics?.i10_index },
+    ...(compact || sidebar ? [{ label: "关联论文", value: metrics?.paper_count }] : []),
   ];
 
   return (
     <dl
       className={cn(
-        sidebar ? "grid grid-cols-2 gap-x-4 gap-y-3" : "flex flex-wrap gap-x-6 gap-y-2",
+        sidebar
+          ? "grid grid-cols-2 gap-x-4 gap-y-3"
+          : compact
+          ? "grid grid-cols-5 gap-x-0"
+            : "flex flex-wrap gap-x-6 gap-y-2",
       )}
     >
       {items.map(({ label, value }) => {
@@ -133,15 +153,18 @@ export function ScholarMetrics({
         return (
           <div
             key={label}
-            className={cn("min-w-0", compact && "flex items-baseline gap-2")}
+            className={cn(
+              "min-w-0",
+              compact && "relative flex flex-col items-center gap-1 px-1 text-center after:absolute after:right-0 after:top-1 after:h-9 after:w-px after:bg-line last:after:hidden @min-[480px]/scholar-card:px-2 @min-[760px]/scholar-card:px-3",
+            )}
           >
-            <dt className={cn("text-xs text-muted", compact && "order-2")}>
+            <dt className={cn("text-[11px] leading-4 text-muted", compact && "whitespace-nowrap text-[10px] @min-[480px]/scholar-card:text-[11px] @min-[760px]/scholar-card:text-xs", sidebar && "text-xs")}>
               {label}
             </dt>
             <dd
               className={cn(
-                "break-words font-semibold tabular-nums tracking-tight text-ink",
-                compact ? "text-base" : "mt-0.5 text-xl leading-7",
+                "min-w-0 break-words font-semibold tabular-nums tracking-tight text-ink",
+                compact ? "whitespace-nowrap text-base leading-6 @min-[480px]/scholar-card:text-lg @min-[760px]/scholar-card:text-xl" : "mt-0.5 text-xl leading-7",
                 formatted === "暂无数据" && "text-sm font-normal text-muted",
               )}
             >

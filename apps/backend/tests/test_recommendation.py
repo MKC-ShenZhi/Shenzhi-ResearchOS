@@ -499,7 +499,7 @@ class RecommendationPersistenceTests(unittest.IsolatedAsyncioTestCase):
         await likes.like(self.user_id, self.paper_id)
         await likes.like(self.user_id, self.paper_id)
         await likes.unlike(self.user_id, self.paper_id)
-        folders = (await CollectionService().folders(self.user_id)).folders
+        folders = [await CollectionService().create_folder(self.user_id, f'custom-{index}') for index in range(2)]
         collections = CollectionService()
         await collections.update_paper_folders(self.user_id, self.paper_id, [folders[0].id])
         await collections.update_paper_folders(self.user_id, self.paper_id, [folders[0].id, folders[1].id])
@@ -693,7 +693,7 @@ class RecommendationPersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_distinct_interests_weights_rebuild_and_user_isolation(self):
         collected_id = f'paper:collected:{uuid4()}'
         await PaperLikeService().like(self.user_id, self.paper_id)
-        folders = (await CollectionService().folders(self.user_id)).folders
+        folders = [await CollectionService().create_folder(self.user_id, 'custom')]
         await CollectionService().update_paper_folders(self.user_id, collected_id, [folders[0].id])
         papers = {
             self.paper_id: PaperDetail(
@@ -937,7 +937,7 @@ class RecommendationPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multi_folder_moves_and_folder_deletion_emit_only_real_transitions(self):
         collections = CollectionService()
-        a, b, c = (await collections.folders(self.user_id)).folders[:3]
+        a, b, c = [await collections.create_folder(self.user_id, f'custom-{index}') for index in range(3)]
         await collections.update_paper_folders(self.user_id, self.paper_id, [a.id, b.id])
         await collections.move_paper(self.user_id, a.id, self.paper_id, c.id)
         await collections.move_paper(self.user_id, c.id, self.paper_id, b.id)
@@ -952,7 +952,7 @@ class RecommendationPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_collects_into_different_folders_record_one_interest(self):
         collections = CollectionService()
-        folders = (await collections.folders(self.user_id)).folders
+        folders = [await collections.create_folder(self.user_id, f'custom-{index}') for index in range(3)]
         await asyncio.gather(*(
             collections.update_paper_folders(self.user_id, self.paper_id, [folder.id]) for folder in folders
         ))
@@ -961,11 +961,11 @@ class RecommendationPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capacity_rejection_rolls_back_the_collect_event(self):
         collections = CollectionService()
-        folder = (await collections.folders(self.user_id)).folders[0]
+        folder = await collections.create_folder(self.user_id, 'custom')
         async with session_scope() as session:
             from app.models.collections import CollectionItemRow
             for index in range(100):
-                session.add(CollectionItemRow(folder_id=folder.id, paper_id=f'filler:{index}'))
+                session.add(CollectionItemRow(folder_id=folder.id, source_type='platform', source_id=f'filler:{index}'))
         with self.assertRaises(BusinessError):
             await collections.update_paper_folders(self.user_id, self.paper_id, [folder.id])
         self.assertEqual(await self._collect_events(), [])

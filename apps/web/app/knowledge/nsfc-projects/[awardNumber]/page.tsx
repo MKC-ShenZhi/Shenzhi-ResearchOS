@@ -1,17 +1,30 @@
 import { NsfcProjectDetail } from "@/features/knowledge/nsfc-projects/NsfcProjectDetail";
-import { nsfcDirectoryHref } from "@/features/knowledge/nsfc-projects/navigation";
+
 
 export default async function Page({
   params,
   searchParams,
 }: {
   params: Promise<{ awardNumber: string }>;
-  searchParams: Promise<{ q?: string | string[]; keyword?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const [{ awardNumber }, { q, keyword }] = await Promise.all([params, searchParams]);
-  const backHref = nsfcDirectoryHref(
-    typeof q === "string" ? q : "",
-    typeof keyword === "string" ? keyword : "",
-  );
+  const [{ awardNumber }, query] = await Promise.all([params, searchParams]);
+  if (query.from === "funding-index" || query.from === "funding-preview") {
+    const preview = new URLSearchParams();
+    for (const key of ["source", "category", "keyword", "year", "status", "sidebar", "page", "filters"]) {
+      const values = query[key];
+      for (const value of Array.isArray(values) ? values : values ? [values] : []) {
+        preview.append(key, value);
+      }
+    }
+    const backHref = `/knowledge/funding/index-preview/steps?${preview}#project-${encodeURIComponent(awardNumber.toUpperCase())}`;
+    return <NsfcProjectDetail awardNumber={awardNumber} backHref={backHref} />;
+  }
+  const filters = new URLSearchParams();
+  for (const key of ["q", "keyword", "program", "year", "status", "institution", "order", "papers", "size", "page"]) {
+    const value = query[key];
+    if (typeof value === "string" && value) filters.set(key === "q" ? "projectQuery" : key, value);
+  }
+  const backHref = filters.size ? `/knowledge/funding?${filters}` : "/knowledge/funding";
   return <NsfcProjectDetail awardNumber={awardNumber} backHref={`${backHref}#project-${encodeURIComponent(awardNumber.toUpperCase())}`} />;
 }

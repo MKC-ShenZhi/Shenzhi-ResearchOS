@@ -19,10 +19,10 @@ export function ReadStatusSync() {
       if (!value || typeof value !== "object") return;
       const message = value as Record<string, unknown>;
       if (message.userId !== userId || typeof message.paperId !== "string") return;
-      if (message.status !== "read" && message.status !== "reading") return;
+      if (message.status !== "read" && message.status !== "reading" && message.status !== null) return;
       queryClient.setQueryData<PaperReadStatus>(
         paperReadStatusQueryKey(userId, message.paperId),
-        (current) => current === "read" ? "read" : message.status as PaperReadStatus,
+        message.status as PaperReadStatus,
       );
     };
     return () => channel.close();

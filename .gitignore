@@ -52,7 +52,6 @@ __pycache__/
 *.py[cod]
 .venv/
 .cache/
-/apps/payment/server
 
 # Agent session workspaces and generated artifacts
 /apps/backend/workspace/
@@ -67,3 +66,7 @@ docs/superpowers/
 
 
 国自然图谱汇总_共617
+
+# Preserve ignored historical local binaries; the Java runtime does not use them.
+/apps/payment/server
+/apps/payment/target/

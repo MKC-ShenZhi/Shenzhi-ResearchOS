@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatBibTeX, formatCitationText, generateCitationFilename, generateCitationKey } from "../../features/papers/[id]/paper-citation";
+import { formatBibTeX, formatCitationText, generateCitationFilename, generateCitationKey } from "../../features/knowledge/paper/paper-citation";
 
 const paper = {
   id: "paper-1",

@@ -9,3 +9,31 @@
 .audit-table{table-layout:fixed;min-width:660px}.audit-table .audit-time{width:180px}.audit-table .audit-principal{width:165px}.audit-table .audit-action{width:210px}
 .audit-table th,.audit-table td{padding:10px 14px;min-width:0}.audit-table time{white-space:nowrap;font-variant-numeric:tabular-nums;font-size:12px}.audit-truncate{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .audit-table button{padding:3px 8px;font-size:12px}.audit-table tbody>tr:not(.audit-detail):hover,.audit-selected{background:#f2f8f8}.audit-detail td{background:#f5f8fa;padding:14px 18px;overflow-wrap:anywhere}.audit-detail p{margin:4px 0;line-height:1.7}.audit-detail pre{max-height:360px;overflow:auto;margin:12px 0 0;padding:14px;background:white;border:1px solid #e0e7ed;border-radius:8px}
+.btn-primary{background:#205f68;color:#fff;border-color:#205f68}.btn-primary:hover{background:#184a52}
+.btn-danger{color:#a13932;border-color:#e6c5c2;background:#fff}.btn-danger:hover{background:#fff0ee}
+.form-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+.form-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:14px 0}
+.field{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#657585;min-width:0}
+.field input,.field select,.field textarea{width:100%;color:#243648;font:inherit;border:1px solid #d8e1e8;border-radius:8px;padding:9px 12px;background:#fff}
+.field textarea{resize:vertical;min-height:84px;line-height:1.5}
+.check-row{display:flex;flex-wrap:wrap;align-items:center;gap:18px;margin:14px 0}
+.check-label{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#243648;cursor:pointer}
+.check-label input[type=checkbox]{margin:0;flex-shrink:0}
+.sku-card{background:#f8fbfc;border:1px solid #dce6ea;border-radius:10px;padding:16px;margin:12px 0}
+.sku-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.sku-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;margin-top:12px;padding-top:12px;border-top:1px solid #e4ecef}
+.search-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:18px 0}
+.search-bar input{flex:1 1 320px;min-width:240px}
+.drift-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;padding:12px 16px;border-radius:10px;margin:14px 0;font-size:13px}
+.drift-banner button{padding:4px 10px;font-size:12px;border-color:#fdba74;color:#9a3412;background:#fff;flex-shrink:0}
+.pill-tabs{display:inline-flex;gap:6px;background:#edf3f5;padding:4px;border-radius:10px;margin:12px 0 16px}
+.pill-tabs button{border:0;background:transparent;padding:7px 16px;border-radius:7px;font-size:13px;color:#607381}
+.pill-tabs button[aria-selected=true]{background:#fff;color:#205f68;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.helper-text{font-size:11px;color:#657585;margin-top:2px}
+.section-block{background:#f8fbfc;border:1px solid #e4ecef;border-radius:10px;padding:18px;margin:16px 0}
+.skill-matrix-table{table-layout:fixed;min-width:760px}
+.skill-matrix-table th:first-child,.skill-matrix-table td:first-child{width:28%}
+.skill-matrix-table td{vertical-align:top}
+.skill-limit-slot{min-height:40px;margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:1100px){.sku-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.form-grid-2,.form-grid-3{grid-template-columns:1fr}.sku-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

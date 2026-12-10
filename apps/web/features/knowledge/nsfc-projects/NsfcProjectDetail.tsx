@@ -70,6 +70,18 @@ export function NsfcProjectDetail({ awardNumber, backHref }: { awardNumber: stri
             <h1 className="text-3xl font-bold leading-tight tracking-tight text-ink">{data.name}</h1>
             <div className="rounded-xl border border-line bg-card p-4 text-sm sm:p-5">
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {data.agencies && data.agencies.length > 0 && (
+                  <div>
+                    <dt className="text-xs text-muted">资助机构</dt>
+                    <dd className="mt-1.5 break-words font-medium text-ink">{data.agencies.join("、")}</dd>
+                  </div>
+                )}
+                {data.programCategories && data.programCategories.length > 0 && (
+                  <div>
+                    <dt className="text-xs text-muted">计划大类</dt>
+                    <dd className="mt-1.5 break-words font-medium text-ink">{data.programCategories.join("、")}</dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-muted">批准号</dt>
                   <dd className="mt-1.5 font-medium tabular-nums text-ink">{data.awardNumber}</dd>

@@ -1,17 +1,29 @@
 """Authenticated collection folder and paper routes."""
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Response, status
 
 from app.core.identity import RequestIdentity, require_user
 from app.core.responses import ok
 from app.schemas.collections import (
     FolderCreateRequest, FolderUpdateRequest, MoveCollectionItemRequest,
-    PaperCollectionUpdateRequest,
+    PaperCollectionUpdateRequest, DocumentCollectionUpdateRequest, DocumentReadingStatusRequest,
 )
 from app.services.library.collections import CollectionService
 
 
 router = APIRouter(prefix='/api/v1', tags=['collections'])
 service = CollectionService()
+
+
+@router.put('/collections/items/folders')
+async def update_document_collections(body: DocumentCollectionUpdateRequest, identity: RequestIdentity = Depends(require_user)):
+    await service.update_document_folders(identity.subject_id, body.source_type, body.source_id, body.folder_ids)
+    return ok({'success': True})
+
+
+@router.put('/collections/items/reading-status')
+async def update_document_reading_status(body: DocumentReadingStatusRequest, identity: RequestIdentity = Depends(require_user)):
+    await service.set_reading_status(identity.subject_id, body.source_type, body.source_id, body.reading_status)
+    return ok({'success': True})
 
 
 @router.get('/collections/folders')
@@ -21,37 +33,18 @@ async def folders(identity: RequestIdentity = Depends(require_user)):
 
 @router.post('/collections/folders', status_code=status.HTTP_201_CREATED)
 async def create_folder(body: FolderCreateRequest, identity: RequestIdentity = Depends(require_user)):
-    return ok((await service.create_folder(identity.subject_id, body.name)).model_dump(mode='json'))
+    return ok((await service.create_folder(identity.subject_id, body.name, appearance=body)).model_dump(mode='json'))
 
 
 @router.patch('/collections/folders/{folder_id}')
 async def rename_folder(folder_id: int, body: FolderUpdateRequest, identity: RequestIdentity = Depends(require_user)):
-    return ok((await service.rename_folder(identity.subject_id, folder_id, body.name)).model_dump(mode='json'))
+    return ok((await service.rename_folder(identity.subject_id, folder_id, body.name, appearance=body)).model_dump(mode='json'))
 
 
 @router.delete('/collections/folders/{folder_id}', status_code=status.HTTP_204_NO_CONTENT)
 async def delete_folder(folder_id: int, identity: RequestIdentity = Depends(require_user)):
     await service.delete_folder(identity.subject_id, folder_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get('/collections/folders/{folder_id}/papers')
-async def folder_papers(
-    folder_id: int,
-    identity: RequestIdentity = Depends(require_user),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=20),
-):
-    return ok((await service.papers(identity.subject_id, folder_id, page, page_size)).model_dump(mode='json'))
-
-
-@router.get('/collections/papers')
-async def collected_papers(
-    identity: RequestIdentity = Depends(require_user),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=20),
-):
-    return ok((await service.collected_papers(identity.subject_id, page, page_size)).model_dump(mode='json'))
 
 
 @router.get('/papers/{paper_id}/collections')

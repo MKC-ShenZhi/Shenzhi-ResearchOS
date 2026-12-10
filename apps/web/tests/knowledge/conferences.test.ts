@@ -14,7 +14,7 @@ const ITEMS: KnowledgeConference[] = [
 ];
 
 test("default browse, legacy keyword URLs, and explicit modes remain isolated", () => {
-  assert.equal(readPaperBrowseState(new URLSearchParams()).mode, "conference");
+  assert.equal(readPaperBrowseState(new URLSearchParams()).mode, "classification");
   assert.equal(readPaperBrowseState(new URLSearchParams("q=graph&venue=AAAI")).mode, "keyword");
   assert.equal(readPaperBrowseState(new URLSearchParams("mode=keyword")).mode, "keyword");
   assert.equal(readPaperBrowseState(new URLSearchParams("mode=conference&q=graph")).mode, "conference");

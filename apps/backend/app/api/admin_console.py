@@ -53,16 +53,68 @@ async def capabilities(_admin=Depends(admin_auth.require_admin)):
     return ok(await get_capabilities())
 
 
-from app.schemas.admin_plans import PublishPlans, AssignPlans, MigrationPreview
+from app.schemas.admin_plans import PublishPlans, AssignPlans, MigrationPreview, VisualPublishPreview, VisualPublishPlans
 from app.schemas.admin_plans import ReconcileGrant
+from app.schemas.billing import AdminBillingCatalogUpdate
+from app.integrations.agent_management import read_capability_export
 from app.services.agent_entitlements.reconciliation import reconcile
 from app.services.agent_entitlements import admin as plan_admin
+from app.services.billing import service as billing_service
 
 
 @router.get('/plans')
 async def plans(_admin=Depends(admin_auth.require_admin)):
     async with session_scope() as db:
         return ok(await plan_admin.plans_view(db))
+
+
+@router.get('/plans/editor')
+async def plans_editor(_admin=Depends(admin_auth.require_admin)):
+    export = await read_capability_export()
+    async with session_scope() as db:
+        return ok(await plan_admin.editor_state(db, export))
+
+
+@router.post('/plans/preview-publish')
+async def preview_publish_plans(body: VisualPublishPreview, _admin=Depends(admin_auth.require_admin_write)):
+    export = await read_capability_export()
+    async with session_scope() as db:
+        return ok(await plan_admin.preview_visual_publish(db, body, export))
+
+
+@router.post('/plans/publish-visual')
+async def publish_visual_plans(body: VisualPublishPlans, principal=Depends(admin_auth.require_admin_write)):
+    export = await read_capability_export()
+    async with session_scope() as db:
+        return ok(await plan_admin.publish_visual(db, body, principal, export))
+
+
+@router.get('/billing/catalog')
+async def billing_catalog(_admin=Depends(admin_auth.require_admin)):
+    async with session_scope() as db:
+        return ok(await billing_service.get_admin_catalog(db))
+
+
+@router.put('/billing/catalog')
+async def update_billing_catalog(body: AdminBillingCatalogUpdate, principal=Depends(admin_auth.require_admin_write)):
+    async with session_scope() as db:
+        return ok(await billing_service.update_admin_catalog(db, body, principal))
+
+
+@router.get('/billing/orders')
+async def billing_orders(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: str = Query('', max_length=255),
+    payment_status: str | None = Query(None, max_length=16),
+    fulfillment_status: str | None = Query(None, max_length=16),
+    _admin=Depends(admin_auth.require_admin),
+):
+    async with session_scope() as db:
+        return ok(await billing_service.list_admin_orders(
+            db, page=page, page_size=page_size, search=search.strip(),
+            payment_status=payment_status or None, fulfillment_status=fulfillment_status or None,
+        ))
 
 
 @router.post('/plans/publish')

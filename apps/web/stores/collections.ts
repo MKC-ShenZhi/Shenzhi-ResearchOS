@@ -4,10 +4,16 @@ import { create } from "zustand";
 import { apiJson, ApiError, expectedUserHeaders } from "@/clients/backend/http";
 import { invalidateKnowledgeOverviewCache } from "@/features/knowledge/lib/overview-cache";
 
-export interface CollectionFolder {
+export interface CollectionFolderAppearance {
+  icon_key?: string | null;
+  color_key?: string | null;
+}
+
+export interface CollectionFolder extends CollectionFolderAppearance {
   id: number;
   name: string;
   is_default: boolean;
+  system_key: "want_to_read" | "reading" | "read" | null;
   paper_count: number;
 }
 
@@ -18,8 +24,8 @@ interface CollectionState {
   loading: boolean;
   syncIdentity: (userId: string | null) => void;
   loadFolders: () => Promise<void>;
-  createFolder: (name: string) => Promise<CollectionFolder>;
-  renameFolder: (folderId: number, name: string) => Promise<CollectionFolder>;
+  createFolder: (name: string, appearance?: CollectionFolderAppearance) => Promise<CollectionFolder>;
+  renameFolder: (folderId: number, name: string, appearance?: CollectionFolderAppearance) => Promise<CollectionFolder>;
   deleteFolder: (folderId: number) => Promise<void>;
   updatePaperFolders: (paperId: string, folderIds: number[]) => Promise<void>;
 }
@@ -29,9 +35,9 @@ interface CollectionState {
  * 使用负数 id，保证未登录时不会命中任何真实文件夹。
  */
 const UNAUTHENTICATED_FOLDERS: CollectionFolder[] = [
-  { id: -1, name: "想读", is_default: true, paper_count: 0 },
-  { id: -2, name: "在读", is_default: true, paper_count: 0 },
-  { id: -3, name: "已读", is_default: true, paper_count: 0 },
+  { id: -1, name: "想读", is_default: true, system_key: "want_to_read", paper_count: 0 },
+  { id: -2, name: "在读", is_default: true, system_key: "reading", paper_count: 0 },
+  { id: -3, name: "已读", is_default: true, system_key: "read", paper_count: 0 },
 ];
 
 export const useCollections = create<CollectionState>((set, get) => ({
@@ -67,24 +73,24 @@ export const useCollections = create<CollectionState>((set, get) => ({
       if (get().generation === generation) set({ loading: false });
     }
   },
-  createFolder: async (name) => {
+  createFolder: async (name, appearance) => {
     const { generation, identityKey } = get();
     const folder = await apiJson<CollectionFolder>("/collections/folders", {
       method: "POST",
       headers: expectedUserHeaders(identityKey ?? ""),
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, ...appearance }),
     });
     if (get().generation !== generation) return folder;
     set((state) => ({ folders: [...state.folders, folder] }));
     invalidateKnowledgeOverviewCache();
     return folder;
   },
-  renameFolder: async (folderId, name) => {
+  renameFolder: async (folderId, name, appearance) => {
     const { generation, identityKey } = get();
     const folder = await apiJson<CollectionFolder>(`/collections/folders/${folderId}`, {
       method: "PATCH",
       headers: expectedUserHeaders(identityKey ?? ""),
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, ...appearance }),
     });
     if (get().generation !== generation) return folder;
     set((state) => ({ folders: state.folders.map((item) => item.id === folderId ? folder : item) }));

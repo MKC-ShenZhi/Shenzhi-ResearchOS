@@ -14,7 +14,7 @@ function elements(node: unknown): Element[] {
 }
 
 function setup(pendingOrder?: Record<string, unknown>, busy = false, upgrade = false, quoteData?: Record<string, unknown>) {
-  let options: { mutationFn: () => Promise<unknown>; onSuccess: (order: unknown) => void; onError: () => void };
+  let options: { mutationFn: (order?: Record<string, unknown>) => Promise<unknown>; onSuccess: (order: unknown) => void; onError: () => void };
   let effect: () => () => void;
   const calls: unknown[][] = [];
   let closeCount = 0;
@@ -27,22 +27,24 @@ function setup(pendingOrder?: Record<string, unknown>, busy = false, upgrade = f
   const document = { body: { style: { overflow: "auto" } }, activeElement: new FocusTarget() };
   const dialog = { showModal() { modalOpened++; }, close() { modalClosed++; } };
   const exports: Record<string, unknown> = {};
-  const mutation = { isPending: busy, data: undefined, error: null, mutate() { calls.push(["mutate"]); }, reset() { calls.push(["reset"]); } };
+  const mutation = { isPending: busy, data: undefined, error: null, mutate(order?: unknown) { calls.push(["mutate", order]); }, reset() { calls.push(["reset"]); } };
   const deps: Record<string, unknown> = {
-    react: { useEffect: (callback: typeof effect) => { effect = callback; }, useId: () => "checkout-title", useRef: () => ({ current: dialog }) },
+    react: { useState: (initial: unknown) => [initial, () => {}], useEffect: (callback: typeof effect) => { effect = callback; }, useId: () => "checkout-title", useRef: () => ({ current: dialog }) },
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@tanstack/react-query": {
       useMutation: (input: typeof options) => { options = input; return mutation; },
       useQuery: (input: { enabled: boolean }) => {
-        quoteEnabled = input.enabled;
-        return { data: quoteData, isFetching: false, isPending: !quoteData, error: null,
+        if (!("queryKey" in input) || (input as { queryKey: string[] }).queryKey[0] === "billing-quote") quoteEnabled = input.enabled;
+        return { data: "queryKey" in input && (input as { queryKey: string[] }).queryKey[0] === "checkout-payment" ? undefined : quoteData, isFetching: false, isPending: !quoteData, error: null,
           refetch: () => { calls.push(["quote-refetch"]); } };
       },
     },
     "lucide-react": {},
+    "./payment-code": { PaymentCode: "payment-code" },
     "./billing-state": { billingMessage: (code: string) => code },
     "@/clients/backend/billing": { billing: {
       create: async (...args: unknown[]) => { calls.push(["create", ...args]); return {}; },
+      order: async (...args: unknown[]) => { calls.push(["local-order", ...args]); return {}; },
       action: async (...args: unknown[]) => { calls.push(["action", ...args]); return {}; },
     } },
     "@/components/ui/button": { Button: "button" },
@@ -54,18 +56,18 @@ function setup(pendingOrder?: Record<string, unknown>, busy = false, upgrade = f
   });
   const render = exports.CheckoutDialog as (props: unknown) => unknown;
   const tree = elements(render({ plan: { plan_id: upgrade ? "research" : "pro", name: upgrade ? "Research 研究版" : "Pro 专业版", amount: upgrade ? 4990 : 1990, currency: "CNY", daily_tokens: 1000000, duration_months: 1, test_price: true },
-    pendingOrder, upgrade, paymentMode: "live", userId: "user-a", locale: "zh-CN", onClose: () => closeCount++, onUpdated: () => updates++, onViewOrders: () => calls.push(["view-orders"]),
+    pendingOrder: pendingOrder ? { payment: {}, ...pendingOrder } : undefined, now: Date.now(), upgrade, paymentMode: "live", userId: "user-a", locale: "zh-CN", onClose: () => closeCount++, onUpdated: () => updates++, onViewOrders: () => calls.push(["view-orders"]),
   }));
   return { tree, calls, mutation, document, dialog, quoteEnabled, options: () => options!, effect: () => effect!(), counts: () => ({ closeCount, updates, restored, modalOpened, modalClosed }) };
 }
 
-test("opening checkout is read-only; confirmation creates only an Alipay order", async () => {
+test("opening checkout is read-only; both channels are selectable and Alipay is the default", async () => {
   const h = setup();
   assert.deepEqual(h.calls, []);
   assert.equal(h.quoteEnabled, false);
   const radios = h.tree.filter((node) => node.type === "input");
   assert.equal(radios[0].props.checked, true);
-  assert.equal(radios[1].props.disabled, true);
+  assert.equal(radios[1].props.disabled, false);
   await h.options().mutationFn();
   assert.deepEqual(h.calls, [["create", "user-a", "pro", "alipay"]]);
 });
@@ -99,14 +101,26 @@ test("pending orders reuse their ID; only pending live Alipay results navigate",
   assert.equal(h.counts().updates, 4);
 });
 
-test("legacy WeChat orders show their actual channel and recover from order history", () => {
+test("existing WeChat orders preserve their channel and reuse their payment entry", async () => {
   const h = setup({ order_id: "legacy", channel: "wechat", amount: 2, currency: "CNY" });
   const radios = h.tree.filter((node) => node.type === "input");
   assert.equal(radios[0].props.checked, false);
   assert.equal(radios[1].props.checked, true);
-  const view = h.tree.find((node) => node.type === "button" && node.props.children === "查看订单")!;
-  (view.props.onClick as () => void)();
-  assert.deepEqual(h.calls, [["view-orders"]]);
+  assert.ok(radios.every((node) => node.props.disabled));
+  await h.options().mutationFn();
+  assert.deepEqual(h.calls, [["action", "user-a", "legacy", "payment"]]);
+});
+
+test("both channels restore QR codes in the modal without browser payment confirmation", () => {
+  for (const channel of ["alipay", "wechat"]) {
+    const h = setup({ order_id: "existing", channel, amount: 123, currency: "CNY", payment_status: "pending", payment: { code_url: "test://qr", expires_at: "2099-01-01T00:00:00Z" } });
+    const qr = h.tree.find((node) => node.type === "payment-code")!;
+    assert.equal(qr.props.value, "test://qr");
+    assert.ok(String(qr.props.label).includes(channel === "alipay" ? "支付宝" : "微信"));
+    const frame = h.tree.find((node) => String(node.props.className).includes(channel === "alipay" ? "border-sky-200" : "border-emerald-200"));
+    assert.ok(frame, "QR frame identifies the selected payment channel");
+    assert.deepEqual(h.calls, []);
+  }
 });
 
 test("native modal locks scroll and restores focus after Escape cancellation", () => {
@@ -150,4 +164,22 @@ test("Tab and Shift+Tab wrap within the modal controls", () => {
   assert.equal(firstFocused, 1);
   assert.equal(lastFocused, 1);
   assert.equal(prevented, 2);
+});
+
+
+test("expired or undated QR entries recover the existing order instead of creating a new order", async () => {
+  for (const channel of ["alipay", "wechat"]) {
+    for (const expires_at of [undefined, "2000-01-01T00:00:00Z"]) {
+      const order = { order_id: "existing", channel, amount: 123, currency: "CNY", payment_status: "pending",
+        payment: { code_url: "test://old", expires_at } };
+      const h = setup(order);
+      assert.ok(!h.tree.some((node) => node.type === "payment-code"));
+      const recover = h.tree.find((node) => node.type === "button" && node.props.children === "重新获取支付二维码")!;
+      assert.ok(recover);
+      (recover.props.onClick as () => void)();
+      assert.equal((h.calls[0][1] as { order_id: string }).order_id, order.order_id);
+      await h.options().mutationFn(order);
+      assert.deepEqual(h.calls[1], ["action", "user-a", "existing", "payment"]);
+    }
+  }
 });

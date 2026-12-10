@@ -83,7 +83,6 @@ test("normalization reads the current URL and cannot overwrite a newer conferenc
 
 test("missing or invalid years replace the current entry and reset pagination", () => {
   for (const initial of [
-    "/knowledge/search",
     "/knowledge/search?mode=conference&page=4",
     "/knowledge/search?mode=conference&conference=AAAI&page=4",
     "/knowledge/search?mode=conference&conference=AAAI&year=1999&page=4",
@@ -164,4 +163,13 @@ test("browser back and forward retain selections and new actions replace the for
   assert.equal(navigation.href, browse("ICML", 2024));
   navigation.back();
   assert.equal(navigation.href, browse("ICML", 2025));
+});
+
+
+test("default classification page is not normalized into conference browse", () => {
+  const navigation = memoryBrowser("/knowledge/search");
+  normalizeConferenceBrowse(ITEMS, navigation.browser);
+  updateConferenceBrowse(ITEMS, { conference: "AAAI" }, navigation.browser);
+  assert.equal(navigation.href, "/knowledge/search");
+  assert.deepEqual(navigation.writes, []);
 });

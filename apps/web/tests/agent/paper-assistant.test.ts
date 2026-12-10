@@ -11,7 +11,7 @@ import {
   pendingPaperAgentRetry,
   type PendingPaperAgentRun,
   type PaperAgentState,
-} from "../../features/papers/[id]/paper-agent";
+} from "../../features/knowledge/paper/paper-agent";
 
 const paper = { id: "paper:current-123", title: "Current Paper" };
 
@@ -35,8 +35,8 @@ function result(overrides: Partial<AgentRunResult> = {}): AgentRunResult {
 }
 
 test("Paper Assistant uses the Agent client instead of the legacy Chat session", () => {
-  const component = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
-  const hook = readFileSync("features/papers/[id]/use-paper-agent.ts", "utf8");
+  const component = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
+  const hook = readFileSync("features/knowledge/paper/use-paper-agent.ts", "utf8");
 
   assert.match(component, /usePaperAgent\(paper\)/);
   assert.doesNotMatch(component, /useChatSession|attachments:\s*\[\{\s*kind:\s*["']paper/);
@@ -167,8 +167,8 @@ test("switching papers clears the previous paper conversation and binding", () =
 });
 
 test("paper assistant errors show the requestId kept on the client ApiError", () => {
-  const bubble = readFileSync("features/papers/[id]/components/error-bubble.tsx", "utf8");
-  const assistant = readFileSync("features/papers/[id]/components/paper-assistant-panel.tsx", "utf8");
+  const bubble = readFileSync("features/knowledge/paper/components/error-bubble.tsx", "utf8");
+  const assistant = readFileSync("features/knowledge/paper/components/paper-assistant-panel.tsx", "utf8");
   const http = readFileSync("clients/backend/http.ts", "utf8");
   assert.match(bubble, /requestId\?: string/);
   assert.match(bubble, /请求 ID：/);

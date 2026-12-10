@@ -456,9 +456,10 @@ class RecommendationService:
             liked = set(await session.scalars(select(PaperLikeRow.paper_id).where(
                 PaperLikeRow.user_id == user_id, PaperLikeRow.paper_id.in_(paper_ids),
             )))
-            collected = set(await session.scalars(select(CollectionItemRow.paper_id).join(
+            collected = set(await session.scalars(select(CollectionItemRow.source_id).join(
                 CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id,
-            ).where(CollectionFolderRow.user_id == user_id, CollectionItemRow.paper_id.in_(paper_ids))))
+            ).where(CollectionFolderRow.user_id == user_id, CollectionItemRow.source_type == 'platform',
+                    CollectionFolderRow.system_key.is_(None), CollectionItemRow.source_id.in_(paper_ids))))
             latest = await session.scalar(select(func.max(StatsSnapshotRunRow.snapshot_date)).where(
                 StatsSnapshotRunRow.status == 'completed',
             ))

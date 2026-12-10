@@ -849,6 +849,11 @@ html[data-theme="custom"] {
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* Keep library headings aligned across routes and result states. */
+  html:has([data-knowledge-library]) {
+    scrollbar-gutter: stable;
+  }
+
   html:not(.dark):not([data-theme="apple-dark"]):not([data-theme="apple-air-blue"]):not([data-theme="apple-air-violet"]):not([data-theme="spectrum-emerald"]):not([data-theme="spectrum-cobalt"]):not([data-theme="spectrum-rose"]) {
     color-scheme: light;
   }

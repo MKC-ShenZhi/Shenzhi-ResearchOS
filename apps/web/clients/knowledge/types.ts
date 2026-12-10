@@ -42,6 +42,9 @@ export interface KnowledgeSubjectSearchResponse {
 
 /** ShenZhi 产品契约；不暴露科研组原始会议字段。 */
 export interface KnowledgeConference {
+  topic?: string | null;
+  description?: string | null;
+  ccf?: string | null;
   name: string;
   paperCount: number;
   years: number[];
@@ -221,6 +224,7 @@ export interface KnowledgePaperInstitution {
 }
 
 export interface KnowledgePaperDetail {
+  codeUrl?: string | null;
   id: string;
   title: string;
   abstract: string | null;
@@ -256,19 +260,6 @@ export interface ReadingHistoryItem extends KnowledgePaperDetail {
 
 export interface ReadingHistoryResponse {
   items: ReadingHistoryItem[];
-  total: number;
-  page: number;
-  page_size: number;
-}
-
-export interface CollectionPaperItem extends KnowledgePaperDetail {
-  paper_id: string;
-  added_at: string;
-  is_available: boolean;
-}
-
-export interface CollectionPaperListResponse {
-  items: CollectionPaperItem[];
   total: number;
   page: number;
   page_size: number;

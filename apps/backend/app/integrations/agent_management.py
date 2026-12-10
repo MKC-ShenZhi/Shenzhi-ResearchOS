@@ -52,3 +52,8 @@ async def read(path, response_type, query):
         return Result[response_type].model_validate_json(body).data
     except (httpx.HTTPError, TimeoutError, ValidationError, ValueError, TypeError, AttributeError):
         raise BusinessError(10002, 'Agent 管理服务不可用或响应无效', 503) from None
+
+
+async def read_capability_export() -> dict:
+    """Fetch full capability export payload from Agent internal management API."""
+    return await read('/capability-export', dict, {})

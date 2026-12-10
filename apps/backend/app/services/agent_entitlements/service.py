@@ -178,8 +178,8 @@ class Entitlements:
             reserved = 0 if policy.reservation_mode == 'per_call' else rule.reservation_units
             used, held = counter.used, counter.held
             if rule.quota_pool:
-                from .admin import daily_balance
-                used, held = await daily_balance(db, owner_id, window)
+                from .admin import pool_balance
+                used, held = await pool_balance(db, owner_id, rule.rule_id, window)
             require(used + held + reserved <= counter.limit_units, 'QUOTA_EXHAUSTED', 403)
             allocation = Allocation(schema_version=1, allocation_id=uid(), rule_id=rule.rule_id, metric=rule.metric,
                                     unit=rule.unit, scope='owner_window' if rule.capability_id is None else 'capability_window',
@@ -368,8 +368,8 @@ class Entitlements:
             units = requested_a.upper_bound_units
             balance_used, balance_held = counter.used, counter.held
             if rule.quota_pool:
-                from .admin import daily_balance
-                balance_used, balance_held = await daily_balance(db, owner.owner_id, a.window_ref)
+                from .admin import pool_balance
+                balance_used, balance_held = await pool_balance(db, owner.owner_id, rule.rule_id, a.window_ref)
             available = (counter.limit_units - balance_used - balance_held
                          if policy.reservation_mode == 'per_call' else allocation.task_held)
             if dynamic and a.unit == 'token':

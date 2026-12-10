@@ -55,6 +55,15 @@ class ProductMappingTests(unittest.TestCase):
         self.assertIsNone(mapped.affiliations[0].position)
         self.assertIsNone(mapped.bio_en)
 
+    def test_affiliation_logo_path_is_proxied_and_invalid_path_is_ignored(self):
+        mapped = map_scholar_profile({**PROFILE, 'affiliations': [
+            {'institution': 'Example University', 'path': '/images/institutions/example.png'},
+            {'institution': 'Other University', 'logo_path': 'http://invalid.example/logo.png'},
+        ]})
+        self.assertEqual(mapped.affiliations[0].path,
+                         '/api/v1/knowledge/scholar-avatar?path=%2Fimages%2Finstitutions%2Fexample.png')
+        self.assertIsNone(mapped.affiliations[1].path)
+
     def test_invalid_counts_ids_nested_fields_and_duplicates_are_classified(self):
         for changes in (
             {'scholar_id': ''}, {'metrics': {'paper_count': -1}},

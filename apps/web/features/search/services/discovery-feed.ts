@@ -14,7 +14,7 @@ import {
   formatPaperYear,
   pickPaperTagLabels,
   pickPaperTopics,
-} from "../../knowledge/papers/paper-card-model";
+} from "../../knowledge/paper/paper-card-model";
 import { fetchRecommendationPapers } from "../../../clients/backend/recommendations";
 
 export const DISCOVERY_PAGE_SIZE = 12;

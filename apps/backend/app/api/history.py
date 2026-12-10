@@ -29,16 +29,16 @@ async def mark_paper_read(body: PaperViewRequest, identity: RequestIdentity = De
 
 @router.post('/api/v1/papers/view')
 async def record_paper_view(body: PaperViewRequest, identity: RequestIdentity = Depends(require_user)):
-    await service.record(identity.subject_id, body.paper_id)
-    return ok({'success': True, 'user_id': identity.subject_id})
+    reading_status = await service.record(identity.subject_id, body.paper_id)
+    return ok({'success': True, 'user_id': identity.subject_id, 'reading_status': reading_status})
 
 
 @router.post('/api/v1/papers/{paper_id}/view')
 async def record_view(paper_id: str, identity: RequestIdentity = Depends(require_user)):
     if not paper_id.strip():
         return ok({'success': False, 'user_id': identity.subject_id})
-    await service.record(identity.subject_id, paper_id)
-    return ok({'success': True, 'user_id': identity.subject_id})
+    reading_status = await service.record(identity.subject_id, paper_id)
+    return ok({'success': True, 'user_id': identity.subject_id, 'reading_status': reading_status})
 
 
 @router.get('/api/v1/history')

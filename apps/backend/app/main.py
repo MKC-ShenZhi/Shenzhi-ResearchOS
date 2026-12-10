@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 import httpx
 from fastapi.exceptions import RequestValidationError
-from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, maintenance, paper_annotations, paper_audio_guide, paper_resource, paper_translation, private_papers, profile, recommendations, settings, stats
+from app.api import account_deletion, agent, behavior, collections, conferences, discovery, history, identity, interactions, knowledge, library, maintenance, paper_annotations, paper_audio_guide, paper_resource, paper_translation, private_papers, profile, recommendations, settings, stats
 from app.core.config import paper_translation_config
 from app.core.logging import configure_logging, http_logging_middleware, log_exception, request_duration_ms
 from app.core.errors import BusinessError, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE
@@ -17,6 +17,7 @@ from app.api.agent_control import router as agent_control_router
 from app.api.admin_console import router as admin_console_router
 from app.api.agent_management import router as agent_management_router
 from app.api.billing import router as billing_router
+from app.api.entitlements import router as entitlements_router
 from app.api.payment_webhooks import router as payment_webhooks_router
 from app.services.agent_entitlements.service import EntitlementError
 from app.services.agent_sessions.repository import agent_session_repository
@@ -63,6 +64,7 @@ app.include_router(agent_control_router)
 app.include_router(admin_console_router)
 app.include_router(agent_management_router)
 app.include_router(billing_router)
+app.include_router(entitlements_router)
 app.include_router(payment_webhooks_router)
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -79,6 +81,7 @@ for router in (
     paper_audio_guide.router,
     paper_translation.router,
     collections.router,
+    library.router,
     interactions.router,
     history.router,
     identity.router,

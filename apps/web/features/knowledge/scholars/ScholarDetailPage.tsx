@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, UserRound } from "lucide-react";
+import { ArrowLeft, Award, BriefcaseBusiness, ChartNoAxesCombined, GraduationCap, UserRound } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { normalizeInternalReturnTo } from "@/lib/navigation/internal-return-to";
 import { knowledgeQueryRetry } from "../retry";
@@ -13,15 +13,16 @@ import { scholarName } from "./presentation";
 import { ScholarBiography } from "./components/scholar-biography";
 import { AnnualCitations } from "./components/annual-citations";
 import { ScholarEmployment } from "./components/scholar-employment";
+import { ScholarActions } from "./components/scholar-actions";
+import { ScholarAffiliations } from "./components/scholar-affiliations";
+import { ScholarProfileTopics } from "./components/scholar-profile-topics";
 import { ScholarPublications } from "./components/scholar-publications";
 import {
-  Affiliations,
   DemoBadge,
   ScholarAvatar,
   ScholarError,
   ScholarLoading,
   ScholarMetrics,
-  ScholarTopics,
 } from "./components/profile-parts";
 
 export function ScholarDetailPage({
@@ -90,16 +91,21 @@ export function ScholarDetailPage({
         {backLink}
         {provider.isDemo ? <DemoBadge /> : null}
       </div>
-      {isPending ? (
-        <div className="mt-8"><ScholarLoading /></div>
-      ) : isError ? (
-        <div className="mt-8"><ScholarError onRetry={() => void refetch()} /></div>
-      ) : scholar ? (
-        <ScholarProfileSections scholar={scholar} />
-      ) : null}
-      {/* Keep publications mounted while profile loading/error state changes. */}
-      <div className="pt-8">
-        <ScholarPublications key={scholarId} scholarId={scholarId} />
+      <div className="mt-8 grid min-w-0 items-start gap-5 @min-[1040px]:grid-cols-[minmax(0,7fr)_minmax(20rem,3fr)] @min-[1040px]:gap-x-6">
+        <div className="min-w-0 space-y-5" aria-label="学者基本资料">
+          {isPending ? (
+            <ScholarLoading />
+          ) : isError ? (
+            <ScholarError onRetry={() => void refetch()} />
+          ) : scholar ? (
+            <ScholarProfileSections scholar={scholar} />
+          ) : null}
+        </div>
+        {scholar ? <div className="min-w-0 @min-[1040px]:col-start-2 @min-[1040px]:row-span-2 @min-[1040px]:row-start-1"><ScholarSidebar scholar={scholar} /></div> : null}
+        {/* Keep publications mounted while profile loading/error state changes. */}
+        <div className="min-w-0 rounded-2xl border border-line bg-card p-5 sm:p-6 @min-[1040px]:col-start-1">
+          <ScholarPublications key={scholarId} scholarId={scholarId} />
+        </div>
       </div>
       {scholar ? <footer className="mt-8 border-t border-line pt-5 text-xs leading-6 text-muted">
         <p>{provider.isDemo ? "人物、机构与学术统计均为虚构演示内容，未经知识底座验证。" : "学者资料来自知识底座。机构关系不代表当前任职；未提供的履历和指标不作推断。"}</p>
@@ -123,9 +129,28 @@ export function ScholarDetailPage({
 function ScholarProfileSections({ scholar }: { scholar: ScholarProfile }) {
   return (
     <>
-      <header className="mt-8 flex items-start gap-5 sm:gap-7">
-        <ScholarAvatar scholar={scholar} large />
-        <div className="min-w-0 flex-1">
+      <header className="grid min-w-0 gap-6 rounded-2xl border border-primary/10 bg-card p-5 sm:grid-cols-[10.5rem_minmax(0,1fr)] sm:gap-x-7 sm:p-7">
+        <div className="flex min-w-0 flex-col items-start sm:pt-1">
+          <ScholarAvatar scholar={scholar} large />
+          {scholar.external_ids?.orcid ? (
+            <a
+              href={`https://orcid.org/${scholar.external_ids.orcid}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-4 inline-flex max-w-full flex-wrap items-center gap-2 text-sm text-muted hover:text-primary"
+            >
+              <Image src="/images/orcid-id.gif" alt="" width={16} height={16} unoptimized />
+              ORCID
+            </a>
+          ) : (
+            <p className="mt-4 inline-flex items-center gap-2 text-sm text-muted">
+              <Image src="/images/orcid-id.gif" alt="" width={16} height={16} unoptimized />
+              ORCID：暂无数据
+            </p>
+          )}
+          <div className="mt-4 w-full"><ScholarActions scholarId={scholar.scholar_id} /></div>
+        </div>
+        <div className="min-w-0">
           <h1 className="break-words text-3xl font-semibold leading-tight tracking-tight text-ink sm:text-[40px]">
             {scholarName(scholar)}
           </h1>
@@ -134,42 +159,56 @@ function ScholarProfileSections({ scholar }: { scholar: ScholarProfile }) {
               {scholar.name_en}
             </p>
           ) : null}
-          {scholar.affiliations?.length ? (
-            <div className="mt-4">
-              <p className="mb-1 text-xs text-muted">关联机构</p>
-              <Affiliations scholar={scholar} />
+          <ScholarAffiliations affiliations={scholar.affiliations} />
+          {scholar.topics?.length ? (
+            <div className="mt-5 min-w-0">
+              <ScholarProfileTopics topics={scholar.topics} />
             </div>
           ) : null}
-          {scholar.external_ids?.orcid ? (
-            <a
-              href={`https://orcid.org/${scholar.external_ids.orcid}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-3 inline-flex max-w-full flex-wrap items-center gap-2 text-sm text-muted hover:text-primary"
-            >
-              <Image src="/images/orcid-id.gif" alt="" width={16} height={16} unoptimized />
-              ORCID
-            </a>
-          ) : null}
-          {scholar.topics?.length ? <ScholarTopics topics={scholar.topics} /> : null}
         </div>
       </header>
-      <div className="mt-8 grid items-start gap-x-10 gap-y-6 border-t border-line pt-8 @min-[800px]:grid-cols-[minmax(0,1fr)_17rem] @min-[800px]:grid-rows-[auto_1fr] @min-[1100px]:grid-cols-[minmax(0,1fr)_19rem]">
-        <div className="min-w-0 border-b border-line pb-6">
+      <div className="min-w-0 space-y-5">
+        <div className="min-w-0 rounded-2xl border border-line bg-card p-5 sm:p-6">
           <ScholarBiography key={scholar.scholar_id} scholar={scholar} />
         </div>
-        <aside className="min-w-0 rounded-xl border border-line bg-card p-4 sm:max-w-sm @min-[800px]:col-start-2 @min-[800px]:row-span-2 @min-[800px]:row-start-1 @min-[800px]:max-w-none" aria-label="学术统计">
-          <ScholarMetrics scholar={scholar} sidebar />
-          <div className="mt-4 border-t border-line pt-4">
-            <AnnualCitations data={scholar.annual_citations} />
-          </div>
-        </aside>
         {scholar.employment?.length ? (
-          <div className="min-w-0 @min-[800px]:col-start-1">
+          <div className="min-w-0 rounded-2xl border border-line bg-card px-5 sm:px-6">
             <ScholarEmployment key={`employment-${scholar.scholar_id}`} entries={scholar.employment} />
           </div>
         ) : null}
       </div>
     </>
+  );
+}
+
+function ScholarSidebar({ scholar }: { scholar: ScholarProfile }) {
+  const pendingSections = [
+    { title: "学术身份", description: "学术身份资料待补充", icon: GraduationCap },
+    { title: "国家人才项目", description: "国家人才项目资料待补充", icon: BriefcaseBusiness },
+    { title: "学术奖项", description: "学术奖项资料待补充", icon: Award },
+  ];
+
+  return (
+    <aside className="min-w-0 space-y-4" aria-label="学者荣誉与学术统计">
+      {pendingSections.map(({ title, description, icon: Icon }) => (
+        <section key={title} className="rounded-2xl border border-line bg-card p-5 sm:p-6">
+          <h2 className="flex items-center gap-2.5 text-lg font-semibold text-ink">
+            <Icon aria-hidden="true" className="size-5 shrink-0 text-primary" />
+            {title}
+          </h2>
+          <p className="mt-4 rounded-lg bg-surface px-3.5 py-3 text-sm text-muted">{description}</p>
+        </section>
+      ))}
+      <section className="rounded-2xl border border-line bg-card p-5 sm:p-6" aria-labelledby="scholar-metrics-title">
+        <h2 id="scholar-metrics-title" className="mb-5 flex items-center gap-2.5 text-lg font-semibold text-ink">
+          <ChartNoAxesCombined aria-hidden="true" className="size-5 shrink-0 text-primary" />
+          学术统计
+        </h2>
+        <ScholarMetrics scholar={scholar} sidebar />
+      </section>
+      <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
+        <AnnualCitations data={scholar.annual_citations} />
+      </div>
+    </aside>
   );
 }

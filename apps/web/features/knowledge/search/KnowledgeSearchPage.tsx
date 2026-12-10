@@ -13,8 +13,7 @@ import type { KnowledgeSearchParams } from "@/clients/knowledge";
 import { KnowledgeFilterPanel } from "./components/filter-panel";
 import { KnowledgeResultsSection } from "./components/results-section";
 import { KnowledgeSearchHero } from "./components/search-hero";
-import { ConferenceBrowser } from "./conferences/conference-browser";
-import { LibraryModeNav } from "./conferences/library-mode-nav";
+import { PaperClassificationBrowser } from "./PaperClassificationBrowser";
 import { readPaperBrowseState } from "./conferences/conference-state";
 import { discardSearchScroll } from "./use-search-scroll-restoration";
 import {
@@ -148,15 +147,13 @@ function KeywordSearchContent() {
   };
 
   return (
-      <div className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div data-knowledge-library className="mx-auto max-w-[1120px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <KnowledgeSearchHero
           initialQuery={query}
           onQueryChange={setQuery}
           onSearch={submitSearch}
           disabled={!draft.ready}
         />
-
-        <LibraryModeNav mode="keyword" />
 
         <button type="button" aria-expanded={filtersOpen} aria-controls="paper-search-filters" onClick={() => setFiltersOpen((open) => !open)} className="mt-4 flex min-h-10 items-center gap-2 rounded-xl border border-line bg-card px-4 text-sm text-ink lg:hidden">
           <SlidersHorizontal className="size-4" />{filtersOpen ? "收起筛选" : "展开筛选"}
@@ -210,5 +207,5 @@ function KnowledgeSearchContent() {
   useEffect(() => {
     if (mode === "conference") void cancelObsoleteKnowledgeSearches(queryClient, null);
   }, [mode, queryClient]);
-  return mode === "keyword" ? <KeywordSearchContent /> : <ConferenceBrowser />;
+  return mode === "keyword" ? <KeywordSearchContent /> : <PaperClassificationBrowser />;
 }

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Quote } from "lucide-react";
 import { useCurrentInternalPath } from "@/hooks/use-current-internal-path";
 import { paperHref } from "@/lib/navigation/paper";
-import { PaperReadBadgeForPaper } from "@/features/knowledge/papers/components/paper-read-badge";
+import { PaperReadBadgeForPaper } from "@/features/knowledge/paper/components/paper-read-badge";
 import type { GraphNode } from "@/types";
 
 /** 右栏 —— 选中节点论文的摘要卡(默认 origin) */
