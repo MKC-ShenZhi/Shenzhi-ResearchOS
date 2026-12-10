@@ -26,9 +26,25 @@ export function pickPaperTopics(topics?: PaperTopic[]): PaperTopic[] {
   return [...visible.values()];
 }
 
+/** Use searchable metadata as visible card labels when no linked topics are available. */
+export function pickPaperTagLabels(...groups: Array<string[] | undefined>): string[] {
+  const visible = new Map<string, string>();
+  for (const group of groups) {
+    for (const raw of Array.isArray(group) ? group : []) {
+      if (typeof raw !== "string") continue;
+      const label = raw.trim().replace(/\s+/g, " ");
+      const key = label.toLocaleLowerCase();
+      if (!label || visible.has(key)) continue;
+      visible.set(key, label);
+      if (visible.size === 5) return [...visible.values()];
+    }
+  }
+  return [...visible.values()];
+}
+
 export function toPaperCardModel(
   paper: Pick<KnowledgePaperHit, "id" | "year" | "venue" | "authors" | "title" | "abstract" | "topics">
-    & Partial<Pick<KnowledgePaperHit, "imageId">>,
+    & Partial<Pick<KnowledgePaperHit, "imageId" | "keywords" | "subjects">>,
 ): PaperCardModel {
   return {
     id: paper.id,
@@ -38,6 +54,7 @@ export function toPaperCardModel(
     title: paper.title,
     abstract: paper.abstract ?? "",
     topics: pickPaperTopics(paper.topics),
+    tags: pickPaperTagLabels(paper.keywords, paper.subjects),
     thumbnailUrl: getPaperThumbnailUrl(paper.imageId),
   };
 }

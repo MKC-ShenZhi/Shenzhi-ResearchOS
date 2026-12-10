@@ -7,9 +7,13 @@ export interface PaperCardModel {
   /** 为空时不展示会议标签。 */
   venue: string | null;
   authors: string;
+  /** Raw author names from the API, used for scholar profile matching. */
+  authorNames?: string[];
   title: string;
   abstract: string;
   topics: PaperTopic[];
+  /** Plain keyword/subject labels used when the API has no structured topic IDs. */
+  tags?: string[];
   /** 由数据适配层提供；为空时由展示组件使用统一 fallback。 */
   thumbnailUrl?: string | null;
 }

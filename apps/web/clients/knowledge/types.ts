@@ -42,6 +42,9 @@ export interface KnowledgeSubjectSearchResponse {
 
 /** ShenZhi 产品契约；不暴露科研组原始会议字段。 */
 export interface KnowledgeConference {
+  topic?: string | null;
+  description?: string | null;
+  ccf?: string | null;
   name: string;
   paperCount: number;
   years: number[];
@@ -127,6 +130,7 @@ export interface KnowledgeScholarSearchParams {
 export interface KnowledgeScholarSummary {
   id: string;
   name: string;
+  avatarUrl?: string | null;
   paperCount: number;
   provenance: unknown;
 }
@@ -200,10 +204,14 @@ export interface KnowledgePaperHit {
 
 /** 论文详情 */
 export interface KnowledgePaperDetail {
+  codeUrl?: string | null;
   id: string;
   title: string;
   abstract: string | null;
   authors: string[];
+  /** Enriched author records returned by the paper-detail API; legacy name-only responses remain supported. */
+  authorProfiles?: KnowledgePaperAuthorProfile[];
+  institutions?: KnowledgePaperInstitution[];
   year: number | null;
   venue: string | null;
 
@@ -219,6 +227,19 @@ export interface KnowledgePaperDetail {
   referenceCount: number | null;
 
   provenance: unknown;
+}
+
+export interface KnowledgePaperAuthorProfile {
+  name: string;
+  scholarId: string | null;
+  avatarPath: string | null;
+}
+
+export interface KnowledgePaperInstitution {
+  id: string;
+  name: string;
+  /** Optional institution image address; absent paths use the generated name mark. */
+  path: string | null;
 }
 
 export interface ReadingHistoryItem extends KnowledgePaperDetail {

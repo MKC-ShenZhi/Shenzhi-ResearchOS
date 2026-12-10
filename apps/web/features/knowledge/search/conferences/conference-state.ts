@@ -35,8 +35,9 @@ function positiveInteger(value: string | null, fallback: number): number {
 }
 
 export function readPaperBrowseState(params: Params) {
+  const requestedMode = params.get("mode");
   return {
-    mode: params.get("mode") === "keyword" || (params.get("mode") !== "conference" && Boolean(params.get("q")?.trim())) ? "keyword" : "conference",
+    mode: requestedMode === "conference" ? "conference" : requestedMode === "keyword" || Boolean(params.get("q")?.trim()) ? "keyword" : "classification",
     conference: params.get("conference")?.trim() ?? "",
     year: positiveInteger(params.get("year"), 0),
     page: Math.min(positiveInteger(params.get("page"), 1), Math.floor(2_147_483_647 / PAPER_BROWSE_PAGE_SIZE) + 1),
