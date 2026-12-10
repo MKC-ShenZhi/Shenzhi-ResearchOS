@@ -13,7 +13,6 @@ import type { KnowledgeSearchParams } from "@/clients/knowledge";
 import { KnowledgeFilterPanel } from "./components/filter-panel";
 import { KnowledgeResultsSection } from "./components/results-section";
 import { KnowledgeSearchHero } from "./components/search-hero";
-import { ConferenceBrowser } from "./conferences/conference-browser";
 import { PaperClassificationBrowser } from "./PaperClassificationBrowser";
 import { readPaperBrowseState } from "./conferences/conference-state";
 import { discardSearchScroll } from "./use-search-scroll-restoration";
@@ -208,5 +207,5 @@ function KnowledgeSearchContent() {
   useEffect(() => {
     if (mode === "conference") void cancelObsoleteKnowledgeSearches(queryClient, null);
   }, [mode, queryClient]);
-  return mode === "keyword" ? <KeywordSearchContent /> : mode === "classification" ? <PaperClassificationBrowser /> : <ConferenceBrowser />;
+  return mode === "keyword" ? <KeywordSearchContent /> : <PaperClassificationBrowser />;
 }
