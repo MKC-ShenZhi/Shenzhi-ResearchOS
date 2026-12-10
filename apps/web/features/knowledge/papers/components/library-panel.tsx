@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/use-refresh-paper-interaction";
-import { Bookmark, BookOpen, CircleCheck, FileText, Folder, History, LoaderCircle, Network, Plus, Star, ThumbsUp } from "lucide-react";
+import { Bookmark, BookOpen, CircleCheck, FileText, Folder, History, LoaderCircle, Network, PanelLeftClose, PanelLeftOpen, Plus, Star, ThumbsUp } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
+import { fetchMyLikes } from "@/clients/backend/interactions";
+import { fetchLibraryItems } from "@/clients/backend/library";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -35,6 +38,7 @@ export function LibraryPanel({
   const { folders: storedFolders, loading, loadFolders, createFolder, renameFolder, deleteFolder } = useCollections();
   const refreshInteractions = useRefreshPaperInteraction();
   const identityKey = useCollections((state) => state.identityKey);
+  const [collapsed, setCollapsed] = useState(false);
   const [dialog, setDialog] = useState<"create" | "rename" | "delete" | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -45,6 +49,32 @@ export function LibraryPanel({
   const readingFolders = folders.filter((folder) => folder.is_default);
   const customFolders = folders.filter((folder) => !folder.is_default);
   const interactionsActive = interactionTab !== null;
+  const countsEnabled = !isPending && Boolean(sessionUserId) && identityKey === sessionUserId;
+  const allParams = { page: 1, page_size: 1 };
+  const collectionParams = { ...allParams, source_type: "platform" as const };
+  const allCount = useQuery({
+    queryKey: ["library-items", sessionUserId, allParams],
+    queryFn: ({ signal }) => fetchLibraryItems(sessionUserId!, allParams, signal),
+    select: (data) => data.total,
+    enabled: countsEnabled, staleTime: 30_000, refetchOnWindowFocus: "always", retry: false,
+  });
+  const collectionCount = useQuery({
+    queryKey: ["library-items", sessionUserId, collectionParams],
+    queryFn: ({ signal }) => fetchLibraryItems(sessionUserId!, collectionParams, signal),
+    select: (data) => data.total,
+    enabled: countsEnabled, staleTime: 30_000, refetchOnWindowFocus: "always", retry: false,
+  });
+  const likeCount = useQuery({
+    queryKey: ["my-likes", sessionUserId, 1, 1],
+    queryFn: () => fetchMyLikes(sessionUserId!, 1, 1),
+    select: (data) => data.total,
+    enabled: countsEnabled, staleTime: 30_000, refetchOnWindowFocus: "always", retry: false,
+  });
+  const counts = {
+    all: countsEnabled && !allCount.isError ? allCount.data : undefined,
+    collections: countsEnabled && !collectionCount.isError ? collectionCount.data : undefined,
+    likes: countsEnabled && !likeCount.isError ? likeCount.data : undefined,
+  };
 
   useEffect(() => {
     if (isPending || identityKey !== sessionUserId) return;
@@ -83,27 +113,32 @@ export function LibraryPanel({
   }
 
   return (
-    <aside className="flex w-full min-h-0 shrink-0 flex-col self-stretch overflow-hidden border-b border-line bg-card p-4 lg:w-60 lg:border-b-0 lg:border-r lg:p-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-bold text-ink">我的文献库</h2>
+    <aside aria-label="我的文献库侧栏" className={cn("flex w-full min-h-0 shrink-0 flex-col self-stretch overflow-hidden border-b border-line bg-card p-3 lg:border-b-0 lg:border-r lg:pb-3 lg:pt-5 transition-[width] duration-200", collapsed ? "lg:w-12 lg:px-2" : "lg:w-52 lg:px-3")}>
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1">
+        <h2 className={cn("text-sm font-bold text-ink", collapsed && "lg:hidden")}>我的文献库</h2>
+        <button type="button" onClick={() => setCollapsed((value) => !value)} aria-expanded={!collapsed} aria-controls="library-navigation" aria-label={collapsed ? "展开文献库侧栏" : "收起文献库侧栏"} title={collapsed ? "展开文献库侧栏" : "收起文献库侧栏"} className="hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-chip hover:text-ink lg:flex">
+          {collapsed ? <PanelLeftOpen className="size-4" strokeWidth={1.8} /> : <PanelLeftClose className="size-4" strokeWidth={1.8} />}
+        </button>
       </div>
 
-      <nav aria-label="文献导航" className="mt-5 max-h-72 min-h-0 space-y-4 overflow-y-auto overflow-x-hidden pr-1 lg:max-h-none lg:flex-1">
+      <nav id="library-navigation" aria-label="文献导航" className={cn("mt-2 max-h-64 min-h-0 space-y-3 overflow-y-auto overflow-x-hidden pr-0.5 lg:max-h-none lg:flex-1", collapsed && "lg:hidden")}>
         <section aria-label="快捷视图">
-          <h3 className="mb-2 px-2 text-xs text-faint">快捷视图</h3>
+          <h3 className="mb-1 px-2 text-[11px] text-faint">快捷视图</h3>
           <div className="space-y-0.5">
-            <button type="button" onClick={onAllClick} aria-pressed={allActive} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", allActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
-              <FileText className="size-4 shrink-0" />全部文献
+            <button type="button" onClick={onAllClick} aria-pressed={allActive} className={cn("flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors", allActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+              <FileText className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate">全部文献</span>
+              <span className={cn("text-xs tabular-nums", allActive ? "text-primary" : "text-faint")}>{counts.all?.toLocaleString() ?? "—"}</span>
             </button>
             {([
               { id: "collections", label: "已收藏", icon: Star },
               { id: "likes", label: "已点赞", icon: ThumbsUp },
             ] as const).map(({ id, label, icon: Icon }) => (
-              <button key={id} type="button" onClick={() => onInteractionsClick(id)} aria-pressed={interactionTab === id} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", interactionTab === id ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
-                <Icon className="size-4 shrink-0" />{label}
+              <button key={id} type="button" onClick={() => onInteractionsClick(id)} aria-pressed={interactionTab === id} className={cn("flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors", interactionTab === id ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+                <Icon className="size-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{label}</span>
+                <span className={cn("text-xs tabular-nums", interactionTab === id ? "text-primary" : "text-faint")}>{counts[id]?.toLocaleString() ?? "—"}</span>
               </button>
             ))}
-            <button type="button" onClick={onHistoryClick} aria-pressed={historyActive} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", historyActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+            <button type="button" onClick={onHistoryClick} aria-pressed={historyActive} className={cn("flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors", historyActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
               <History className="size-4 shrink-0" />浏览历史
             </button>
           </div>
@@ -113,9 +148,9 @@ export function LibraryPanel({
           { label: "阅读状态", items: readingFolders },
           { label: "自定义文件夹", items: customFolders },
         ].map(({ label, items: groupFolders }) => (
-          <section key={label} aria-label={label} className="border-t border-line pt-4">
-            <div className="mb-2 flex items-center justify-between px-2">
-              <h3 className="text-xs text-faint">{label}</h3>
+          <section key={label} aria-label={label} className="border-t border-line pt-2.5">
+            <div className="mb-1 flex items-center justify-between px-2">
+              <h3 className="text-[11px] text-faint">{label}</h3>
               {label === "自定义文件夹" && <button type="button" onClick={openCreate} aria-label="新建文件夹" title="新建文件夹" className="cursor-pointer rounded-md p-1 text-muted transition-colors hover:bg-chip hover:text-primary"><Plus className="size-4" /></button>}
             </div>
             <ul className="space-y-0.5">
@@ -126,7 +161,7 @@ export function LibraryPanel({
                 const Icon = !folder.is_default ? Folder : folder.system_key === "reading" ? BookOpen : folder.system_key === "read" ? CircleCheck : Bookmark;
                 return (
                   <li key={folder.id} className="flex items-center gap-1">
-                    <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-sm transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
+                    <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
                       <Icon className="size-4 shrink-0" />
                       <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
                       <span className={cn("text-xs tabular-nums", active ? "text-primary" : "text-faint")}>{folder.paper_count}</span>
@@ -140,10 +175,10 @@ export function LibraryPanel({
         ))}
       </nav>
 
-      <div className="mt-auto shrink-0 border-t border-line pt-4">
-        <FeatureNavigationLink href="/knowledge/graph" className="flex items-center gap-2.5 rounded-lg bg-panel p-2.5 text-sm text-ink-2 transition-colors hover:bg-primary-soft">
-          <Network className="size-4 text-primary" />
-          关系图谱
+      <div className="mt-auto shrink-0 border-t border-line pt-2.5">
+        <FeatureNavigationLink href="/knowledge/graph" aria-label="关系图谱" title="关系图谱" className={cn("flex items-center gap-2 rounded-lg bg-panel p-2 text-[13px] text-ink-2 transition-colors hover:bg-primary-soft", collapsed && "lg:justify-center")}>
+          <Network className="size-4 shrink-0 text-primary" />
+          <span className={cn(collapsed && "lg:hidden")}>关系图谱</span>
         </FeatureNavigationLink>
       </div>
       {dialog && (

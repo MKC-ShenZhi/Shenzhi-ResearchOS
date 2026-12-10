@@ -75,7 +75,7 @@ function renderLibrary(props: { title?: string; folderId?: number; readingStatus
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "react": { useState: (initial: unknown) => [initial, () => {}], useEffect: () => {}, useRef: () => ({ current: null }) },
     "next/link": { __esModule: true, default: "Link" },
-    "lucide-react": Object.fromEntries(["Bookmark", "BookOpen", "CheckCircle2", "FileText", "LockKeyhole", "MoreHorizontal", "Plus", "Search", "X"].map((name) => [name, name])),
+    "lucide-react": Object.fromEntries(["FileText", "Layers", "LockKeyhole", "MoreHorizontal", "Plus", "Search", "X"].map((name) => [name, name])),
     "@tanstack/react-query": { useQuery: (options: { queryKey: unknown[] }) => { queryOptions = options; return { data: { items, total: 42 }, isFetching: false, isPending: false, isError: false }; } },
     "@/clients/backend/http": { ApiError },
     "@/clients/backend/library": {},

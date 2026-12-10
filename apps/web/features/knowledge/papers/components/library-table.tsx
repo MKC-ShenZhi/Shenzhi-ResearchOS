@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Bookmark, BookOpen, CheckCircle2, FileText, LockKeyhole, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { FileText, Layers, LockKeyhole, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { fetchLibraryItems, updateLibraryFolders, updateLibraryReadingStatus, type LibraryItem, type LibraryQuery, type LibraryReadingStatus } from "@/clients/backend/library";
 import { deletePrivatePaper, privatePaperFileHref, uploadPrivatePaper } from "@/clients/backend/private-papers";
@@ -17,9 +17,9 @@ import { cn } from "@/lib/utils";
 import { useCollections } from "@/stores/collections";
 
 const READING_STATES = {
-  want_to_read: { label: "想读", icon: Bookmark, tone: "bg-chip text-muted" },
-  reading: { label: "在读", icon: BookOpen, tone: "bg-primary-soft text-primary" },
-  read: { label: "已读", icon: CheckCircle2, tone: "bg-success-soft text-success" },
+  want_to_read: { label: "想读", tone: "bg-primary" },
+  reading: { label: "在读", tone: "bg-[#a16207]" },
+  read: { label: "已读", tone: "bg-[#15803d]" },
 };
 const itemKey = (item: LibraryItem) => `${item.source_type}:${item.source_id}`;
 
@@ -167,23 +167,25 @@ export function LibraryTable({ title = "全部文献", folderId, readingStatus, 
           : !data?.items.length ? <p className="py-12 text-center text-sm text-faint">{query || source || status || readingStatus || folderId ? "没有符合条件的文献" : "暂无文献，可收藏平台论文或添加个人 PDF"}</p>
           : <div className="divide-y divide-line">{data.items.map((item) => {
             const state = READING_STATES[item.reading_status];
-            const StatusIcon = state.icon;
             const customFolders = item.folders.filter((folder) => folder.system_key === null);
             const key = itemKey(item), open = menu === key;
             const href = item.source_type === "platform" ? paperHref(item.source_id, { mode: "create", source: "/knowledge/papers" }) : privatePaperFileHref(Number(item.source_id));
-            const titleNode = <span className="line-clamp-2 break-words text-sm font-semibold leading-6 text-ink">{item.title}</span>;
+            const titleNode = <span title={item.title} className="block min-w-0 truncate text-sm font-semibold leading-6 text-ink">{item.title}</span>;
             const sourceIdentity = { source_type: item.source_type, source_id: item.source_id };
-            return <article key={key} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-x-3 gap-y-2 rounded-xl px-2 py-4 transition-colors hover:bg-panel lg:grid-cols-[minmax(0,1fr)_100px_170px_36px] lg:gap-x-4">
-              <div className="flex min-w-0 items-start gap-3">
-                {item.thumbnail_url ? <PaperThumbnail src={item.thumbnail_url} title={item.title} aspectRatio={3 / 4} className="w-11 shrink-0 rounded-md" /> : <span className="flex h-14 w-11 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">{item.source_type === "private_upload" ? <LockKeyhole className="size-5" /> : <FileText className="size-5" />}</span>}
+            return <article key={key} className="grid grid-cols-[minmax(0,1fr)_36px] items-center gap-x-3 gap-y-1.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-panel lg:grid-cols-[minmax(0,1fr)_100px_170px_36px] lg:gap-x-4">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {item.thumbnail_url ? <PaperThumbnail src={item.thumbnail_url} title={item.title} aspectRatio={3 / 4} className="w-8 shrink-0 rounded-md" /> : <span className="flex h-10 w-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">{item.source_type === "private_upload" ? <LockKeyhole className="size-4" /> : <FileText className="size-4" />}</span>}
                 <div className="min-w-0 flex-1">
-                  {!item.is_available ? titleNode : item.source_type === "platform" ? <Link href={href} className="hover:underline">{titleNode}</Link> : <a href={href} target="_blank" rel="noopener noreferrer" className="hover:underline">{titleNode}</a>}
-                  {(item.authors.length > 0 || item.year || item.venue) && <p className="mt-1 truncate text-xs text-faint">{[item.authors.join("、"), item.venue, item.year].filter(Boolean).join(" · ")}</p>}
-                  <div className="mt-1.5 flex flex-wrap gap-2"><span className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs", state.tone)}><StatusIcon className="size-3" />{state.label}</span>{!item.is_available && <span className="text-xs text-faint">暂不可用</span>}</div>
+                  <div className="flex min-w-0 items-center gap-2">
+                    {!item.is_available ? titleNode : item.source_type === "platform" ? <Link href={href} className="min-w-0 hover:underline">{titleNode}</Link> : <a href={href} target="_blank" rel="noopener noreferrer" className="min-w-0 hover:underline">{titleNode}</a>}
+                    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-md px-2 py-1 text-xs font-semibold leading-none text-white", state.tone)}>{state.label}</span>
+                  </div>
+                  {(item.year || item.venue) && <p className="mt-1 truncate text-xs text-faint">{[item.venue, item.year].filter(Boolean).join(" · ")}</p>}
+                  {!item.is_available && <p className="mt-1 text-xs text-faint">暂不可用</p>}
                 </div>
               </div>
-              <time dateTime={item.added_at} className="col-start-1 pl-14 text-xs text-muted lg:col-auto lg:pl-0">{new Date(item.added_at).toLocaleDateString("zh-CN")}</time>
-              <div className="col-start-1 min-w-0 pl-14 text-xs text-muted lg:col-auto lg:pl-0"><span className="inline-flex items-center gap-1 rounded-md bg-chip px-2 py-1">{item.source_type === "private_upload" && <LockKeyhole className="size-3" aria-label="仅自己可见" />}{item.source_type === "platform" ? "平台收藏" : "个人上传"}</span>{folderId === undefined && <p className="mt-1.5 truncate" title={customFolders.map((folder) => folder.name).join(" · ")}>{customFolders.map((folder) => folder.name).join(" · ")}</p>}</div>
+              <time dateTime={item.added_at} className="col-start-1 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0">{new Date(item.added_at).toLocaleDateString("zh-CN")}</time>
+              <div className="col-start-1 min-w-0 pl-[42px] text-xs text-muted lg:col-auto lg:pl-0"><span className="inline-flex items-center gap-1 rounded-md bg-chip px-2 py-1">{item.source_type === "private_upload" ? <LockKeyhole className="size-3" aria-label="仅自己可见" /> : <Layers className="size-3" aria-hidden="true" />}{item.source_type === "platform" ? "平台收藏" : "个人上传"}</span>{folderId === undefined && <p className="mt-1 truncate" title={customFolders.map((folder) => folder.name).join(" · ")}>{customFolders.map((folder) => folder.name).join(" · ")}</p>}</div>
               <div ref={open ? menuRoot : undefined} className="relative col-start-2 row-start-1 self-start lg:col-auto lg:row-auto lg:self-center">
                 <button type="button" aria-label={`${item.title}的文献操作`} aria-expanded={open} disabled={busy} onClick={() => setMenu(open ? null : key)} className="rounded-md p-2 text-faint hover:bg-chip"><MoreHorizontal className="size-4" /></button>
                 {open && <div className="absolute right-0 top-full z-20 mt-1 w-52 rounded-xl border border-line bg-card p-2 shadow-card">

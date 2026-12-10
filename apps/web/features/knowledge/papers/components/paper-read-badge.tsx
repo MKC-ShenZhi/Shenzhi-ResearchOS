@@ -9,7 +9,7 @@ export function PaperReadBadge({ status, className }: { status: "read" | "readin
       aria-label={status === "read" ? "已读" : "在读"}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-md px-2 py-1 text-xs font-semibold leading-none text-white",
-        status === "read" ? "bg-[#0e7490]" : "bg-[#a16207]",
+        status === "read" ? "bg-[#15803d]" : "bg-[#a16207]",
         className,
       )}
     >
