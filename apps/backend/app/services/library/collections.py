@@ -1,7 +1,7 @@
 """Collection membership is the source of truth for both sources and read state."""
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.database import session_scope
@@ -9,13 +9,16 @@ from app.core.errors import BusinessError
 from app.core.time import utc_now
 from app.models.collections import CollectionFolderRow, CollectionItemRow, CollectionUserStateRow
 from app.models.private_paper import PrivatePaperRow
+from app.models.discovery_pool import DiscoveryPoolPaperRow
 from app.models.reading_history import ReadingHistoryRow
 from app.models.recommendation import UserInterestProfileRow
 from app.schemas.collections import (
-    CollectionDocumentItem, CollectionDocumentListResponse, CollectionFolder,
-    CollectionPaperItem, CollectionPaperListResponse, FolderListResponse,
+    CollectionFolder,
+    FolderListResponse,
 )
 from app.services.knowledge.service import KnowledgeService
+from app.schemas.library import LibraryFolder, LibraryItem, LibraryListResponse, LibraryQuery
+from app.services.home_feed.rules import displayable_image_id
 from app.services.recommendation.behavior import BehaviorEventService
 
 SYSTEM_FOLDERS = {'want_to_read': '想读', 'reading': '在读', 'read': '已读'}
@@ -162,6 +165,11 @@ class CollectionService:
         existing = await self._membership(session, user_id, source_type, source_id)
         old_custom = {folder_id for folder_id in existing if by_id[folder_id].system_key is None}
         old_status = next((by_id[folder_id].system_key for folder_id in existing if by_id[folder_id].system_key), None)
+        first_added_at = await session.scalar(select(func.min(CollectionItemRow.created_at)).where(
+            CollectionItemRow.source_type == source_type, CollectionItemRow.source_id == source_id,
+            CollectionItemRow.folder_id.in_(old_custom),
+        )) if old_custom else None
+        first_added_at = first_added_at or utc_now()
         status = (next(iter(requested_states), None) or old_status) if custom else None
         if custom and status is None:
             # A paper may have been opened before its first collection (or
@@ -183,7 +191,15 @@ class CollectionService:
                 CollectionItemRow.source_type == source_type, CollectionItemRow.source_id == source_id,
                 CollectionItemRow.folder_id.in_(existing - desired)))
         for folder_id in desired - existing:
-            session.add(CollectionItemRow(folder_id=folder_id, source_type=source_type, source_id=source_id))
+            values = {'created_at': first_added_at} if folder_id in custom else {}
+            session.add(CollectionItemRow(folder_id=folder_id, source_type=source_type, source_id=source_id, **values))
+        if custom & existing:
+            # Normalize older memberships as well: removing the formerly oldest
+            # custom folder must not make a document appear newly added.
+            await session.execute(update(CollectionItemRow).where(
+                CollectionItemRow.source_type == source_type, CollectionItemRow.source_id == source_id,
+                CollectionItemRow.folder_id.in_(custom & existing),
+            ).values(created_at=first_added_at))
         await session.flush()
         if source_type == 'platform':
             if bool(old_custom) != bool(custom):
@@ -267,83 +283,104 @@ class CollectionService:
         await self.ensure_default_folders(user_id)
         return (await self.paper_folder_map(user_id, [paper_id])).get(paper_id, [])
 
-    async def papers(self, user_id: str, folder_id: int, page: int, page_size: int) -> CollectionPaperListResponse:
-        # Legacy split UI receives platform records here; private PDFs still use
-        # /private-papers?folder_id=. The unified listing below includes both.
-        async with session_scope() as session:
-            await self._folder(session, user_id, folder_id)
-            query = select(CollectionItemRow).where(CollectionItemRow.folder_id == folder_id,
-                                                    CollectionItemRow.source_type == 'platform')
-            rows = list(await session.scalars(query.order_by(CollectionItemRow.created_at.desc(), CollectionItemRow.id.desc())
-                                              .offset((page - 1) * page_size).limit(page_size)))
-            total = await session.scalar(select(func.count()).select_from(query.subquery()))
-        return await self._platform_response([(row.source_id, row.created_at) for row in rows], total or 0, page, page_size)
-
-    async def collected_papers(self, user_id: str, page: int, page_size: int) -> CollectionPaperListResponse:
-        async with session_scope() as session:
-            grouped = select(CollectionItemRow.source_id.label('paper_id'),
-                             func.min(CollectionItemRow.created_at).label('added_at')).join(
-                CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id,
-            ).where(CollectionFolderRow.user_id == user_id, CollectionFolderRow.system_key.is_(None),
-                    CollectionItemRow.source_type == 'platform').group_by(CollectionItemRow.source_id).subquery()
-            rows = list(await session.execute(select(grouped).order_by(grouped.c.added_at.desc(), grouped.c.paper_id)
-                                              .offset((page - 1) * page_size).limit(page_size)))
-            total = await session.scalar(select(func.count()).select_from(grouped))
-        return await self._platform_response(rows, total or 0, page, page_size)
-
-    async def _platform_response(self, rows, total, page, page_size) -> CollectionPaperListResponse:
-        summaries = await self.knowledge.batch_get_papers([paper_id for paper_id, _ in rows])
-        by_id = {paper.id: paper for paper in summaries}
-        return CollectionPaperListResponse(items=[CollectionPaperItem.model_validate({
-            **self._paper_data(by_id.get(paper_id), paper_id), 'paper_id': paper_id, 'added_at': added_at,
-        }) for paper_id, added_at in rows], total=total, page=page, page_size=page_size)
-
-    async def documents(self, user_id: str, page: int, page_size: int, folder_id: int | None = None) -> CollectionDocumentListResponse:
+    async def documents(self, user_id: str, params: LibraryQuery) -> LibraryListResponse:
+        """Deduplicate before filtering; metadata search/sort precedes pagination."""
         async with session_scope() as session:
             folders = await self._ensure_defaults(session, user_id)
-            if folder_id is not None:
-                await self._folder(session, user_id, folder_id)
-            grouped = select(CollectionItemRow.source_type, CollectionItemRow.source_id,
-                             func.min(CollectionItemRow.created_at).label('added_at')).join(
-                CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id,
-            ).where(CollectionFolderRow.user_id == user_id)
-            grouped = grouped.where(CollectionItemRow.folder_id == folder_id) if folder_id is not None else grouped.where(CollectionFolderRow.system_key.is_(None))
-            grouped = grouped.group_by(CollectionItemRow.source_type, CollectionItemRow.source_id).subquery()
-            rows = list(await session.execute(select(grouped).order_by(grouped.c.added_at.desc(), grouped.c.source_type, grouped.c.source_id)
-                                              .offset((page - 1) * page_size).limit(page_size)))
-            total = await session.scalar(select(func.count()).select_from(grouped))
-            private_ids = [int(row.source_id) for row in rows if row.source_type == 'private_upload']
-            # Never load PDF binary content for a list response.
+            by_id = {folder.id: folder for folder in folders}
+            if params.folder_id is not None:
+                await self._folder(session, user_id, params.folder_id)
+            memberships = list(await session.execute(select(
+                CollectionItemRow.source_type, CollectionItemRow.source_id,
+                CollectionItemRow.folder_id, CollectionItemRow.created_at,
+            ).where(CollectionItemRow.folder_id.in_(by_id))))
+            grouped: dict[tuple[str, str], dict] = {}
+            for source_type, source_id, folder_id, created_at in memberships:
+                document = grouped.setdefault((source_type, source_id), {
+                    'source_type': source_type, 'source_id': source_id,
+                    'folders': [], 'custom_times': [], 'states': [],
+                })
+                folder = by_id[folder_id]
+                document['folders'].append(LibraryFolder(id=folder.id, name=folder.name, system_key=folder.system_key))
+                if folder.system_key is None:
+                    document['custom_times'].append(created_at)
+                else:
+                    document['states'].append(folder.system_key)
+
+            candidates = []
+            for document in grouped.values():
+                if not document['custom_times'] or len(document['states']) != 1:
+                    raise BusinessError(20004, '文献收藏状态不完整，请稍后重试', 500)
+                document['added_at'] = min(document.pop('custom_times'))
+                document['reading_status'] = document.pop('states')[0]
+                if params.source_type and document['source_type'] != params.source_type:
+                    continue
+                if params.reading_status and document['reading_status'] != params.reading_status:
+                    continue
+                if params.folder_id is not None and not any(folder.id == params.folder_id for folder in document['folders']):
+                    continue
+                document['folders'].sort(key=lambda folder: (folder.system_key is None, folder.id))
+                candidates.append(document)
+
+            # For the default date sort, all filtering is already determined by
+            # database facts. Enrich only this page. Title/year sort and keyword
+            # search need metadata for the entire filtered candidate set.
+            metadata_query = bool(params.query.strip()) or params.sort_by != 'added_at'
+            total = len(candidates)
+            if not metadata_query:
+                candidates = self._sort_documents(candidates, params)
+                start = (params.page - 1) * params.page_size
+                candidates = candidates[start:start + params.page_size]
+            private_ids = [int(item['source_id']) for item in candidates if item['source_type'] == 'private_upload']
             private = {str(row.id): row for row in await session.execute(select(
-                PrivatePaperRow.id, PrivatePaperRow.title, PrivatePaperRow.filename, PrivatePaperRow.size_bytes,
+                PrivatePaperRow.id, PrivatePaperRow.title, PrivatePaperRow.filename,
             ).where(PrivatePaperRow.user_id == user_id, PrivatePaperRow.id.in_(private_ids)))} if private_ids else {}
-            memberships = {(row.source_type, row.source_id): set() for row in rows}
-            if rows:
-                for source_type, source_id, member_folder_id in await session.execute(select(
-                    CollectionItemRow.source_type, CollectionItemRow.source_id, CollectionItemRow.folder_id,
-                ).join(CollectionFolderRow, CollectionFolderRow.id == CollectionItemRow.folder_id).where(
-                    CollectionFolderRow.user_id == user_id,
-                    tuple_(CollectionItemRow.source_type, CollectionItemRow.source_id).in_(list(memberships)),
-                )):
-                    memberships[(source_type, source_id)].add(member_folder_id)
-        platforms = [row.source_id for row in rows if row.source_type == 'platform']
-        summaries = {paper.id: paper for paper in await self.knowledge.batch_get_papers(platforms)}
+            platform_ids = [item['source_id'] for item in candidates if item['source_type'] == 'platform']
+            images = {paper_id: image_id for paper_id, image_id in await session.execute(select(
+                DiscoveryPoolPaperRow.paper_id, DiscoveryPoolPaperRow.image_id,
+            ).where(DiscoveryPoolPaperRow.paper_id.in_(platform_ids)))} if platform_ids else {}
+
+        summaries = {}
+        # Reuse the existing Knowledge detail cache, with bounded batches. Never
+        # send private identifiers or file content to the Knowledge service.
+        for offset in range(0, len(platform_ids), 40):
+            summaries.update({paper.id: paper for paper in await self.knowledge.batch_get_papers(platform_ids[offset:offset + 40])})
         items = []
-        for row in rows:
-            ids = memberships[(row.source_type, row.source_id)]
-            status = next(folder.system_key for folder in folders if folder.id in ids and folder.system_key)
-            if row.source_type == 'platform':
-                summary = self._paper_data(summaries.get(row.source_id), row.source_id)
-                metadata = {key: summary[key] for key in ('title', 'authors', 'year', 'venue', 'is_available') if key in summary}
+        terms = params.query.strip().casefold().split()
+        for document in candidates:
+            source_id = document['source_id']
+            filename = ''
+            if document['source_type'] == 'platform':
+                metadata = self._paper_data(summaries.get(source_id), source_id)
+                fields = {key: metadata[key] for key in ('title', 'authors', 'year', 'venue', 'is_available') if key in metadata}
+                image_id = images.get(source_id)
+                fields['thumbnail_url'] = f'/api/paper-images/{image_id[len("/images/"):]}' if displayable_image_id(image_id) else None
             else:
-                pdf = private.get(row.source_id)
-                if pdf is None:
-                    raise BusinessError(20004, '私有论文收藏关联损坏', 500)
-                metadata = {'title': pdf.title, 'filename': pdf.filename, 'size_bytes': pdf.size_bytes}
-            items.append(CollectionDocumentItem(source_type=row.source_type, source_id=row.source_id,
-                added_at=row.added_at, reading_status=status,
-                folder_ids=sorted(folder.id for folder in folders if folder.system_key is None and folder.id in ids), **metadata))
-        return CollectionDocumentListResponse(items=items, total=total or 0, page=page, page_size=page_size)
+                pdf = private.get(source_id)
+                fields = {'title': pdf.title if pdf else '文件暂不可用', 'is_available': pdf is not None}
+                filename = pdf.filename if pdf else ''
+            item = LibraryItem(**document, **fields)
+            searchable = ' '.join([item.title, *item.authors, item.venue or '', filename, item.source_id]).casefold()
+            if all(term in searchable for term in terms):
+                items.append(item)
+        if metadata_query:
+            total = len(items)
+            items = self._sort_documents(items, params)
+            start = (params.page - 1) * params.page_size
+            items = items[start:start + params.page_size]
+        return LibraryListResponse(items=items, total=total, page=params.page, page_size=params.page_size)
+
+    @staticmethod
+    def _sort_documents(items, params: LibraryQuery):
+        def value(item, name):
+            return item[name] if isinstance(item, dict) else getattr(item, name)
+        # Stable source identity resolves ties across pages in both directions.
+        ordered = sorted(items, key=lambda item: (value(item, 'source_type'), value(item, 'source_id')))
+        present = [item for item in ordered if value(item, params.sort_by) is not None]
+        missing = [item for item in ordered if value(item, params.sort_by) is None]
+        present.sort(key=lambda item: value(item, params.sort_by).casefold() if params.sort_by == 'title'
+                     else value(item, params.sort_by), reverse=params.order == 'desc')
+        return present + missing
 
     async def collector_counts(self, paper_ids: list[str]) -> dict[str, int]:
         if not paper_ids:

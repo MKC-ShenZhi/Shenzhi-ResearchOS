@@ -17,12 +17,6 @@ async def upload_private_paper(request: Request, folder_id: int = Query(ge=1),
     return ok(await service.save(identity.subject_id, folder_id, filename, content))
 
 
-@router.get('')
-async def list_private_papers(folder_id: int = Query(ge=1),
-                              identity: RequestIdentity = Depends(require_user)):
-    return ok({'items': await service.list(identity.subject_id, folder_id)})
-
-
 @router.get('/{paper_id}/file')
 async def get_private_paper_file(paper_id: int, identity: RequestIdentity = Depends(require_user)):
     content = await service.file(identity.subject_id, paper_id)

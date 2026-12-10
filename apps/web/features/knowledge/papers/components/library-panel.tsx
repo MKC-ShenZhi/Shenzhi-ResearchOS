@@ -14,6 +14,8 @@ import type { SavedInteractionsTab } from "./saved-interactions";
 
 /** 我的文献库导航：快捷视图、阅读状态与自定义文件夹。 */
 export function LibraryPanel({
+  allActive,
+  onAllClick,
   historyActive,
   interactionTab,
   onInteractionsClick,
@@ -21,6 +23,8 @@ export function LibraryPanel({
   selectedFolderId,
   onFolderClick,
 }: {
+  allActive: boolean;
+  onAllClick: () => void;
   historyActive: boolean;
   interactionTab: SavedInteractionsTab | null;
   onInteractionsClick: (tab: "collections" | "likes") => void;
@@ -88,7 +92,7 @@ export function LibraryPanel({
         <section aria-label="快捷视图">
           <h3 className="mb-2 px-2 text-xs text-faint">快捷视图</h3>
           <div className="space-y-0.5">
-            <button type="button" disabled title="全部文献暂未开放" aria-label="全部文献（暂未开放）" className="flex w-full cursor-not-allowed items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-faint">
+            <button type="button" onClick={onAllClick} aria-pressed={allActive} className={cn("flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors", allActive ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
               <FileText className="size-4 shrink-0" />全部文献
             </button>
             {([
@@ -118,7 +122,7 @@ export function LibraryPanel({
               {loading && <li className="flex items-center justify-center py-4 text-xs text-faint"><LoaderCircle className="size-4 animate-spin" /></li>}
               {!loading && groupFolders.length === 0 && <li className="px-2 py-3 text-xs text-faint">{label === "阅读状态" ? "暂无阅读状态文件夹" : "暂无自定义文件夹"}</li>}
               {groupFolders.map((folder) => {
-                const active = !historyActive && !interactionsActive && folder.id === selectedFolderId;
+                const active = !allActive && !historyActive && !interactionsActive && folder.id === selectedFolderId;
                 const Icon = !folder.is_default ? Folder : folder.system_key === "reading" ? BookOpen : folder.system_key === "read" ? CircleCheck : Bookmark;
                 return (
                   <li key={folder.id} className="flex items-center gap-1">

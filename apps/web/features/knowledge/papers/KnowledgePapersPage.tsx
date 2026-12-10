@@ -8,33 +8,31 @@ import { ReadingHistory } from "@/features/knowledge/papers/components/reading-h
 import { SavedInteractions, type SavedInteractionsTab } from "@/features/knowledge/papers/components/saved-interactions";
 import { useCollections } from "@/stores/collections";
 
-/** 我的文献 `/knowledge/papers` —— 保留收藏、文件夹与阅读历史能力。 */
+type LibraryView = "all" | "history" | SavedInteractionsTab | number;
+
+/** All, reading-state and custom-folder views share the same library query. */
 export function KnowledgePapersPage() {
   const { session, isPending } = useAuth();
   const identityKey = isPending ? "pending" : session?.user?.id ?? "anonymous";
-  const [historyActive, setHistoryActive] = useState(false);
-  const [interactionTab, setInteractionTab] = useState<SavedInteractionsTab | null>(null);
-  const [requestedFolderId, setRequestedFolderId] = useState<number | null>(null);
+  const [view, setView] = useState<LibraryView>("all");
   const collectionState = useCollections();
   const folders = !isPending && collectionState.identityKey === (session?.user?.id ?? null)
     ? collectionState.folders : [];
-  const selectedFolderId = folders.some((folder) => folder.id === requestedFolderId)
-    ? requestedFolderId : folders[0]?.id ?? null;
-
-  function selectFolder(folderId: number) {
-    setRequestedFolderId(folderId);
-    setHistoryActive(false);
-    setInteractionTab(null);
-  }
+  const selectedFolder = typeof view === "number" ? folders.find((folder) => folder.id === view) : undefined;
+  const allActive = view === "all" || (typeof view === "number" && !selectedFolder);
+  const interactionTab = view === "likes" || view === "topics" || view === "collections" ? view : null;
 
   return (
     <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col items-stretch lg:flex-row lg:h-[100dvh] lg:min-h-0 lg:overflow-hidden">
-      <LibraryPanel historyActive={historyActive} interactionTab={interactionTab} selectedFolderId={selectedFolderId} onFolderClick={selectFolder} onHistoryClick={() => { setHistoryActive(true); setInteractionTab(null); }} onInteractionsClick={(tab) => { setInteractionTab(tab); setHistoryActive(false); }} />
-      {interactionTab
-        ? <SavedInteractions key={`${identityKey}:${interactionTab}`} userId={isPending ? null : session?.user?.id ?? null} tab={interactionTab} onTabChange={setInteractionTab} />
-        : historyActive
-        ? <ReadingHistory key={identityKey} />
-        : <LibraryTable key={`${identityKey}:${selectedFolderId ?? "empty"}`} folderId={selectedFolderId} />}
+      <LibraryPanel allActive={allActive} onAllClick={() => setView("all")} historyActive={view === "history"}
+        interactionTab={interactionTab} selectedFolderId={selectedFolder?.id ?? null} onFolderClick={setView}
+        onHistoryClick={() => setView("history")} onInteractionsClick={setView} />
+      {view === "history" ? <ReadingHistory key={identityKey} />
+        : view === "likes" || view === "topics"
+        ? <SavedInteractions key={`${identityKey}:${view}`} userId={isPending ? null : session?.user?.id ?? null} tab={view} onTabChange={setView} />
+        : <LibraryTable key={`${identityKey}:${view}`} title={view === "collections" ? "已收藏" : selectedFolder?.name ?? "全部文献"}
+            folderId={selectedFolder && !selectedFolder.is_default ? selectedFolder.id : undefined}
+            readingStatus={selectedFolder?.system_key ?? undefined} platformOnly={view === "collections"} />}
     </div>
   );
 }

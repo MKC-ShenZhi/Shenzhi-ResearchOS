@@ -26,27 +26,51 @@
 - 自定义文件夹新增收藏上限为 100 篇，合并统计两种来源；系统状态文件夹没有该上限。旧自定义文件夹若已超限，保留旧归属，但不允许继续新增。
 - 平台收藏人数、推荐排除和画像只使用平台论文的自定义收藏事实；已读画像由 `read` 系统归属派生。注销账号显式删除个人 PDF，不再依赖文件夹外键级联。
 
-## 接口兼容
+## 统一文献查询
 
-既有文件夹、平台论文收藏、私有论文和历史接口保留：
+查询路由定义在 `apps/backend/app/api/library.py`，请求与响应模型在 `app/schemas/library.py`，复用 `CollectionService.documents`。Web 请求统一封装在 `apps/web/clients/backend/library.ts`。
 
-- 文件夹响应增加 `system_key`；`paper_count` 统计两种来源的统一关联数量。
-- 旧 `/collections/folders/{folder_id}/papers` 和 `/collections/papers` 仍只返回平台论文；私有文件由 `/private-papers?folder_id=...` 返回，避免旧界面将个人文件送入平台详情。状态文件夹下的私有文件列表也通过收藏关联查询。
-- 平台论文收藏 `folder_ids` 读取只返回自定义归属。写入可携带自定义文件夹和最多一个系统状态，不允许只收藏到状态文件夹。选择器仅显示自定义文件夹。
-- `/papers/read-status` 保留 `read_paper_ids`、`reading_paper_ids`；“想读”在此旧徽章协议中没有徽章，完整状态由统一列表提供。
-- 两个详情访问接口增加 `reading_status`（`reading/read/NULL`），前端使用服务端实际状态同步缓存，不再假定所有访问都进入“在读”。
-- `POST /papers/read` 是手动标记已读的兼容入口；未收藏时返回 409，不创建收藏或浏览记录。
-- 旧移动接口以系统文件夹为目标时修改状态并保留自定义归属；以自定义文件夹为目标时移动或增加自定义归属。不能单独删除系统状态关联；状态视图中的取消收藏移除整篇平台论文的自定义归属。
+`GET /api/v1/library/items` 支持以下参数，所有处理均在后端完成：
 
-统一接口使用既有 BFF 身份，不以客户端传入的用户作为授权依据：
+| 参数 | 默认与约束 |
+| --- | --- |
+| `page` / `page_size` | 默认 1 / 20；页码至少 1，每页 1–100 |
+| `source_type` | 可选 `platform` / `private_upload`，不传查询全部来源 |
+| `folder_id` | 可选正整数，必须是当前用户的文件夹 |
+| `reading_status` | 可选 `want_to_read` / `reading` / `read` |
+| `query` | 最多 200 字符，忽略首尾空白和大小写；匹配标题、作者、会议、个人文件名及来源 ID；多个词要求全部匹配 |
+| `sort_by` / `order` | 默认 `added_at` / `desc`；支持 `added_at/year/title` 和 `asc/desc` |
 
-| 接口 | 输入 | 行为 |
-| --- | --- | --- |
-| `GET /api/v1/collections/items` | `page`、`page_size`（1–100）、可选 `folder_id` | 全部文献或指定文件夹文献，按来源二元组去重；包含 `reading_status`、自定义 `folder_ids` 与元数据 |
-| `PUT /api/v1/collections/items/folders` | `{source_type, source_id, folder_ids}` | 统一替换自定义归属，保留或显式设置唯一状态 |
-| `PUT /api/v1/collections/items/reading-status` | `{source_type, source_id, reading_status}` | 手动修改收藏文献状态，不自动收藏未收藏文献 |
+响应为 `{items, total, page, page_size}`。每条记录包含 `source_type`、`source_id`、`title`、`authors`、`year`、`venue`、`added_at`、`reading_status`、`folders`、`thumbnail_url`、`is_available`。`folders` 返回文献的全部当前用户归属（包括唯一状态文件夹），每项为 `{id, name, system_key}`；筛选文件夹不裁剪此信息。
 
-本轮完成底层统一及旧前端调用的必要兼容。侧栏“全部文献”仍为未开放状态，统一列表页面可在后续接入。
+查询先按 `(source_type, source_id)` 聚合并计算自定义归属的最早添加时间，再进行组合筛选、搜索、排序和分页。状态切换和文件夹移动/替换会保留并传播首次添加时间，不以状态关联的创建时间排序。年份缺失始终放在最后，同值以来源二元组稳定排序，避免翻页时顺序漂移。
+
+默认添加时间排序且无关键词时，仅获取当前页的平台元数据；关键词搜索、标题/年份排序需要先补齐完整候选集的元数据再分页，不能对当前页做本地过滤。平台元数据复用既有 Knowledge Service 与详情 TTL 缓存，每批最多 40 篇；大文献库的此类查询仍会受上游响应时间影响，未建立额外搜索索引。只有明确未找到的论文标记为不可用，上游服务失败返回错误，不伪装成空列表。个人 PDF 不读取二进制内容或发送到知识底座，作者/年份等未知字段使用空列表或 NULL。缩略图仅从现有候选池的真实图片路径生成同源图片代理地址，未知时为 NULL。
+
+前端全部文献、阅读状态、自定义文件夹及已收藏视图共用 `LibraryTable`：
+
+- 全部文献不传来源/文件夹/状态筛选；来源列展示平台收藏或个人上传及自定义文件夹名称。
+- 阅读状态视图传 `reading_status`，来源列保留自定义文件夹名称。
+- 自定义文件夹视图传 `folder_id`，来源列仅展示文献来源。
+- 已收藏快捷视图传 `source_type=platform`，保留原平台收藏语义；点赞、主题关注和浏览历史继续使用各自接口。
+- 搜索、来源/状态筛选、排序和分页均请求统一接口，任何条件变化回到第一页。个人文件使用锁图标，打开链接仍是受鉴权的 `/private-papers/{id}/file`。
+- 内容区右上角统一提供添加文献弹窗，选择自定义文件夹后复用原 PDF 上传逻辑；默认系统文件夹不能作为上传目标。
+
+## 保留的修改接口与已移除查询
+
+- `GET /collections/folders` 保留文件夹导航及两种来源合并的计数，响应包含 `system_key`；文件夹创建、重命名和删除接口保留默认文件夹保护。
+- `PUT /collections/items/folders` 使用 `{source_type, source_id, folder_ids}` 替换自定义归属，可携带最多一个手动系统状态；`PUT /collections/items/reading-status` 使用 `{source_type, source_id, reading_status}` 手动设置阅读状态。
+- 既有平台论文收藏读写、移除和移动接口保留；收藏选择器只显示自定义文件夹，个人状态归属不暴露为可单独移除的收藏。
+- `/papers/read-status` 保留 `read_paper_ids`、`reading_paper_ids`；“想读”在旧徽章协议中没有徽章，统一列表返回完整状态。
+- 详情访问接口返回实际 `reading_status`，前端据此同步状态；`POST /papers/read` 保留为显式已读兼容入口，不再由 PDF 末页自动调用。
+- 私有文件上传 `POST /private-papers`、文件读取 `GET /private-papers/{id}/file` 及删除 `DELETE /private-papers/{id}` 保留所有权验证与原配额。
+
+以下旧 GET 路由及对应的查询实现已删除，Web 不再调用：
+
+- `/collections/folders/{folder_id}/papers`
+- `/collections/papers`
+- `/private-papers`（仅删除 GET，上传 POST 保留）
+- 前一轮临时提供的 `/collections/items` 查询也由 `/library/items` 替代；其修改子路由保留。
 
 ## 迁移与回滚
 

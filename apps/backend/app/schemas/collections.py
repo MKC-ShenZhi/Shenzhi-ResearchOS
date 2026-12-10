@@ -1,10 +1,8 @@
 """Public schemas for paper collection folders and items."""
-from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.knowledge import PaperDetail
 
 SourceType = Literal['platform', 'private_upload']
 ReadingStatus = Literal['want_to_read', 'reading', 'read']
@@ -30,19 +28,6 @@ class FolderListResponse(BaseModel):
     folders: list[CollectionFolder]
 
 
-class CollectionPaperItem(PaperDetail):
-    paper_id: str
-    added_at: datetime
-    is_available: bool = True
-
-
-class CollectionPaperListResponse(BaseModel):
-    items: list[CollectionPaperItem]
-    total: int
-    page: int
-    page_size: int
-
-
 class PaperCollectionResponse(BaseModel):
     folder_ids: list[int]
 
@@ -66,25 +51,3 @@ class DocumentCollectionUpdateRequest(CollectionSourceRequest):
 
 class DocumentReadingStatusRequest(CollectionSourceRequest):
     reading_status: ReadingStatus
-
-
-class CollectionDocumentItem(BaseModel):
-    source_type: SourceType
-    source_id: str
-    title: str
-    authors: list[str] = Field(default_factory=list)
-    year: int | None = None
-    venue: str | None = None
-    added_at: datetime
-    reading_status: ReadingStatus
-    folder_ids: list[int]
-    is_available: bool = True
-    filename: str | None = None
-    size_bytes: int | None = None
-
-
-class CollectionDocumentListResponse(BaseModel):
-    items: list[CollectionDocumentItem]
-    total: int
-    page: int
-    page_size: int

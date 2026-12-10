@@ -1,8 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 export const INTERACTION_QUERY_KINDS = new Set([
-  "paper-interaction", "topic-interaction", "my-likes", "my-collected-papers",
-  "my-topic-follows", "collection-folder-papers",
+  "paper-interaction", "topic-interaction", "my-likes", "my-topic-follows", "library-items",
   // Personal recommendation pages (and their request ids) belong to one account.
   "home-feed",
 ]);
@@ -19,7 +18,7 @@ export async function refreshPaperQueries(client: QueryClient, userId: string, p
 export async function refreshCollectionQueries(client: QueryClient, userId: string, paperId?: string) {
   await Promise.all([
     refreshPaperQueries(client, userId, paperId),
-    ...["my-collected-papers", "collection-folder-papers", "paper-read-status"].map(async (kind) => {
+    ...["library-items", "paper-read-status"].map(async (kind) => {
       const filter = { queryKey: [kind, userId] };
       await client.cancelQueries(filter);
       await client.invalidateQueries(filter);

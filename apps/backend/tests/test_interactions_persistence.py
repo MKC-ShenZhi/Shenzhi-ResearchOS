@@ -13,6 +13,7 @@ from app.core.errors import BusinessError
 from app.models.collections import CollectionFolderRow, CollectionItemRow, CollectionUserStateRow
 from app.models.interactions import ConferenceFollowRow, PaperLikeRow, TopicFollowRow
 from app.services.library.collections import CollectionService
+from app.schemas.library import LibraryQuery
 from app.services.library.conference_follows import ConferenceFollowService
 from app.services.library.paper_likes import PaperLikeService
 from app.services.library.topic_follows import TopicFollowService
@@ -84,8 +85,8 @@ class InteractionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         collections.knowledge.batch_get_papers = AsyncMock(return_value=[
             PaperSummary(id=self.paper_id, title='Collected paper', provenance=Provenance(external_id=self.paper_id)),
         ])
-        collected = await collections.collected_papers(self.user_a, 1, 20)
-        self.assertEqual((collected.total, [item.paper_id for item in collected.items]), (1, [self.paper_id]))
+        collected = await collections.documents(self.user_a, LibraryQuery(source_type="platform"))
+        self.assertEqual((collected.total, [item.source_id for item in collected.items]), (1, [self.paper_id]))
         self.assertEqual(await collections.collector_counts([self.paper_id]), {self.paper_id: 1})
         self.assertEqual(
             await collections.paper_folder_map(self.user_a, [self.paper_id]),

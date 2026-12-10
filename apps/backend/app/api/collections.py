@@ -1,5 +1,5 @@
 """Authenticated collection folder and paper routes."""
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Response, status
 
 from app.core.identity import RequestIdentity, require_user
 from app.core.responses import ok
@@ -12,16 +12,6 @@ from app.services.library.collections import CollectionService
 
 router = APIRouter(prefix='/api/v1', tags=['collections'])
 service = CollectionService()
-
-
-@router.get('/collections/items')
-async def documents(
-    identity: RequestIdentity = Depends(require_user),
-    folder_id: int | None = Query(default=None, ge=1),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=100),
-):
-    return ok((await service.documents(identity.subject_id, page, page_size, folder_id)).model_dump(mode='json'))
 
 
 @router.put('/collections/items/folders')
@@ -55,25 +45,6 @@ async def rename_folder(folder_id: int, body: FolderUpdateRequest, identity: Req
 async def delete_folder(folder_id: int, identity: RequestIdentity = Depends(require_user)):
     await service.delete_folder(identity.subject_id, folder_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.get('/collections/folders/{folder_id}/papers')
-async def folder_papers(
-    folder_id: int,
-    identity: RequestIdentity = Depends(require_user),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=20),
-):
-    return ok((await service.papers(identity.subject_id, folder_id, page, page_size)).model_dump(mode='json'))
-
-
-@router.get('/collections/papers')
-async def collected_papers(
-    identity: RequestIdentity = Depends(require_user),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=20, ge=1, le=20),
-):
-    return ok((await service.collected_papers(identity.subject_id, page, page_size)).model_dump(mode='json'))
 
 
 @router.get('/papers/{paper_id}/collections')

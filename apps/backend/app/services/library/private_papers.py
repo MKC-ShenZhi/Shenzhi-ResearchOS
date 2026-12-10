@@ -4,7 +4,7 @@ from pathlib import PurePath
 import zlib
 
 from pypdf import PdfReader
-from sqlalchemy import Text, delete, func, select, text
+from sqlalchemy import delete, func, select, text
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import MAX_UPLOAD_BYTES
@@ -79,20 +79,6 @@ class PrivatePaperService:
             await session.flush()
             await collections._replace(session, user_id, 'private_upload', str(row.id), [folder_id], folders)
             return paper_summary(row)
-
-    async def list(self, user_id: str, folder_id: int) -> list[dict]:
-        async with session_scope() as session:
-            await CollectionService()._folder(session, user_id, folder_id)
-            rows = (await session.execute(select(
-                PrivatePaperRow.id, PrivatePaperRow.filename, PrivatePaperRow.title,
-                PrivatePaperRow.size_bytes, PrivatePaperRow.created_at,
-            ).join(CollectionItemRow, (CollectionItemRow.source_type == 'private_upload') &
-                   (CollectionItemRow.source_id == func.cast(PrivatePaperRow.id, Text))).where(
-                PrivatePaperRow.user_id == user_id, CollectionItemRow.folder_id == folder_id)
-                .order_by(PrivatePaperRow.created_at.desc(), PrivatePaperRow.id.desc()))).all()
-            return [{'id': row.id, 'filename': row.filename, 'title': row.title,
-                     'size_bytes': row.size_bytes, 'created_at': row.created_at.isoformat()}
-                    for row in rows]
 
     async def file(self, user_id: str, paper_id: int) -> bytes:
         async with session_scope() as session:
