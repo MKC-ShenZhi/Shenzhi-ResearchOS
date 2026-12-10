@@ -6,7 +6,13 @@ import { ScholarTopics } from "./profile-parts";
 
 const client = new BffKnowledgeClient();
 
-export function ScholarProfileTopics({ topics }: { topics: string[] }) {
+export function ScholarProfileTopics({
+  topics,
+  compact = false,
+}: {
+  topics: string[];
+  compact?: boolean;
+}) {
   const { data } = useQuery({
     queryKey: ["scholar-topic-english-names"],
     queryFn: ({ signal }) => client.topics(signal),
@@ -26,5 +32,13 @@ export function ScholarProfileTopics({ topics }: { topics: string[] }) {
     else englishByChinese.set(chinese, english);
   }
 
-  return <ScholarTopics className="mt-0" topics={topics.map((topic) => ambiguous.has(topic) ? topic : englishByChinese.get(topic) || topic)} />;
+  return (
+    <ScholarTopics
+      compact={compact}
+      className={compact
+        ? "mt-0.5 flex min-w-0 flex-wrap gap-1.5"
+        : "mt-0"}
+      topics={topics.map((topic) => ambiguous.has(topic) ? topic : englishByChinese.get(topic) || topic)}
+    />
+  );
 }
