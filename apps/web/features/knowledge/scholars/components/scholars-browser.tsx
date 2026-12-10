@@ -15,7 +15,7 @@ import { DemoBadge, ScholarError, ScholarLoading } from "./profile-parts";
 const PAGE_SIZE_OPTIONS = [6, 12, 20, 40] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE = 100_000;
-const FILTER_PLACEHOLDERS = ["研究主题", "所属机构", "职位", "国家 / 地区", "指标排序"];
+const FILTER_PLACEHOLDERS = ["研究主题", "所属机构", "指标排序"];
 
 function positiveInt(value: string | null, fallback: number, max = MAX_PAGE) {
   const parsed = Number(value);
@@ -76,7 +76,8 @@ export function ScholarsBrowser() {
   }
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1440px] overflow-x-clip px-5 py-7 sm:px-8 lg:py-8 xl:px-10">
+    <div className="mx-auto w-full min-w-0 max-w-[1240px] overflow-x-clip px-5 py-7 sm:px-8 lg:py-8 xl:px-10">
+      <div className="mx-auto w-full max-w-[1160px]">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
@@ -170,6 +171,7 @@ export function ScholarsBrowser() {
       <p className="mt-5 text-center text-xs leading-6 text-muted">
         {provider.isDemo ? "人物、机构与学术统计均为虚构演示内容，未经知识底座验证。" : "数据来自知识底座；检索按姓名或 author ID 片段匹配，请核对学者身份。未提供字段显示暂无数据。"}
       </p>
+      </div>
     </div>
   );
 }

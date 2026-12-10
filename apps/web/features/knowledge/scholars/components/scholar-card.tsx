@@ -21,7 +21,7 @@ export function ScholarCard({
   return (
     <Link
       href={scholarHref(scholar.scholar_id, returnTo)}
-      className="@container/scholar-card group flex min-w-0 flex-col rounded-2xl border border-line bg-card p-4 shadow-[0_3px_14px_rgba(25,65,110,0.045)] transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[0_10px_28px_rgba(25,65,110,0.11)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary sm:p-5"
+      className="@container/scholar-card group flex min-w-0 flex-col rounded-2xl border border-line bg-card p-4 shadow-[0_3px_14px_rgba(25,65,110,0.045)] transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[0_10px_28px_rgba(25,65,110,0.11)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary @min-[480px]/scholar-card:p-5 @min-[760px]/scholar-card:p-6"
     >
       <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
         <ScholarAvatar scholar={scholar} />
@@ -46,10 +46,10 @@ export function ScholarCard({
           </div>
         </div>
       </div>
-      <section className="mt-3 min-h-10 min-w-0 content-start" aria-label="研究主题">
+      <section className="mt-3 min-h-7 min-w-0 content-start" aria-label="研究主题">
         {scholar.topics?.length ? <ScholarProfileTopics topics={scholar.topics.slice(0, 3)} compact /> : <p className="pt-1 text-xs text-muted">研究主题暂无数据</p>}
       </section>
-      <div className="mt-auto pt-3.5">
+      <div className="pt-3">
         <div className="border-t border-line pt-3">
           <ScholarMetrics scholar={scholar} compact />
         </div>

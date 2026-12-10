@@ -36,7 +36,7 @@ export function ScholarProfileTopics({
     <ScholarTopics
       compact={compact}
       className={compact
-        ? "mt-0.5 flex min-w-0 flex-wrap gap-1.5"
+        ? "mt-0.5 grid min-w-0 grid-cols-3 gap-2"
         : "mt-0"}
       topics={topics.map((topic) => ambiguous.has(topic) ? topic : englishByChinese.get(topic) || topic)}
     />
