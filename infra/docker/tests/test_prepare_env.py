@@ -13,6 +13,18 @@ DOCKER = Path(__file__).resolve().parents[1]
 
 
 class PrepareEnvTests(unittest.TestCase):
+    def test_alipay_identity_is_paired_without_enabling_or_copying_merchant_keys(self):
+        self.native('backend', {'ALIPAY_APP_ID': 'test-app', 'ALIPAY_SELLER_ID': 'test-merchant',
+            'ALIPAY_PRIVATE_KEY_FILE': '/not-copied/private.pem', 'ALIPAY_SANDBOX': 'false'})
+        self.run_setup()
+        self.assertEqual(self.read('payment')['ALIPAY_APP_ID'], 'test-app')
+        self.assertNotIn('ALIPAY_SELLER_ID', self.read('payment'))
+        self.assertNotIn('ALIPAY_SELLER_ID', self.read('backend'))
+        self.assertEqual(self.read('payment')['ALIPAY_ENABLED'], 'false')
+        self.assertEqual(self.read('payment')['ALIPAY_SANDBOX'], 'true')
+        self.assertNotIn('ALIPAY_PRIVATE_KEY_FILE', self.read('backend'))
+        self.assertFalse((self.here / 'secrets/payment/alipay-private.pem').exists())
+
     def test_payment_secret_is_paired_and_preserved(self):
         self.run_setup(local=False)
         first = self.read('payment')['PAYMENT_SERVICE_TOKEN']

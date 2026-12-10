@@ -13,6 +13,10 @@ export function purchaseBlock(subscription: Subscription, plan: BillingPlan): st
 
 export function billingMessage(code: string, zh: boolean): string {
   const messages: Record<string, [string, string]> = {
+    PAYMENT_CHECKOUT_PAUSED: ["暂时暂停新支付，已有付款仍会正常确认。请稍后重试。", "Checkout is paused. Existing payments will still be confirmed. Try again later."],
+    PAYMENT_QUERY_IDENTITY_UNVERIFIED: ["支付宝查单响应缺少可核验的 App 身份，请等待支付通知后再次查询。", "Wait for the verified Alipay notification, then check again."],
+    PAYMENT_ENTRY_UNAVAILABLE: ["渠道未能恢复此订单的支付入口。请先查询订单；仍无法支付时联系管理员核查，勿重复付款。", "The channel could not restore this payment entry. Check the order, then contact support if needed. Do not pay twice."],
+    PAYMENT_SERVICE_FAILED: ["支付渠道暂不可用，请稍后重试。已有订单可在近期订单中继续处理。", "Payment is temporarily unavailable. Retry later or continue your existing order in recent orders."],
     BASIC_FREE_FOREVER: ["Basic 永久免费，无需购买。", "Basic is free forever. No purchase needed."],
     LEGACY_PERMANENT_ENTITLEMENT_REQUIRES_ADMIN: ["保留现有长期高级权益；如需购买，请联系管理员设置期限。", "Your permanent paid entitlement is preserved. Contact an administrator to set its expiry before purchasing."],
     ACTIVE_GRANTS_REQUIRE_DRAIN: ["请等待当前 Agent 任务及用量结算结束后重试。", "Wait for current Agent tasks and usage settlement, then retry."],

@@ -1,7 +1,7 @@
 from typing import Literal, Any
 from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict, model_validator
-from app.services.agent_entitlements.policy import EntitlementPolicy
+from app.services.agent_entitlements.policy import EntitlementPolicy, ModelBudgetProfile
 
 
 class AdminWrite(BaseModel):
@@ -15,6 +15,38 @@ class PublishPlans(AdminWrite):
     policies: list[EntitlementPolicy] = Field(min_length=3, max_length=3)
     capabilities: dict[str, Any]
     risk_approval_ref: str | None = Field(default=None, max_length=255)
+
+
+class SkillLimitConfig(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    period: Literal['day', 'month'] = 'day'
+    limit: int = Field(ge=1, le=100000)
+
+
+class VisualPlanConfig(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    daily_tokens: int = Field(ge=1, le=1_000_000_000)
+    models: list[str] = Field(min_length=1)
+    skills: list[str] = Field(default_factory=list)
+    skill_limits: dict[str, SkillLimitConfig] = Field(default_factory=dict)
+
+
+class VisualPublishPreview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    release: str | None = Field(default=None, max_length=120)
+    plans: dict[Literal['basic', 'pro', 'research'], VisualPlanConfig]
+    model_budgets: dict[str, ModelBudgetProfile] = Field(default_factory=dict)
+    risk_profile: str | None = Field(default=None, max_length=120)
+
+
+class VisualPublishPlans(AdminWrite):
+    release: str | None = Field(default=None, max_length=120)
+    plans: dict[Literal['basic', 'pro', 'research'], VisualPlanConfig]
+    model_budgets: dict[str, ModelBudgetProfile] = Field(default_factory=dict)
+    risk_profile: str | None = Field(default=None, max_length=120)
+    risk_approval_ref: str | None = Field(default=None, max_length=255)
+    auto_rollout: bool = True
+    release_note: str | None = Field(default=None, max_length=255)
 
 
 class AssignPlans(AdminWrite):

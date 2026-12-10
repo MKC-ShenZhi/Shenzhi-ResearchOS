@@ -203,3 +203,6 @@ class PlanReleaseRow(Base):
     plan_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     policy_revision: Mapped[str] = mapped_column(ForeignKey('agent_entitlement_policies.policy_revision'))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    auto_rollout: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true')
+    published_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    release_note: Mapped[str | None] = mapped_column(String(255), nullable=True)

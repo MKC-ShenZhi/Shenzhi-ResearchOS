@@ -93,9 +93,26 @@ class CatalogTests(unittest.TestCase):
     def test_no_new_management_mutations_or_runtime_endpoints(self):
         schema = app.openapi()['paths']
         management = {path: methods for path, methods in schema.items() if '/management' in path}
-        self.assertEqual(len(management), 9)
+        self.assertEqual(len(management), 10)
         self.assertTrue(all(set(methods) == {'get'} for methods in management.values()))
+        self.assertIn('/internal/v2/management/capability-export', management)
         for path in ['/tasks', '/workers', '/overview', '/config', '/alerts']:
             self.assertEqual(self.get(path).status_code, 404)
         self.assertEqual(self.client.post('/internal/v2/management/providers', headers=self.headers, json={}).status_code, 405)
         self.assertNotIn('/internal/v1/tasks', schema)
+
+    def test_capability_export_endpoint(self):
+        with (
+            unittest.mock.patch.dict('os.environ', {
+                'AGENT_MODEL_ROUTE_REVISION': 'test-route-r1',
+                'AGENT_TOOL_CONFIGURATION_RELEASE': 'test-tool-r1',
+            }),
+        ):
+            res = self.get('/capability-export')
+            self.assertEqual(res.status_code, 200, res.text)
+            data = res.json()['data']
+            self.assertIn('capabilities', data)
+            self.assertIn('skill_metadata', data)
+            self.assertIn('models', data)
+            self.assertIn('skills', data)
+            self.assertIn('tools', data)

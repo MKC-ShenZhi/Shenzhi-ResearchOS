@@ -11,7 +11,7 @@ class PaymentFact:
     transaction_id: str
     amount: int
     currency: str
-    merchant_id: str
+    merchant_id: str  # Actual channel seller/mchid; only WeChat matches expected merchant.
     app_id: str
     status: str  # paid / pending / closed
 

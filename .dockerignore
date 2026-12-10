@@ -8,7 +8,6 @@
 .agents
 .cursor
 .cache
-apps/payment/server
 **/node_modules
 **/.next
 **/.venv
@@ -26,3 +25,6 @@ tests
 tools
 .superpowers
 data/paper-thumbnails
+
+apps/payment/server
+/apps/payment/target/

@@ -279,3 +279,43 @@ class FundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.assertEqual(fp_out['funding'], 'NSFC')
         self.assertEqual(fp_out['results'][0]['paper_id'], 'paper:f1')
+
+    async def test_backend_knowledge_client_get_paper_exposes_snake_case_fields(self):
+        from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
+
+        client = BackendKnowledgeClient()
+
+        async def fake_request(method, path, *, params=None, payload=None):
+            return {
+                'id': 'paper:41507_aaai:aab737c308ae',
+                'title': 'Sample Paper',
+                'authors': ['Maria Kasinidou'],
+                'year': 2026,
+                'venue': 'AAAI',
+                'abstract': 'Full abstract.',
+                'doi': '10.1609/aaai.v40i47.41507',
+                'pdfUrl': 'https://ojs.aaai.org/index.php/AAAI/article/view/41507/45468',
+                'citationCount': 12,
+                'referenceCount': 34,
+                'provenance': {
+                    'provider': 'knowledge-base',
+                    'externalId': 'paper:41507_aaai:aab737c308ae',
+                    'retrievedAt': '2026-12-10T11:45:53Z',
+                },
+            }
+
+        client._request = fake_request
+        detail = await client.get_paper('paper:41507_aaai:aab737c308ae')
+        self.assertEqual(detail.pdf_url, 'https://ojs.aaai.org/index.php/AAAI/article/view/41507/45468')
+        self.assertEqual(detail.citation_count, 12)
+        self.assertEqual(detail.reference_count, 34)
+
+        tools = {item.spec.name: item for item in knowledge_tools(client)}
+        pd_out = await tools['paper_detail'].execute(
+            ToolCall('pd1', 'paper_detail', {}),
+            tools['paper_detail'].spec.params_model(paper_id='paper:41507_aaai:aab737c308ae'),
+        )
+        payload = json.loads(pd_out.content)
+        self.assertEqual(payload['pdf_url'], 'https://ojs.aaai.org/index.php/AAAI/article/view/41507/45468')
+        self.assertEqual(payload['citation_count'], 12)
+        self.assertEqual(payload['reference_count'], 34)

@@ -53,37 +53,293 @@ async def replay(db, operation_id, principal, request):
         return old.payload['result']
 
 
-async def daily_balance(db, owner_id, window):
-    """One daily Token bucket across revisions; legacy daily-tokens debt remains.
-
-    Add balances for the SAME daily accounting rule, never add independent limits.
-    All callers mutating quota already hold the owner lock.
-    """
+async def pool_balance(db, owner_id, rule_id, window):
+    """Aggregate used/held for a shared quota_pool rule within the exact window."""
     rows = (await db.scalars(select(WindowCounterRow).where(
-        WindowCounterRow.owner_id == owner_id, WindowCounterRow.rule_id == 'daily-tokens'))).all()
+        WindowCounterRow.owner_id == owner_id, WindowCounterRow.rule_id == rule_id))).all()
+    start_val = window.get('start') if isinstance(window, dict) else window.start
+    end_val = window.get('end') if isinstance(window, dict) else window.end
+    wtype = window.get('window_type') if isinstance(window, dict) else window.window_type
+    tz = window.get('timezone') if isinstance(window, dict) else window.timezone
+    start_dt = datetime.fromisoformat(start_val.replace('Z', '+00:00')) if isinstance(start_val, str) else start_val
+    end_dt = datetime.fromisoformat(end_val.replace('Z', '+00:00')) if isinstance(end_val, str) else end_val
     used = held = 0
     for row in rows:
         ref = row.window_ref
-        if (ref.get('window_type') == 'natural' and ref.get('timezone') == 'Asia/Shanghai'
-                and ref.get('start') and datetime.fromisoformat(ref['start'].replace('Z','+00:00')) == window.start):
-            used += row.used
-            held += row.held
+        if ref.get('window_type') != wtype or ref.get('timezone') != tz or not ref.get('start'):
+            continue
+        if datetime.fromisoformat(ref['start'].replace('Z', '+00:00')) != start_dt:
+            continue
+        if end_dt is not None and ref.get('end'):
+            if datetime.fromisoformat(ref['end'].replace('Z', '+00:00')) != end_dt:
+                continue
+        used += row.used
+        held += row.held
     return used, held
+
+
+async def daily_balance(db, owner_id, window):
+    """One daily Token bucket across revisions; legacy daily-tokens debt remains."""
+    return await pool_balance(db, owner_id, 'daily-tokens', window)
+
+
+def _policy_summary(policy: EntitlementPolicy | None, default_limit: int):
+    if policy is None:
+        return dict(daily_tokens=default_limit, models=[], skills=[], skill_limits={})
+    daily_rule = next((r for r in policy.rules if r.rule_id == 'daily-tokens'), None)
+    daily_tokens = daily_rule.limit_units if daily_rule else default_limit
+    caps = [c.capability_id for c in policy.permission_snapshot.capabilities]
+    models = [c for c in caps if c.startswith('model:')]
+    skills = [c for c in caps if c.startswith('skill:')]
+    skill_limits = {
+        r.capability_id: {'period': getattr(r, 'natural_period', 'day'), 'limit': r.limit_units}
+        for r in policy.rules
+        if r.rule_id.startswith('skill-limit:') and r.capability_id
+    }
+    return dict(daily_tokens=daily_tokens, models=models, skills=skills, skill_limits=skill_limits)
+
+
+async def _rollout_stats(db, plan_id: str, latest_revision: str | None) -> dict:
+    if not latest_revision:
+        return {'latest_users': 0, 'outdated_users': 0, 'blocked_users': 0}
+    owners = (await db.scalars(select(OwnerEntitlementRow).where(
+        OwnerEntitlementRow.plan_id == plan_id,
+        OwnerEntitlementRow.enabled == True,
+    ))).all()
+    now = now_utc()
+    active_owners = [o for o in owners if o.expires_at is None or o.expires_at > now]
+    latest_users = sum(1 for o in active_owners if o.policy_revision == latest_revision)
+    outdated = [o.owner_id for o in active_owners if o.policy_revision != latest_revision]
+    blocked_users = 0
+    if outdated:
+        blocked_ids = (await db.scalars(
+            select(SubmissionRow.owner_id)
+            .join(GrantRootRow, GrantRootRow.submission_id == SubmissionRow.submission_id)
+            .where(SubmissionRow.owner_id.in_(outdated), GrantRootRow.status != 'closed')
+            .distinct()
+        )).all()
+        blocked_users = len(blocked_ids)
+    return {'latest_users': latest_users, 'outdated_users': len(outdated), 'blocked_users': blocked_users}
 
 
 async def plans_view(db):
     items = []
-    for plan_id, (name, limit) in PLANS.items():
+    for plan_id, (name, default_limit) in PLANS.items():
         release = await db.get(PlanReleaseRow, plan_id)
         row = await db.get(EntitlementPolicyRow, release.policy_revision) if release else None
         policy = EntitlementPolicy.model_validate(row.payload) if row else None
-        items.append(dict(plan_id=plan_id, name=name, daily_tokens=limit, price=0,
-            deep_research=plan_id=='research', policy_revision=release.policy_revision if release else None,
+        summary = _policy_summary(policy, default_limit)
+        stats = await _rollout_stats(db, plan_id, release.policy_revision if release else None)
+        items.append(dict(
+            plan_id=plan_id,
+            name=name,
+            daily_tokens=summary['daily_tokens'],
+            price=0,
+            deep_research='skill:deep-research' in summary['skills'],
+            models=summary['models'],
+            skills=summary['skills'],
+            skill_limits=summary['skill_limits'],
+            policy_revision=release.policy_revision if release else None,
             published=bool(row and row.approved and not row.test_only),
             model_risk_ready=bool(policy and policy.model_risk_profile and (not policy.dynamic_model_budget or policy.model_budget_profiles)),
             capabilities=[c.capability_id for c in policy.permission_snapshot.capabilities] if policy else [],
-            published_at=release.published_at.isoformat() if release else None))
-    return {'items':items}
+            published_at=release.published_at.isoformat() if release else None,
+            auto_rollout=bool(getattr(release, 'auto_rollout', True)) if release else True,
+            rollout_stats=stats,
+        ))
+    return {'items': items}
+
+
+def _default_budget_for_model() -> dict:
+    return {
+        'schema_version': 1,
+        'input_basis': 'risk_assessed_utf8_v1',
+        'input_overhead_tokens': 1024,
+        'input_bytes_per_token': 2,
+        'context_window_tokens': 4096,
+        'max_output_tokens': 4096,
+        'output_limit_semantics': 'completion_including_reasoning',
+    }
+
+
+async def editor_state(db, export: dict) -> dict:
+    current_plans = (await plans_view(db))['items']
+    inherited_budgets: dict[str, dict] = {}
+    risk_profile: str | None = None
+    for item in current_plans:
+        rev = item.get('policy_revision')
+        if rev:
+            row = await db.get(EntitlementPolicyRow, rev)
+            if row:
+                policy = EntitlementPolicy.model_validate(row.payload)
+                if policy.model_risk_profile and not risk_profile:
+                    risk_profile = policy.model_risk_profile
+                for k, v in policy.model_budget_profiles.items():
+                    inherited_budgets.setdefault(k, v.model_dump(mode='json'))
+
+    export_models = export.get('models') or []
+    export_skills = export.get('skills') or []
+    export_tools = export.get('tools') or []
+    export_model_ids = {m['capability_id'] for m in export_models}
+    export_skill_ids = {s['capability_id'] for s in export_skills}
+
+    published_model_ids = {m for item in current_plans for m in item.get('models', [])}
+    published_skill_ids = {s for item in current_plans for s in item.get('skills', [])}
+
+    model_budgets = {}
+    for mid in sorted(export_model_ids):
+        model_budgets[mid] = inherited_budgets.get(mid, _default_budget_for_model())
+
+    drift = {
+        'added_models': sorted(export_model_ids - published_model_ids),
+        'removed_models': sorted(published_model_ids - export_model_ids),
+        'added_skills': sorted(export_skill_ids - published_skill_ids),
+        'removed_skills': sorted(published_skill_ids - export_skill_ids),
+    }
+    return {
+        'plans': current_plans,
+        'export_models': export_models,
+        'export_skills': export_skills,
+        'export_tools': export_tools,
+        'model_budgets': model_budgets,
+        'risk_profile': risk_profile or 'openlux-local-dev-completion-bounded-v1',
+        'drift': drift,
+    }
+
+
+def _build_visual_bundle(body, export: dict, inherited_budgets: dict[str, dict], inherited_risk: str | None) -> tuple[dict, str]:
+    export_model_ids = {m['capability_id'] for m in (export.get('models') or [])}
+    selected_models = set()
+    for plan_id in PLANS:
+        for m in body.plans[plan_id].models:
+            selected_models.add(m if m.startswith('model:') else f'model:{m}')
+    budgets: dict[str, dict] = {}
+    for mid in sorted(selected_models & export_model_ids):
+        if mid in body.model_budgets:
+            budgets[mid] = body.model_budgets[mid].model_dump(mode='json')
+        elif mid in inherited_budgets:
+            budgets[mid] = inherited_budgets[mid]
+        else:
+            budgets[mid] = _default_budget_for_model()
+
+    risk_profile = body.risk_profile or inherited_risk or 'openlux-local-dev-completion-bounded-v1'
+    release = (body.release or '').strip() or f'visual-{now_utc().strftime("%Y%m%d%H%M%S")}'
+
+    skill_plans: dict[str, list[str]] = {}
+    for s in (export.get('skills') or []):
+        sid = s['capability_id']
+        skill_plans[sid] = [
+            plan_id for plan_id in PLANS
+            if sid in body.plans[plan_id].skills or s['name'] in body.plans[plan_id].skills
+        ]
+
+    daily_limits = {plan_id: body.plans[plan_id].daily_tokens for plan_id in PLANS}
+    model_plans = {plan_id: body.plans[plan_id].models for plan_id in PLANS}
+    skill_limits = {
+        plan_id: {
+            k: {'period': v.period, 'limit': v.limit}
+            for k, v in body.plans[plan_id].skill_limits.items()
+        }
+        for plan_id in PLANS
+    }
+    try:
+        bundle = build(
+            export,
+            release=release,
+            model_budgets=budgets,
+            risk_profile=risk_profile,
+            skill_plans=skill_plans,
+            daily_limits=daily_limits,
+            model_plans=model_plans,
+            skill_limits=skill_limits,
+        )
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(str(exc)) from exc
+    return bundle, release
+
+
+async def preview_visual_publish(db, body, export: dict) -> dict:
+    state = await editor_state(db, export)
+    try:
+        bundle, release = _build_visual_bundle(body, export, state['model_budgets'], state['risk_profile'])
+    except ValueError as exc:
+        require(False, f'VISUAL_POLICY_INVALID: {exc}', 422)
+    current_by_plan = {item['plan_id']: item for item in state['plans']}
+    diffs = []
+    for p_dict in bundle['policies']:
+        policy = EntitlementPolicy.model_validate(p_dict)
+        summary = _policy_summary(policy, PLANS[policy.plan_id][1])
+        old = current_by_plan.get(policy.plan_id) or {}
+        old_models = set(old.get('models') or [])
+        new_models = set(summary['models'])
+        old_skills = set(old.get('skills') or [])
+        new_skills = set(summary['skills'])
+        diffs.append({
+            'plan_id': policy.plan_id,
+            'old_revision': old.get('policy_revision'),
+            'new_revision': policy.policy_revision,
+            'daily_tokens_before': old.get('daily_tokens'),
+            'daily_tokens_after': summary['daily_tokens'],
+            'added_models': sorted(new_models - old_models),
+            'removed_models': sorted(old_models - new_models),
+            'added_skills': sorted(new_skills - old_skills),
+            'removed_skills': sorted(old_skills - new_skills),
+            'skill_limits_before': old.get('skill_limits') or {},
+            'skill_limits_after': summary['skill_limits'],
+        })
+    return {'release': release, 'diffs': diffs}
+
+
+async def publish_visual(db, body, principal: str, export: dict) -> dict:
+    await admin_lock(db)
+    request = body.model_dump(mode='json')
+    old = await replay(db, body.operation_id, principal, request)
+    if old is not None:
+        return old
+    state = await editor_state(db, export)
+    try:
+        bundle, release_tag = _build_visual_bundle(body, export, state['model_budgets'], state['risk_profile'])
+    except ValueError as exc:
+        require(False, f'VISUAL_POLICY_INVALID: {exc}', 422)
+    revisions = {}
+    for p_dict in bundle['policies']:
+        policy = EntitlementPolicy.model_validate(p_dict)
+        require(await db.get(EntitlementPolicyRow, policy.policy_revision) is None, 'POLICY_REVISION_IMMUTABLE')
+        db.add(EntitlementPolicyRow(
+            policy_revision=policy.policy_revision,
+            approved=True,
+            test_only=False,
+            payload=policy.model_dump(mode='json'),
+        ))
+        await db.flush()
+        rel = await db.get(PlanReleaseRow, policy.plan_id)
+        if rel:
+            rel.policy_revision = policy.policy_revision
+            rel.published_at = now_utc()
+            rel.auto_rollout = body.auto_rollout
+            rel.published_by = principal
+            rel.release_note = body.release_note or body.reason
+        else:
+            db.add(PlanReleaseRow(
+                plan_id=policy.plan_id,
+                policy_revision=policy.policy_revision,
+                published_at=now_utc(),
+                auto_rollout=body.auto_rollout,
+                published_by=principal,
+                release_note=body.release_note or body.reason,
+            ))
+        revisions[policy.plan_id] = policy.policy_revision
+    result = {'release': release_tag, 'revisions': revisions, 'auto_rollout': body.auto_rollout}
+    db.add(EntitlementAuditRow(
+        audit_id=uid(),
+        operation_id=body.operation_id,
+        principal=principal,
+        reason=body.reason,
+        payload={'action': 'publish_visual', 'approval_ref': body.approval_ref,
+                 'risk_approval_ref': body.risk_approval_ref, 'request': request, 'result': result},
+        created_at=now_utc(),
+    ))
+    return result
 
 
 async def publish(db, body, principal, runtime):

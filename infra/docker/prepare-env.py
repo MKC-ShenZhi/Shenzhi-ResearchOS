@@ -130,6 +130,11 @@ def main(argv=None):
                         for key, value in defaults.items()}
         values[name].update({key: value for key, value in existing[name].items()
                              if nonempty(value) or key not in values[name]})
+    for name in ('backend', 'payment'):
+        values[name].pop('ALIPAY_SELLER_ID', None)
+    # Merchant keys now belong only to Payment; never auto-copy or enable them.
+    for key in ('ALIPAY_PRIVATE_KEY_FILE', 'ALIPAY_PUBLIC_KEY_FILE', 'ALIPAY_SANDBOX', 'ALIPAY_NOTIFY_URL', 'ALIPAY_RETURN_URL'):
+        values['backend'].pop(key, None)
     # These controls belonged to the retired V1 admission/dual-protocol worker.
     values['agent'].pop('AGENT_V1_ADMISSION', None)
     values['agent'].pop('AGENT_WORKER_PROTOCOL', None)
@@ -176,7 +181,7 @@ def main(argv=None):
 
     paired('BACKEND_BFF_SECRET', ('web', 'backend'))
     paired('PAYMENT_SERVICE_TOKEN', ('backend', 'payment'))
-    for key in ('WECHAT_APP_ID', 'WECHAT_MCH_ID'):
+    for key in ('WECHAT_APP_ID', 'WECHAT_MCH_ID', 'ALIPAY_APP_ID'):
         paired(key, ('backend', 'payment'), generate=False)
     for key in ('AGENT_SERVICE_TOKEN', 'AGENT_GATEWAY_TOKEN', 'AGENT_FACT_READER_TOKEN', 'AGENT_CONTROL_TOKEN', 'AGENT_MANAGEMENT_TOKEN'):
         paired(key, ('backend', 'agent'))

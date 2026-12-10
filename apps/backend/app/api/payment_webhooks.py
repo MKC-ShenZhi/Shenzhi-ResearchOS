@@ -15,5 +15,4 @@ async def notification(channel: str, request: Request):
     adapter = provider(channel, 'live')
     fact = await adapter.verify_notification(await request.body(), dict(request.headers))
     await confirm(channel, 'live', fact)
-    # Acknowledge confirmed payment even when fulfillment is waiting for grant drain.
     return PlainTextResponse('success') if channel == 'alipay' else Response(status_code=204)
