@@ -16,3 +16,22 @@ ShenZhi 的目录和详情 API 使用 `/api/v1/knowledge/projects` 和 `/api/v1/
 | `GET /api/retrieval/projects/{award_number}` | `{ "graph": { "nodes": [...], "edges": [...] } }`。保留导出的 `id/label/properties` 和 `source/target/type` 结构。项目节点 ID 是 `project:{award_number}`，项目属性另含 `principal_investigators`（元素含 `name/role`），可含 `summary`、`start_date`、`end_date`、`source_url`。项目的 `PRODUCES_PAPER` 边指向 `Paper` 节点，论文属性含 `title`，可含 `source_url`。未知批准号返回 404。 |
 
 详情以项目属性中的 `PI` 角色展示负责人。项目和成果链接取对应节点提供的 HTTPS 地址。
+
+## 项目详情分类
+
+详情新增可选的 agencies 和 programCategories 数组，分别展示资助机构和计划大类。适配器仅采纳当前 Project 出发的 FUNDED_BY_AGENCY 和 BELONGS_TO_PROGRAM 关系，并校验目标节点类型。空值过滤、同名去重。旧图谱缺少分类关系时返回空数组，页面隐藏对应字段。列表项增加完整 programId（与底座 program_id 一致），program 仍为去前缀展示名。
+
+## 基金导引
+
+项目基金库从知识底座根目录定位“基金”，按节点 ID 逐层加载。目录中的 paper、supporting_project 引用分别打开论文详情、国自然项目详情。partial 节点显示“部分收录”。项目检索沿用独立的项目列表与关键词分页。
+
+- GET `/api/v1/knowledge/funding/navigation` 可传正整数 `parent_id`。平台按上游顺序返回节点及引用。
+- GET `/api/v1/knowledge/funding/entity` 接收 `target_id`。平台分别展示 `navigationCategories`（导引分类）与 `programCategory`（项目数据分类）。
+
+## 国自然项目组合筛选
+
+页面通过 `GET /api/v1/knowledge/projects/browse` 读取结果、总数及下拉选项。支持项目类别、批准年份、状态、依托单位、有成果论文、关键词和自由文本组合查询。结果按批准年份排序，同年按批准号排列，排序后分页。进入详情再返回时恢复条件与页码。
+
+FastAPI 分页读取底座项目列表，核对总数及批准号唯一性后，将目录保存到 PostgreSQL 的 `knowledge_project_snapshot` 表。进程启动后的首次查询优先恢复对应底座地址的缓存。快照前五分钟为有效缓存，超过五分钟后优先用旧数据响应，并在每个进程内共用一次后台刷新。单页遇到可重试的上游错误时最多再试两次。整批刷新失败不覆盖旧数据，至少间隔 30 秒才重试。快照最多使用 24 小时，首次加载且无快照或快照超过 24 小时时，请求等待刷新结果。筛选仅用项目列表字段，学部／学科尚无对应字段。基金目录中的国自然项目类型可按原始 program_id 跳转至筛选结果。
+
+基金索引实时读取底座的资助来源和分类。国自然入口展示项目列表接口的完整结果，每页 20 条。未选择分类、年份或状态时直接读取底座分页。年份和状态选项按需读取完整目录。可关联的分类按底座返回的原始 program_id 查询，一个上级分类可以对应多个 program_id。没有项目映射的目录仍可展开，页面提示项目列表暂不可用。组合筛选用项目列表提供的批准年份和状态。项目开始日期来自详情，列表筛选不使用该字段。

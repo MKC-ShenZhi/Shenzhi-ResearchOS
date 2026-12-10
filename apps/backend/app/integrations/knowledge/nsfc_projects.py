@@ -26,12 +26,14 @@ def _https_url(value: str | None) -> str | None:
 
 def _summary(project: dict[str, Any]) -> ProjectSummary:
     output_papers = project.get('output_papers')
+    raw_program = project.get('program_id') or ''
     return ProjectSummary(
         award_number=project['award_number'],
         name=project['name'],
         award_year=project['award_year'],
         status=project['project_status'],
-        program=(project.get('program_id') or '').removeprefix('program:'),
+        program_id=raw_program,
+        program=raw_program.removeprefix('program:'),
         institutions=[item['name'] for item in project['host_institutions']],
         topics=project.get('research_topics') or [],
         summary=project.get('summary') or '',
@@ -88,8 +90,22 @@ class NsfcProjectsAdapter(KnowledgeBaseClient):
 
             summary = _summary(project).model_dump()
             summary['paper_count'] = len(papers)
+
+            def related_values(relation: str, label: str, field: str) -> list[str]:
+                values = []
+                for edge in graph['edges']:
+                    if edge['source'] != project_id or edge['type'] != relation:
+                        continue
+                    target = nodes.get(edge['target'], {})
+                    value = target.get('properties', {}).get(field)
+                    if target.get('label') == label and isinstance(value, str) and value.strip():
+                        values.append(value.strip())
+                return list(dict.fromkeys(values))
+
             return ProjectDetail(
                 **summary,
+                agencies=related_values('FUNDED_BY_AGENCY', 'Agency', 'name'),
+                program_categories=related_values('BELONGS_TO_PROGRAM', 'Program', 'program_category'),
                 start_date=project.get('start_date') or '',
                 end_date=project.get('end_date') or '',
                 source_url=_https_url(project.get('source_url')),

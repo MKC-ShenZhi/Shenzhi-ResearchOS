@@ -5,6 +5,7 @@ export interface ProjectSummary {
   name: string;
   awardYear: number;
   status: string;
+  programId?: string;
   program: string;
   institutions: string[];
   topics: string[];
@@ -19,6 +20,8 @@ interface ProjectList {
 }
 
 interface ProjectDetail extends ProjectSummary {
+  agencies?: string[];
+  programCategories?: string[];
   startDate: string;
   endDate: string;
   sourceUrl: string | null;
@@ -36,4 +39,10 @@ export function searchNsfcProjects(q: string, limit: number, offset: number, key
 
 export function getNsfcProject(awardNumber: string, signal?: AbortSignal) {
   return apiJson<ProjectDetail>(`${endpoint}/${encodeURIComponent(awardNumber)}`, { signal });
+}
+
+export function browseProjects(params: URLSearchParams, signal: AbortSignal) {
+  return apiJson<ProjectList & { programs: string[]; years: number[]; statuses: string[]; institutions: string[] }>(
+    `/knowledge/projects/browse?${params}`, { signal }, "v1", 90_000,
+  );
 }

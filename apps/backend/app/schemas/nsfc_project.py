@@ -15,6 +15,7 @@ class ProjectSummary(ProjectModel):
     name: str = Field(min_length=1)
     award_year: int
     status: str
+    program_id: str = ''
     program: str
     institutions: list[str]
     topics: list[str]
@@ -40,8 +41,39 @@ class ProjectPaper(ProjectModel):
 
 
 class ProjectDetail(ProjectSummary):
+    agencies: list[str] = Field(default_factory=list)
+    program_categories: list[str] = Field(default_factory=list)
     start_date: str
     end_date: str
     source_url: str | None
     members: list[ProjectMember]
     papers: list[ProjectPaper]
+
+
+class FundingEntity(ProjectModel):
+    model_config = ConfigDict(extra='ignore')
+    name: str
+    funding_id: str
+    funding_type: str
+    program_category: str | None = None
+    navigation_categories: list[str] = Field(default_factory=list)
+
+
+class NavigationReference(ProjectModel):
+    model_config = ConfigDict(extra='ignore')
+    kind: str
+    target_id: str = Field(min_length=1)
+
+
+class NavigationItem(ProjectModel):
+    model_config = ConfigDict(extra='ignore')
+    id: int = Field(gt=0)
+    label: str = Field(min_length=1)
+    has_children: bool
+    partial: bool
+    references: list[NavigationReference]
+
+
+class FundingNavigation(ProjectModel):
+    model_config = ConfigDict(extra='ignore')
+    items: list[NavigationItem]
