@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { billing, type BillingOrder, type BillingPlan } from "@/clients/backend/billing";
+import { billing, type BillingOrder, type BillingPlan, type BillingSku } from "@/clients/backend/billing";
+import { useEntitlements } from "@/clients/backend/entitlements";
 import type { SettingsLocale } from "@/clients/settings";
 import Link from "next/link";
 import { ArrowRight, BookOpen, CalendarClock, ChevronDown, CreditCard, Files, Gauge, Layers, MessagesSquare, Search, Telescope, Users, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { UsagePanel } from "./usage-panel";
 import { purchaseBlock, billingMessage } from "./billing-state";
 import { CheckoutDialog } from "./checkout-dialog";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,9 @@ function SubscriptionForUser({ locale, userId }: { locale: SettingsLocale; userI
   const t = text[locale];
   const cache = useQueryClient();
   const key = ["billing", userId];
-  const [selected, setSelected] = useState<BillingPlan | null>(null);
+  const [selected, setSelected] = useState<{ plan: BillingPlan; sku?: BillingSku } | null>(null);
+  const [selectedSkus, setSelectedSkus] = useState<Record<string, string>>({});
+  const entitlements = useEntitlements(userId);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -80,7 +82,7 @@ function SubscriptionForUser({ locale, userId }: { locale: SettingsLocale; userI
   const mutation = useMutation({
     mutationFn: (input: { order: BillingOrder; action: "refresh" | "mock-pay" | "payment" }) =>
       billing.action(userId, input.order.order_id, input.action),
-    onSuccess: () => { void cache.invalidateQueries({ queryKey: ["entitlement-usage", userId] }); },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey: ["entitlement-usage", userId] }); void cache.invalidateQueries({ queryKey: ["unified-entitlements", userId] }); },
     onSettled: () => { void cache.invalidateQueries({ queryKey: key }); },
   });
   const zh = locale === "zh-CN";
@@ -127,41 +129,50 @@ function SubscriptionForUser({ locale, userId }: { locale: SettingsLocale; userI
     {data && <>
       <section className="relative overflow-hidden rounded-2xl border border-primary/15 bg-card p-6 sm:p-7">
         <div aria-hidden="true" className="pointer-events-none absolute -right-14 -top-24 size-64 rounded-full border border-primary/10 bg-primary/5" />
-        <div className="relative flex flex-wrap items-center justify-between gap-5"><div><p className="text-xs text-muted">{t.title}</p><div className="mt-2 flex flex-wrap items-center gap-3"><h3 className="text-xl font-semibold">{planName(data.subscription.plan_id)}</h3><span className={cn("rounded-full px-2.5 py-1 text-[11px]", data.subscription.status === "active" ? "bg-agent-soft text-agent" : "bg-chip text-muted")}>{t[data.subscription.status]}</span></div><p className="mt-3 text-xs text-muted">{data.subscription.expires_at ? `${t.expires} ${new Date(data.subscription.expires_at).toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" })}` : data.subscription.plan_id ? t.permanent : (zh ? "可在下方选择你的研究套餐" : "Choose your research plan below")}</p></div><Link href="/settings?tab=usage" className="inline-flex items-center gap-2 rounded-lg border border-line bg-card px-4 py-2.5 text-xs font-medium hover:bg-chip">{zh ? "查看我的用量" : "View my usage"}<ArrowRight className="size-3.5" aria-hidden="true" /></Link></div>
+        <div className="relative flex flex-wrap items-center justify-between gap-5"><div><p className="text-xs text-muted">{t.title}</p><div className="mt-2 flex flex-wrap items-center gap-3"><h3 className="text-xl font-semibold">{entitlements.data?.plan.name || planName(data.subscription.plan_id)}</h3><span className={cn("rounded-full px-2.5 py-1 text-[11px]", data.subscription.status === "active" ? "bg-agent-soft text-agent" : "bg-chip text-muted")}>{t[data.subscription.status]}</span></div><p className="mt-3 text-xs text-muted">{data.subscription.expires_at ? `${t.expires} ${new Date(data.subscription.expires_at).toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" })}` : data.subscription.plan_id ? t.permanent : (zh ? "可在下方选择你的研究套餐" : "Choose your research plan below")}</p>{entitlements.data?.rollout_status.pending_upgrade && <p className="mt-2 text-xs text-primary">{zh ? "新权益版本已就绪，将在当前任务完成后自动生效。" : "A new entitlement version is ready and will take effect after your current task finishes."}</p>}</div><Link href="/settings?tab=usage" className="inline-flex items-center gap-2 rounded-lg border border-line bg-card px-4 py-2.5 text-xs font-medium hover:bg-chip">{zh ? "查看我的用量" : "View my usage"}<ArrowRight className="size-3.5" aria-hidden="true" /></Link></div>
       </section>
       <section aria-labelledby="plans-heading">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><h2 id="plans-heading" className="text-base font-semibold">{zh ? "为你的下一步研究" : "For your next discovery"}</h2><span className="text-xs text-muted">{zh ? "按次购买 · 手动续费" : "One-time purchase · Manual renewal"}</span></div>
         <div className="grid gap-4 md:grid-cols-3">{data.plans.items.map((plan) => {
           const free = plan.plan_id === "basic";
           const details = benefits[plan.plan_id];
+          const dynamicBenefits = zh ? plan.benefits?.zh : plan.benefits?.en;
+          const skus = plan.skus ?? [];
+          const activeSku = skus.find((s) => s.sku_id === selectedSkus[plan.plan_id]) ?? skus.find((s) => s.is_standard_monthly) ?? skus[0];
+          const displayAmount = activeSku ? activeSku.amount_fen : plan.amount;
+          const displayCurrency = activeSku ? activeSku.currency : plan.currency;
+          const displayMonths = activeSku ? activeSku.duration_months : plan.duration_months;
           const upgrade = data.subscription.status === "active" && data.subscription.plan_id === "pro" && plan.plan_id === "research";
           const current = data.subscription.status === "active" && data.subscription.plan_id === plan.plan_id;
           const blockReason = purchaseBlock(data.subscription, plan);
           const blocked = !!blockReason || data.plans.payment_mode === "disabled";
           const reason = blockReason ? billingMessage(blockReason, zh) : t.unavailable;
+          const cycleLabels: Record<string, string> = zh
+            ? { monthly: "月付", quarterly: "季付", yearly: "年付", custom: "周期" }
+            : { monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly", custom: "Custom" };
           return <article key={plan.plan_id} className={cn("relative flex flex-col rounded-2xl border bg-card p-5 transition-shadow hover:shadow-card sm:p-6", current ? "border-primary ring-1 ring-primary/10" : "border-line")}>
-            <div className="mb-5 flex min-h-6 items-center justify-between gap-2"><span className="text-sm font-semibold">{locale === "en" ? plan.plan_id : plan.name}</span>{current && <span className="rounded-full bg-primary-soft px-2 py-1 text-[10px] font-medium text-primary">{zh ? "当前套餐" : "Your plan"}</span>}</div>
-            <p className="min-h-10 text-xs leading-5 text-muted">{descriptions[plan.plan_id] ?? (zh ? "探索适合你的科研额度" : "Explore your research allowance")}</p>
-            <p className="mt-4 flex min-h-10 flex-wrap items-baseline gap-1"><span className="text-3xl font-semibold tracking-tight">{free ? (zh ? "免费版" : "Free") : money(plan.amount, plan.currency)}</span>{!free && <span className="text-xs text-muted">/ {zh ? (plan.duration_months === 1 ? "月" : `${plan.duration_months} 个月`) : (plan.duration_months === 1 ? "month" : `${plan.duration_months} months`)}</span>}</p>
-            <Button className="mt-6 w-full" variant={current ? "default" : "outline"} disabled={blocked || mutation.isPending} aria-describedby={blocked && !free ? `plan-reason-${plan.plan_id}` : undefined} onClick={() => { mutation.reset(); setSelected(plan); }}>{free ? (zh ? "永久免费" : "Free forever") : blocked ? (zh ? "暂不可选" : "Unavailable") : upgrade ? (zh ? "差价升级" : "Upgrade") : current ? (zh ? "续费套餐" : "Renew plan") : (zh ? "选择套餐" : "Select plan")}{!blocked && <ArrowRight aria-hidden="true" />}</Button>
+            <div className="mb-5 flex min-h-6 items-center justify-between gap-2"><span className="whitespace-nowrap text-sm font-semibold">{zh ? (plan.display_name_zh || plan.name) : (plan.display_name_en || plan.plan_id)}</span>{current && <span className="shrink-0 whitespace-nowrap rounded-full bg-agent-soft px-2 py-1 text-[10px] font-medium text-agent">{zh ? "当前套餐" : "Your plan"}</span>}</div>
+            <p className="min-h-10 text-xs leading-5 text-muted">{(zh ? plan.description_zh : plan.description_en) ?? descriptions[plan.plan_id] ?? (zh ? "探索适合你的科研额度" : "Explore your research allowance")}</p>
+            {!free && skus.length > 1 && <div className="mt-3 flex flex-wrap items-center gap-1.5">{skus.map((sku) => <button key={sku.sku_id} type="button" onClick={() => setSelectedSkus({ ...selectedSkus, [plan.plan_id]: sku.sku_id })} className={cn("rounded-md border px-2 py-1 text-[11px] transition-colors", activeSku?.sku_id === sku.sku_id ? "border-primary bg-primary-soft text-primary" : "border-line text-muted hover:text-ink")}>{cycleLabels[sku.billing_cycle] ?? `${sku.duration_months}m`}</button>)}{activeSku?.badge_text && <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-medium text-primary">{activeSku.badge_text}</span>}</div>}
+            <p className="mt-4 flex min-h-10 flex-wrap items-baseline gap-1.5"><span className="text-3xl font-semibold tracking-tight">{free ? (zh ? "免费版" : "Free") : money(displayAmount, displayCurrency)}</span>{!free && activeSku?.original_amount_fen && <span className="text-xs text-muted line-through">{money(activeSku.original_amount_fen, displayCurrency)}</span>}{!free && <span className="text-xs text-muted">/ {zh ? (displayMonths === 1 ? "月" : `${displayMonths} 个月`) : (displayMonths === 1 ? "month" : `${displayMonths} months`)}</span>}{!free && skus.length <= 1 && activeSku?.badge_text && <span className="ml-1 shrink-0 whitespace-nowrap rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-medium text-primary">{activeSku.badge_text}</span>}</p>
+            <Button className="mt-6 w-full" variant={current ? "default" : "outline"} disabled={blocked || mutation.isPending} aria-describedby={blocked && !free ? `plan-reason-${plan.plan_id}` : undefined} onClick={() => { mutation.reset(); setSelected({ plan, sku: activeSku }); }}>{free ? (zh ? "永久免费" : "Free forever") : blocked ? (zh ? "暂不可选" : "Unavailable") : upgrade ? (zh ? "差价升级" : "Upgrade") : current ? (zh ? "续费套餐" : "Renew plan") : (zh ? "选择套餐" : "Select plan")}{!blocked && <ArrowRight aria-hidden="true" />}</Button>
             <div className="mt-6 flex flex-1 flex-col border-t border-line pt-5">
-              {details && <><p className="text-xs font-medium text-ink">{details.heading}</p><ul className="mt-4 space-y-3">{details.items.map(({ icon: Icon, label }) => <li key={label} className="flex items-start gap-2.5 text-xs leading-5 text-ink-2"><Icon className="mt-0.5 size-4 shrink-0 text-primary/70" strokeWidth={1.6} aria-hidden="true" /><span>{label}</span></li>)}</ul></>}
+              {dynamicBenefits && dynamicBenefits.length > 0 ? <><p className="text-xs font-medium text-ink">{details?.heading ?? (zh ? "包含权益" : "Included")}</p><ul className="mt-4 space-y-3">{dynamicBenefits.map((label) => <li key={label} className="flex items-start gap-2.5 text-xs leading-5 text-ink-2"><Layers className="mt-0.5 size-4 shrink-0 text-primary/70" strokeWidth={1.6} aria-hidden="true" /><span>{label}</span></li>)}</ul></> : details && <><p className="text-xs font-medium text-ink">{details.heading}</p><ul className="mt-4 space-y-3">{details.items.map(({ icon: Icon, label }) => <li key={label} className="flex items-start gap-2.5 text-xs leading-5 text-ink-2"><Icon className="mt-0.5 size-4 shrink-0 text-primary/70" strokeWidth={1.6} aria-hidden="true" /><span>{label}</span></li>)}</ul></>}
               <p className="mt-auto pt-5 text-[11px] leading-5 text-muted">{zh ? "每日包含 " : "Includes "}<span className="font-medium text-ink-2">{new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(plan.daily_tokens)} Token</span>{zh ? " 研究额度" : " daily"}</p>
               {blocked && !free && <p className="mt-3 text-[11px] leading-5 text-muted" id={`plan-reason-${plan.plan_id}`}>{reason}</p>}
             </div>
           </article>;
         })}</div>
       </section>
-      {selected && <CheckoutDialog plan={selected} locale={locale} userId={userId} paymentMode={data.plans.payment_mode} now={now}
-        upgrade={data.subscription.status === "active" && data.subscription.plan_id === "pro" && selected.plan_id === "research"}
-        pendingOrder={data.orders.items.find((order) => order.plan_id === selected.plan_id && order.payment_status === "pending" && !(order.action === "upgrade" && order.quote_expires_at && Date.parse(order.quote_expires_at) <= now))}
+      {selected && <CheckoutDialog plan={selected.plan} sku={selected.sku} locale={locale} userId={userId} paymentMode={data.plans.payment_mode} now={now}
+        upgrade={data.subscription.status === "active" && data.subscription.plan_id === "pro" && selected.plan.plan_id === "research"}
+        pendingOrder={data.orders.items.find((order) => order.plan_id === selected.plan.plan_id && order.payment_status === "pending" && !(order.action === "upgrade" && order.quote_expires_at && Date.parse(order.quote_expires_at) <= now))}
         onClose={() => setSelected(null)}
-        onUpdated={() => { void cache.invalidateQueries({ queryKey: key }); void cache.invalidateQueries({ queryKey: ["entitlement-usage", userId] }); }}
+        onUpdated={() => { void cache.invalidateQueries({ queryKey: key }); void cache.invalidateQueries({ queryKey: ["entitlement-usage", userId] }); void cache.invalidateQueries({ queryKey: ["unified-entitlements", userId] }); }}
         onViewOrders={() => {
           setSelected(null);
           requestAnimationFrame(() => { ordersSection.current?.scrollIntoView({ behavior: "smooth", block: "start" }); ordersSection.current?.focus({ preventScroll: true }); });
         }} />}
-      <UsagePanel locale={locale} userId={userId} compact />
       <section ref={ordersSection} tabIndex={-1} aria-label={t.recent} className="scroll-mt-6 overflow-hidden rounded-2xl border border-line bg-card outline-none focus-visible:ring-2 focus-visible:ring-primary"><div className="flex items-center justify-between border-b border-line p-5 sm:px-6"><h2 className="flex items-center gap-2 text-sm font-semibold"><CreditCard className="size-4 text-muted" aria-hidden="true" />{t.recent}</h2><span className="text-xs text-muted">{data.orders.items.length} {zh ? "笔记录" : "orders"}</span></div>
         {data.orders.items.length === 0 ? <p className="p-6 text-sm text-muted">{zh ? "还没有订单，选择套餐开启你的研究之旅。" : "No orders yet. Choose a plan to get started."}</p> : <div className="divide-y divide-line">{data.orders.items.map((order) => <details key={order.order_id} open={order.fulfillment_status !== "completed" && order.payment_status !== "closed"} className="group p-5 sm:px-6">
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary"><div className="min-w-0 flex-1"><p className="text-sm font-medium">{planName(order.plan_id)}<span className="ml-3 font-normal text-muted">{money(order.amount, order.currency)}</span></p><p className="mt-1 text-xs text-muted">{new Date(order.created_at).toLocaleDateString(locale)} · {t[order.channel]}</p></div><span className={cn("text-xs", order.fulfillment_status === "completed" ? "text-agent" : "text-muted")}>{order.fulfillment_status === "completed" ? (zh ? "已完成" : "Completed") : t[order.payment_status]}</span><ChevronDown className="size-4 text-muted transition-transform group-open:rotate-180" aria-hidden="true" /></summary>

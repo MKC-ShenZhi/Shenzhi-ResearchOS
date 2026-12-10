@@ -15,6 +15,7 @@ from app.api.agent_control import router as agent_control_router
 from app.api.admin_console import router as admin_console_router
 from app.api.agent_management import router as agent_management_router
 from app.api.billing import router as billing_router
+from app.api.entitlements import router as entitlements_router
 from app.api.payment_webhooks import router as payment_webhooks_router
 from app.services.agent_entitlements.service import EntitlementError
 from app.services.agent_sessions.repository import agent_session_repository
@@ -36,6 +37,7 @@ app.include_router(agent_control_router)
 app.include_router(admin_console_router)
 app.include_router(agent_management_router)
 app.include_router(billing_router)
+app.include_router(entitlements_router)
 app.include_router(payment_webhooks_router)
 configure_logging()
 logger = logging.getLogger(__name__)

@@ -8,7 +8,7 @@ from agent_contracts.management import Document, Evidence, Model, Provider, Reso
 from agent_app.application.tool_registry import iter_catalog_builtin_tools
 from agent_app.control.metering import GateDenied, now_utc
 from agent_app.errors import BusinessError
-from agent_app.execution.metering import controlled_resource_digest, model_identity, tool_identity
+from agent_app.execution.metering import controlled_resource_digest, model_identity, skill_identity, tool_identity
 from agent_app.extensions.skills import (
     _parse_frontmatter,
     default_store,
@@ -263,3 +263,113 @@ def skill_document(name, expected_digest):
         raise GateDenied('RESOURCE_NOT_AVAILABLE', 404) from None
     # Displayed as literal text by Admin, never interpreted as HTML or links.
     return Document(name=name, resource_digest=expected_digest, render_safe_markdown=content)
+
+
+def capability_export() -> dict:
+    """Export real capability identities, SHA256 versions, and layering metadata for plan publishing."""
+    registry = load_registry()
+    capabilities: list[dict] = []
+    models: list[dict] = []
+    for model_id in sorted(registry.models):
+        spec = registry.models[model_id]
+        provider = registry.providers.get(spec.provider_id)
+        if not spec.enabled or not spec.capabilities.tool_calling or provider is None or not provider.configured:
+            continue
+        definition = ResolvedModel(spec, provider)
+        identity = model_identity(definition)
+        identity_dict = identity.model_dump(mode='json')
+        version = digest(identity_dict)
+        capabilities.append({'identity': identity_dict, 'version': version})
+        models.append({
+            'capability_id': identity.capability_id,
+            'model_id': model_id,
+            'label': spec.label,
+            'provider_id': spec.provider_id,
+            'enabled': True,
+            'version': version,
+        })
+
+    store = default_store()
+    entries = list(iter_catalog_builtin_tools())
+    if store.names():
+        entries.append(('skill', 'platform', ['nonempty_skill_store'], read_skill_tool(store)))
+    tools: list[dict] = []
+    seen_tool_ids: set[str] = set()
+    for _source, layer, _required, tool in entries:
+        if tool.spec.name == 'run_command':
+            continue
+        identity = tool_identity(tool)
+        if identity.capability_id in seen_tool_ids:
+            continue
+        seen_tool_ids.add(identity.capability_id)
+        identity_dict = identity.model_dump(mode='json')
+        version = digest(identity_dict)
+        capabilities.append({'identity': identity_dict, 'version': version})
+        tools.append({
+            'capability_id': identity.capability_id,
+            'name': tool.spec.name,
+            'layer': layer,
+            'description': tool.spec.description,
+            'version': version,
+        })
+
+    skills_out: list[dict] = []
+    skill_metadata: dict[str, dict] = {}
+    for skill_name in sorted(store.names()):
+        skill = store.get(skill_name)
+        if skill is None:
+            continue
+        integrity, metadata = _skill_frontmatter(skill)
+        if integrity != 'yes':
+            continue
+        identity = skill_identity(skill)
+        identity_dict = identity.model_dump(mode='json')
+        version = digest(identity_dict)
+        capabilities.append({'identity': identity_dict, 'version': version})
+        deps, _ = _extract_dep_list(metadata, 'dependencies')
+        owned_ids: list[str] = []
+        if skill.executable:
+            try:
+                loaded_tools = store.tools_for(skill_name)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                loaded_tools = []
+            for skill_tool in loaded_tools:
+                t_identity = tool_identity(skill_tool)
+                if t_identity.capability_id in seen_tool_ids:
+                    continue
+                seen_tool_ids.add(t_identity.capability_id)
+                t_dict = t_identity.model_dump(mode='json')
+                t_ver = digest(t_dict)
+                capabilities.append({'identity': t_dict, 'version': t_ver})
+                owned_ids.append(t_identity.capability_id)
+                tools.append({
+                    'capability_id': t_identity.capability_id,
+                    'name': skill_tool.spec.name,
+                    'layer': 'skill_local',
+                    'owner_skill': skill_name,
+                    'description': skill_tool.spec.description,
+                    'version': t_ver,
+                })
+        skill_metadata[identity.capability_id] = {
+            'owned_tools': sorted(owned_ids),
+            'dependencies': sorted(deps or []),
+            'description': skill.description[:500],
+        }
+        skills_out.append({
+            'capability_id': identity.capability_id,
+            'name': skill.name,
+            'label': metadata.get('label') if isinstance(metadata, dict) and isinstance(metadata.get('label'), str) else None,
+            'description': skill.description[:500],
+            'owned_tools': sorted(owned_ids),
+            'dependencies': sorted(deps or []),
+            'version': version,
+        })
+
+    return {
+        'schema_version': 1,
+        'capabilities': capabilities,
+        'skill_metadata': skill_metadata,
+        'models': models,
+        'tools': tools,
+        'skills': skills_out,
+    }

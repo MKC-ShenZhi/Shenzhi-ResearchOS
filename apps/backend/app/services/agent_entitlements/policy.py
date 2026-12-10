@@ -20,6 +20,7 @@ class EntitlementRule(V2):
     call_upper_bound: Units
     accounting_basis: Literal['trusted_start', 'free']
     window_type: Literal['fixed', 'natural', 'rolling']
+    natural_period: Literal['day', 'month'] = 'day'
     duration_seconds: Positive | None
     timezone: ID | None
     anchor: AwareDatetime | None
@@ -47,8 +48,12 @@ class EntitlementRule(V2):
         start = end = None
         if self.window_type == 'natural':
             local = now.astimezone(ZoneInfo(self.timezone))
-            start = local.replace(hour=0, minute=0, second=0, microsecond=0)
-            end = start + timedelta(days=1)
+            if self.natural_period == 'month':
+                start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+                end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+            else:
+                start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+                end = start + timedelta(days=1)
         elif self.window_type == 'fixed':
             offset = int((now - self.anchor).total_seconds()) // self.duration_seconds
             start = self.anchor + timedelta(seconds=offset * self.duration_seconds)

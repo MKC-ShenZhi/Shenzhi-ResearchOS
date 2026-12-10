@@ -25,7 +25,25 @@ def _normalize_skill_plans(skill_plans: dict[str, list[str] | tuple[str, ...]] |
     return normalized
 
 
-def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill_plans=None):
+def _normalize_model_plans(model_plans: dict[str, list[str] | tuple[str, ...] | set[str]] | None,
+                           model_ids: set[str]) -> dict[str, set[str]] | None:
+    if model_plans is None:
+        return None
+    normalized: dict[str, set[str]] = {}
+    for plan in PLANS:
+        raw_items = model_plans.get(plan) or ()
+        selected = {m if m.startswith('model:') else f'model:{m}' for m in raw_items if str(m).strip()}
+        if not selected:
+            raise ValueError(f'plan {plan} requires at least one model')
+        unknown = selected - model_ids
+        if unknown:
+            raise ValueError(f'model_plans for {plan} has unknown model(s): {", ".join(sorted(unknown))}')
+        normalized[plan] = selected
+    return normalized
+
+
+def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill_plans=None,
+          daily_limits=None, model_plans=None, skill_limits=None):
     if not release:
         raise ValueError('release required')
     identities = []
@@ -48,6 +66,7 @@ def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill
     # enabling unrelated models just to configure one supported model.
     if set(model_budgets or {}) - model_ids:
         raise ValueError('model budget profile has an unknown model identity')
+    normalized_model_plans = _normalize_model_plans(model_plans, model_ids)
     skill_metadata = capabilities.get('skill_metadata') or {}
     normalized_skill_plans = _normalize_skill_plans(skill_plans)
     skill_ids = {i.capability_id for i, _ in identities if i.kind == 'skill'}
@@ -64,6 +83,8 @@ def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill
         return plan in normalized_skill_plans.get(skill_id, {'research'})
 
     def _included(plan: str, capability_id: str, kind: str) -> bool:
+        if kind == 'model' and normalized_model_plans is not None:
+            return capability_id in normalized_model_plans[plan]
         if kind == 'skill':
             return _skill_allowed(plan, capability_id)
         if kind == 'tool' and capability_id in owned_to_skill:
@@ -71,7 +92,10 @@ def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill
         return True
 
     policies = []
-    for plan, (_, limit) in PLANS.items():
+    for plan, (_, default_limit) in PLANS.items():
+        limit = int((daily_limits or {}).get(plan, default_limit))
+        if limit < 1:
+            raise ValueError(f'plan {plan} daily limit must be positive')
         revision = f'{plan}-v1-{release}'
         permissions = [dict(schema_version=1, capability_id=i.capability_id, capability_version=v,
             invocation_modes=['internal','model_selected','forced','explicit_user'],
@@ -89,8 +113,25 @@ def build(capabilities, *, release, model_budgets=None, risk_profile=None, skill
                 raise ValueError(f'plan {plan} includes {cap_id} but is missing dependencies: {", ".join(missing)}')
         rules = [dict(schema_version=1, rule_id='daily-tokens', metric='tokens', unit='token', capability_id=None,
             purpose='all', limit_units=limit, reservation_units=0, call_upper_bound=0,
-            accounting_basis='trusted_start', window_type='natural', duration_seconds=None,
-            timezone='Asia/Shanghai', anchor=None, quota_pool=POOL)]
+            accounting_basis='trusted_start', window_type='natural', natural_period='day',
+            duration_seconds=None, timezone='Asia/Shanghai', anchor=None, quota_pool=POOL)]
+        for raw_skill_id, cfg in sorted(((skill_limits or {}).get(plan) or {}).items()):
+            skill_id = raw_skill_id if raw_skill_id.startswith('skill:') else f'skill:{raw_skill_id}'
+            if skill_id not in plan_cap_ids:
+                raise ValueError(f'skill_limits for {plan} references unauthorized skill {skill_id}')
+            period = cfg.get('period', 'day')
+            if period not in ('day', 'month'):
+                raise ValueError(f'invalid skill limit period {period!r}')
+            skill_limit = int(cfg['limit'])
+            if skill_limit < 1:
+                raise ValueError(f'skill limit for {skill_id} must be positive')
+            skill_name = skill_id[len('skill:'):]
+            rules.append(dict(schema_version=1, rule_id=f'skill-limit:{skill_name}', metric='attempted_units',
+                unit='activation', capability_id=skill_id, purpose='skill_activation',
+                limit_units=skill_limit, reservation_units=1, call_upper_bound=1,
+                accounting_basis='trusted_start', window_type='natural', natural_period=period,
+                duration_seconds=None, timezone='Asia/Shanghai', anchor=None,
+                quota_pool=f'skill-limit-{period}:{skill_name}'))
         for rule_id, unit, purpose in [('tools-free','call','tool'),('skills-free','activation','skill_activation')]:
             rules.append(dict(schema_version=1, rule_id=rule_id, metric='attempted_units', unit=unit,
                 capability_id=None, purpose=purpose, limit_units=0, reservation_units=0, call_upper_bound=0,

@@ -3,13 +3,14 @@
 import { useEffect, useId, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check, CreditCard, LoaderCircle, X } from "lucide-react";
-import { billing, type BillingOrder, type BillingPlan } from "@/clients/backend/billing";
+import { billing, type BillingOrder, type BillingPlan, type BillingSku } from "@/clients/backend/billing";
 import type { SettingsLocale } from "@/clients/settings";
 import { billingMessage } from "./billing-state";
 import { Button } from "@/components/ui/button";
 
-export function CheckoutDialog({ plan, pendingOrder, upgrade = false, now = 0, paymentMode, userId, locale, onClose, onUpdated, onViewOrders }: {
+export function CheckoutDialog({ plan, sku, pendingOrder, upgrade = false, now = 0, paymentMode, userId, locale, onClose, onUpdated, onViewOrders }: {
   plan: BillingPlan;
+  sku?: BillingSku;
   pendingOrder?: BillingOrder;
   upgrade?: boolean;
   now?: number;
@@ -41,7 +42,9 @@ export function CheckoutDialog({ plan, pendingOrder, upgrade = false, now = 0, p
         if (Date.now() >= Date.parse(quote.data.quote_expires_at)) throw new Error("QUOTE_EXPIRED");
         return billing.create(userId, plan.plan_id, "alipay", { quoted_at: quote.data.quoted_at, quote_token: quote.data.quote_token });
       }
-      return billing.create(userId, plan.plan_id, "alipay");
+      return sku?.sku_id
+        ? billing.create(userId, plan.plan_id, "alipay", undefined, sku.sku_id)
+        : billing.create(userId, plan.plan_id, "alipay");
     },
     onSuccess: (order) => {
       onUpdated();
@@ -59,7 +62,10 @@ export function CheckoutDialog({ plan, pendingOrder, upgrade = false, now = 0, p
   const legacyWechat = order?.channel === "wechat";
   const quoted = upgrade && !order ? quote.data : undefined;
   const quoteExpired = !!quoted && now >= Date.parse(quoted.quote_expires_at);
-  const amount = upgrade && !order && !quoted ? "—" : new Intl.NumberFormat(locale, { style: "currency", currency: order?.currency ?? quoted?.currency ?? plan.currency }).format((order?.amount ?? quoted?.amount ?? plan.amount) / 100);
+  const unitAmount = sku?.amount_fen ?? plan.amount;
+  const unitCurrency = sku?.currency ?? plan.currency;
+  const unitMonths = sku?.duration_months ?? plan.duration_months;
+  const amount = upgrade && !order && !quoted ? "—" : new Intl.NumberFormat(locale, { style: "currency", currency: order?.currency ?? quoted?.currency ?? unitCurrency }).format((order?.amount ?? quoted?.amount ?? unitAmount) / 100);
   const expiresAt = order?.subscription_expires_at ?? quoted?.subscription_expires_at;
   const isUpgrade = upgrade || order?.action === "upgrade";
   const busy = mutation.isPending;
@@ -103,7 +109,7 @@ export function CheckoutDialog({ plan, pendingOrder, upgrade = false, now = 0, p
       <div className="px-6 pb-6">
         <div className="mt-5 rounded-xl border border-primary/10 bg-primary-soft/50 p-4">
           <div className="flex items-center gap-2"><span className="flex size-7 items-center justify-center rounded-lg bg-card text-primary"><CreditCard className="size-4" aria-hidden="true" /></span><h3 className="text-sm font-semibold">{locale === "en" ? plan.plan_id : plan.name}</h3></div>
-          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><span className="text-xs text-muted">{isUpgrade ? (zh ? "Pro → Research 差价升级" : "Pro → Research upgrade") : `${plan.duration_months} ${zh ? "个月使用权益" : "month of access"}`}</span><span className="text-2xl font-semibold tabular-nums tracking-tight">{amount}</span></div>
+          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2"><span className="text-xs text-muted">{isUpgrade ? (zh ? "Pro → Research 差价升级" : "Pro → Research upgrade") : `${unitMonths} ${zh ? "个月使用权益" : "month of access"}`}</span><span className="text-2xl font-semibold tabular-nums tracking-tight">{amount}</span></div>
           <p className="mt-3 border-t border-primary/10 pt-3 text-xs text-ink-2">{plan.daily_tokens.toLocaleString(locale)} Token / {zh ? "天" : "day"}</p>
         </div>
 

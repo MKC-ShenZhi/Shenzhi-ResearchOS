@@ -117,3 +117,8 @@ async def skill_document(skill_name: Key, resource_digest: Key):
 @router.get('/skills/{skill_name}')
 async def skill(skill_name: Key):
     return result(await catalog_entry(catalog.skill_catalog, skill_name))
+
+
+@router.get('/capability-export')
+async def capability_export():
+    return result(await asyncio.to_thread(catalog.capability_export))

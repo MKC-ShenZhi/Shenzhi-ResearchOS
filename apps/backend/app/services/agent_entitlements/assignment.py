@@ -32,7 +32,12 @@ async def assign_policy(db, owner, owner_id, plan_id, policy_revision, *, previe
             owner=OwnerEntitlementRow(owner_id=owner_id,**after);db.add(owner);await db.flush()
         owner.expires_at=expires_at
         owner.source=source
-        rule=policy.rules[0];window=rule.window(owner_id,policy.policy_revision,now_utc())
-        counter=await db.get(WindowCounterRow,window.window_id)
-        if counter:counter.limit_units=rule.limit_units
+        now = now_utc()
+        for rule in policy.rules:
+            if rule.accounting_basis == 'free':
+                continue
+            window = rule.window(owner_id, policy.policy_revision, now)
+            counter = await db.get(WindowCounterRow, window.window_id)
+            if counter:
+                counter.limit_units = rule.limit_units
     return owner, after
