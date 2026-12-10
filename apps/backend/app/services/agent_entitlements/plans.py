@@ -9,7 +9,7 @@ from agent_contracts.canonical import digest
 from agent_contracts.v2 import ModelIdentity, ToolIdentity, SkillIdentity
 from .policy import EntitlementPolicy
 
-PLANS = {'basic': ('Basic 基础版', 200000), 'pro': ('Pro 专业版', 1000000), 'research': ('Research 研究版', 3000000)}
+PLANS = {'basic': ('Basic 基础版', 2_000_000), 'pro': ('Pro 专业版', 5_000_000), 'research': ('Research 研究版', 10_000_000)}
 POOL = 'formal-daily-tokens-v1'
 
 

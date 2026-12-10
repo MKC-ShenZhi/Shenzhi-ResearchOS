@@ -20,7 +20,7 @@ export function MessageRenderer(props: MessageRendererProps) {
     : <ReferenceWorkspace mode="overlay" className="block min-w-0"><MessageContent {...props} /></ReferenceWorkspace>;
 }
 
-function MessageContent({ message, activeBlockId = null, isStreaming = false, appearance = "card" }: MessageRendererProps) {
+function MessageContent({ message, isStreaming = false, appearance = "card" }: MessageRendererProps) {
   const anchorPrefix = `agent-message-${useId().replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const time = messageTime(message.created_at);
   const [slotNonce] = useState(() => globalThis.crypto.randomUUID());
@@ -44,9 +44,10 @@ function MessageContent({ message, activeBlockId = null, isStreaming = false, ap
         {time && <time dateTime={time.dateTime}>{time.label}</time>}
         <span role="status" aria-live="polite">{MESSAGE_STATUS[message.status]}</span>
       </div>
+      {/* A block ending does not end the message or replace its embedded components. */}
       <StreamdownRenderer content={document.content} messageSlots={messageSlots}
         renderMessageBlock={renderEmbeddedBlock} citations={citations}
-        isStreaming={isStreaming && message.status === "running" && activeBlockId !== null} />
+        isStreaming={isStreaming && message.status === "running"} />
       <ReferencesRenderer references={references} messageId={message.id} citations={citations} />
     </article>
   );

@@ -1,5 +1,8 @@
 "use client";
 
+import { TopicPath } from "./topic-path";
+import { withMapText } from "../map-text";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, RotateCw, Tag } from "lucide-react";
 import { KnowledgeClientError } from "@/clients/knowledge";
@@ -13,9 +16,17 @@ import { useTopicDetail } from "./use-topic-detail";
 import { topicSquareHref } from "../topic-url-state";
 
 export function TopicDetailPage({ topicId, returnTo }: { topicId: string; returnTo?: string | null }) {
-  const squareHref = topicSquareHref(returnTo);
-  const { data: topic, error, isPending, isError, refetch } =
+  const params = useSearchParams();
+  // Older map links carried the branch directly on the detail URL.
+  const focus = params.get("focus");
+  const legacyMap = params.get("map") === "1"
+    ? "/knowledge/topics?map=1" + (focus ? "&focus=" + encodeURIComponent(focus) : "")
+    : null;
+  const squareHref = topicSquareHref(returnTo ?? legacyMap);
+  const fromMap = new URL(squareHref, "https://local.invalid").searchParams.get("map") === "1";
+  const { data: original, error, isPending, isError, refetch } =
     useTopicDetail(topicId);
+  const topic = original?.taxonomy === "curated" ? withMapText(original) : original;
 
   if (isPending && !topic) {
     return (
@@ -51,9 +62,10 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           <div className="mt-6 flex justify-center gap-3">
             <Link
               href={squareHref}
+              scroll={false}
               className="inline-flex h-9 items-center rounded-lg border border-line px-4 text-sm font-medium text-ink"
             >
-              返回主题广场
+              {fromMap ? "返回主题地图" : "返回主题广场"}
             </Link>
             {!notFound ? (
               <Button type="button" size="sm" onClick={() => void refetch()}>
@@ -76,12 +88,14 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
       <div className="mx-auto max-w-[980px]">
         <Link
           href={squareHref}
+          scroll={false}
           className="inline-flex items-center gap-2 text-sm text-muted transition hover:text-primary"
         >
           <ArrowLeft className="size-4" />
-          返回主题广场
+          {fromMap ? "返回主题地图" : "返回主题广场"}
         </Link>
 
+        {topic.taxonomy === "curated" && <TopicPath id={topic.id} name={topic.nameZh} occurrence={params.get("occurrence")} />}
         <article className="mt-5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-2xl border border-line bg-card p-4 sm:p-5 md:grid-cols-[240px_minmax(0,1fr)] md:gap-x-6 md:gap-y-0">
           <div className="relative aspect-[4/3] self-start overflow-hidden rounded-xl bg-muted md:row-span-3">
             <TopicCover key={topic.id} topicId={topic.id} name={topic.nameZh} eager />
@@ -91,7 +105,7 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
               {topic.nameZh}
             </h1>
             <p className="mt-1 text-sm leading-5 text-muted md:text-[15px]">
-              {topic.nameEn}
+              {topic.nameEn !== topic.nameZh ? topic.nameEn : ""}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-primary/5 px-2.5 py-1 text-xs text-muted">
@@ -113,11 +127,14 @@ export function TopicDetailPage({ topicId, returnTo }: { topicId: string; return
           )}
         </article>
 
-        <TopicRelatedPapers
+        {topic.matchingEnabled === false ? <section className="mt-8 rounded-2xl border border-line bg-card p-6">
+          <h2 className="font-semibold text-ink">暂未提供关联论文</h2>
+          <p className="mt-2 text-sm leading-6 text-muted">主题库尚未为此主题启用论文关联，因此当前没有可展示的论文列表。这不代表该研究方向没有论文。</p>
+        </section> : <TopicRelatedPapers
           key={topic.id}
           topicId={topic.id}
           topicName={topic.nameZh}
-        />
+        />}
       </div>
     </main>
   );

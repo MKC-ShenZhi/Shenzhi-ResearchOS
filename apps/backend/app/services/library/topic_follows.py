@@ -1,4 +1,4 @@
-"""Account-level follows validated against the active OpenAlex Topic directory."""
+"""Account-level follows validated against active OpenAlex and curated topics."""
 from __future__ import annotations
 
 from sqlalchemy import delete, func, select

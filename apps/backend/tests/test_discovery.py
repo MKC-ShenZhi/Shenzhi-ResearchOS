@@ -170,7 +170,7 @@ class FallbackListTests(unittest.IsolatedAsyncioTestCase):
                 await service.page(limit=12, cursor=_encode_cursor(first.list_id, crafted, 12))
         # Nothing was loaded or cached for the crafted dates.
         self.assertEqual(loads, [day])
-        self.assertEqual(list(service._lists), [day])
+        self.assertEqual(list(service._lists), [(day, 'latest')])
 
     async def test_snapshot_errors_surface_only_when_nothing_else_is_available(self):
         def broken():

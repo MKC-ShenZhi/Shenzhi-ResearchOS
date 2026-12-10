@@ -33,7 +33,7 @@ AuthorCard 提供七个场景：完整信息、英文与零值、头像加载失
 
 FundingCard 提供八个场景：完整信息与分类去重、零篇论文与缺省分类、缺失论文数、null 论文数、仅标题兼容，以及未定义 data 字段、非法论文数、未定义来源字段三个拒绝场景。科研资助标签与标题同行、位于右上角；分类重复项只展示一次；0 正常显示，缺失或 null 不补 0；类型或分类无数据时隐藏。Funding 不定义 reference_ids，不显示来源角标，也不展示资助金额、项目周期或负责人。
 
-`assets/KnowledgeEntity/funding-card.json` 是明确虚构的 Mock 基金。entity_id/title 原样对应同一个 Mock `/api/retrieval/fundings/search` 返回的 funding_id/name，不按名称构造 ID；128 为预设的作者关系去重论文计数。标题和「查看基金详情」经现有 buildFundingUrl 打开真实基金页面，继续走 Knowledge BFF/Backend/Adapter。Mock 还提供 `/api/retrieval/search/by-funding` 的有限论文预览，该列表不是完整作者关系论文计数，不据此推算 paper_count。以上复用同一套启动和重启命令，不访问线上知识库；本轮未运行端到端验收，未接入 Agent 生成。
+`assets/KnowledgeEntity/funding-card.json` 是明确虚构的 Mock 基金。entity_id/title 原样对应同一个 Mock `/api/retrieval/fundings/search` 返回的 funding_id/name，不按名称构造 ID；128 为预设的作者关系去重论文计数。标题和「查看基金详情」经现有 buildFundingUrl 打开真实基金页面，继续走 Knowledge BFF/Backend/Adapter。Mock 还提供 `/api/retrieval/search/by-funding` 的有限论文预览，该列表不是完整作者关系论文计数，不据此推算 paper_count。以上复用同一套启动和重启命令，不访问线上知识库。真实 Agent 已通过 funding_search 接入候选注册与 LLM 选择；离线单测复用这份 fixture 核对选中后的正式 Block，不启动此 E2E 栈。
 
 `assets/FileBlock/blocks.json` 含全部五个必填字段（本协议没有可选字段），url 中的 session_id 在预置会话创建后替换为真实 Backend 会话 ID。任务/Run 的测试标识携带该 ID，避免同一场景多次创建会话后下载 URL 串到其他会话。文件不经公开静态目录提供，而由同一个 Mock 的 `/internal/v2/sessions/{id}/files` 返回白名单文件的 base64 字节，真实 Backend 会话归属校验、Gateway、BFF 和下载响应头全部沿用生产实现。Mock 内部接口也要求服务令牌、正确 owner 和已发布会话；任意路径不落到本地文件读取。
 
@@ -80,6 +80,8 @@ FileBlock 验证包含：完整字段经 Backend/SSE/历史保持不变、不同
 覆盖：有效 ImageBlock 的字段完整性、内部 Agent API 实际请求、Backend SSE 和事件序号回放、历史读取、图片可达、引用跳转、刷新恢复、空说明及加载失败占位；非法 URL、无对应 Reference 和重复 Block ID 必须使 Backend 拒绝最终结构化快照。其余旧文本沿用现有降级规则。
 
 PaperCard 额外覆盖：完整/空 data 经真实 Backend 校验、SSE 和历史读取保持原样；未知 data 字段、非法年份、缺失引用拒绝；浏览器卡片与 Markdown 共用首次引用编号、摘要三行截断、刷新恢复、标题及底部入口进入实际论文详情页。缺省 data 的协议支持继续由单元测试覆盖，不再提供重复的手动预览场景。
+
+真实 Agent 的 `paper_search`、`paper_detail` 已复用可选候选注册、LLM 选择和流式插卡；离线测试复用现有 `assets/KnowledgeEntity/paper-card.json` 核对正式 Block，并覆盖卡片与正文共用 References、简报省略项的选择和历史/断点恢复。这些离线测试不启动 E2E 栈，也不调用真实模型或知识库。
 
 `assets/KnowledgeEntity/paper-card.json` 使用真实知识库 ID `paper:nt4lmgz7v9_openreview:35ddb0778768`，标题为 Fast Flow-based Visuomotor Policies via Conditional Optimal Transport Couplings（CoRL 2025）。2026-12-03 已通过现有知识库检索及 `/api/kg/paper?paperId=...` 详情接口确认 200；展示字段取自详情响应，不把 arXiv 编号猜作知识库 ID。Attention Is All You Need 仅是视觉示例，本 fixture 选用已确认可访问的记录。
 

@@ -29,7 +29,10 @@ from app.integrations.knowledge.schemas import (
 
 
 DEFAULT_TIMEOUT_SECONDS = 30.0
-SCHOLAR_AVATAR_PATH = re.compile(r'/images/scholars_[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.(?:jpe?g|png|webp)')
+KNOWLEDGE_IMAGE_PATH = re.compile(
+    r'/images/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)',
+    re.IGNORECASE,
+)
 SCHOLAR_AVATAR_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
 SCHOLAR_AVATAR_MAX_BYTES = 4 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -111,7 +114,7 @@ class KnowledgeBaseClient:
         )
 
     async def scholar_avatar(self, path: str) -> tuple[bytes, str]:
-        if not SCHOLAR_AVATAR_PATH.fullmatch(path):
+        if not KNOWLEDGE_IMAGE_PATH.fullmatch(path):
             raise KnowledgeIntegrationError.not_found()
         if not self.base_url:
             raise KnowledgeIntegrationError.not_configured()
@@ -184,6 +187,14 @@ class KnowledgeBaseClient:
         )
         return cast(UpstreamScholarResponse, body)
 
+    async def curated_tree(self) -> list[dict[str, Any]]:
+        body = await self._request_json(
+            'GET', '/api/v1/topics/tree',
+            params={'taxonomy': 'curated', 'enabled': 'true'},
+            validate=lambda value: isinstance(value.get('tree'), list),
+        )
+        return body['tree']
+
     async def topic_tree(self) -> list[dict[str, Any]]:
         body = await self._request_json(
             'GET', '/api/v1/topics/tree',
@@ -246,7 +257,7 @@ class KnowledgeBaseClient:
         body = await self._request_json(
             'GET',
             '/api/kg/paper',
-            params={'paperId': paper_id},
+            params={'paperId': paper_id, 'author_format': 'objects'},
             validate=lambda value: isinstance(value.get('paper_id'), str) and bool(value['paper_id'].strip()),
         )
         return cast(UpstreamPaperResponse, body)

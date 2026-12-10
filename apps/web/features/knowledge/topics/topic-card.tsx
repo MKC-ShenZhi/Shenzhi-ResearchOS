@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { BookOpen, Network } from "lucide-react";
+import { mapDetailHref } from "./topic-map-data";
 import { TopicCover } from "./topic-cover";
 import { TopicFollowButton } from "@/features/knowledge/interactions/components/topic-follow-button";
 import { TopicFollowerCount } from "@/features/knowledge/interactions/components/topic-follower-count";
@@ -32,16 +33,18 @@ function CreatorLogo() {
 export function TopicCard({
   topic,
   returnTo,
+  occurrence,
   featured = false,
 }: {
   topic: KnowledgeTopic;
   returnTo: string;
+  occurrence?: string;
   featured?: boolean;
 }) {
   const author = typeof topic.author === "string" ? { name: topic.author } : topic.author;
   const authorName = author?.name;
   const description = topic.descriptionZh || topic.descriptionEn;
-  const href = topicHref(topic.id, returnTo);
+  const href = occurrence ? mapDetailHref(topic.id, occurrence, returnTo) : topicHref(topic.id, returnTo);
 
   return (
     <article className="group flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-pop">

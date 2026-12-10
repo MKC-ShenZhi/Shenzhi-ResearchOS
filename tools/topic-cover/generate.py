@@ -140,7 +140,7 @@ def load_figure(origin, paper, cache):
         return Figure(source, image, signature), None
     except HTTPError as error:
         return None, f"image_http_{error.code}"
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
         return None, f"unusable_{type(error).__name__}"
 
 
@@ -311,9 +311,29 @@ def diagonal_strips(figures):
 
 def cover_filename(topic_id):
     match = re.fullmatch(r"openalex:topic:(T[0-9]+)", topic_id)
-    if not match:
-        raise ValueError(f"Invalid OpenAlex Topic ID: {topic_id!r}")
-    return f"{match[1]}.webp"
+    if match:
+        return f"{match[1]}.webp"
+    encoded = topic_id.encode("utf-8").hex()
+    if ":" not in topic_id or topic_id.startswith("openalex:") or len(encoded) > 240:
+        raise ValueError(f"Invalid Topic ID: {topic_id!r}")
+    return f"map-{encoded}.webp"
+
+
+def curated_topics(origin):
+    url = f"{origin}/api/v1/knowledge/curated-topics/tree"
+    roots = json.loads(read_url(url, "application/json", 32_000_000))["data"]["tree"]
+    pending = list(reversed(roots))
+    ids = {}
+    while pending:
+        node = pending.pop()
+        pending.extend(reversed(node.get("children") or []))
+        if (node.get("level") == "topic" and node.get("enabled") is True
+                and node.get("matchingEnabled") is not False
+                and (node.get("paperCount") is None or node["paperCount"] >= REQUIRED_FIGURES)):
+            ids[node["id"]] = None
+    if not ids:
+        raise ValueError("No eligible map topics")
+    return list(ids)
 
 
 def catalog_topics(origin):
@@ -350,7 +370,8 @@ def generate_topic(args, origin, topic_id, excluded):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group(required=True)
-    scope.add_argument("--topic", help="OpenAlex Topic ID, e.g. openalex:topic:T10028")
+    scope.add_argument("--topic", help="Topic ID, e.g. openalex:topic:T10028")
+    scope.add_argument("--curated", action="store_true", help="Generate covers for eligible map topics")
     scope.add_argument("--all", action="store_true", help="Generate covers for the current Topic catalog")
     parser.add_argument("--origin", default="http://localhost:3000")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT_DIR)
@@ -372,9 +393,13 @@ def main():
         parser.error("Provide an HTTP(S) origin without credentials or a path, and at least one page")
 
     try:
-        topic_ids = catalog_topics(origin) if args.all else [args.topic]
-        if not args.all:
+        if args.curated:
+            topic_ids = curated_topics(origin)
+        elif args.all:
+            topic_ids = catalog_topics(origin)
+        else:
             cover_filename(args.topic)
+            topic_ids = [args.topic]
         excluded = json.loads(Path(__file__).with_name("excluded-images.json").read_text(encoding="utf-8"))
         args.cache.mkdir(parents=True, exist_ok=True)
     except (OSError, ValueError, TypeError, KeyError) as exc:

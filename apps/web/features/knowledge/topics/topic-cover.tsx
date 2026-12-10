@@ -9,18 +9,22 @@ export function TopicCover({ topicId, name, eager = false, className = "" }: {
   eager?: boolean;
   className?: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // Match the filename-safe suffix used by the cover generator.
   const openAlexId = /^openalex:topic:(T[0-9]+)$/.exec(topicId)?.[1];
-  return openAlexId && !failed ? (
+  const mapId = Array.from(new TextEncoder().encode(topicId), byte => byte.toString(16).padStart(2, "0")).join("");
+  const filename = openAlexId ?? (topicId.includes(":") && mapId.length <= 240 ? "map-" + mapId : null);
+  const sources = [filename && `/topic-covers/${filename}.webp`].filter(Boolean);
+  const src = sources[attempt];
+  return src ? (
     <Image
-      src={`/topic-covers/${openAlexId}.webp`}
+      src={src}
       alt={`${name}主题封面`}
       fill
       loading={eager ? "eager" : "lazy"}
       unoptimized
       className={`object-cover ${className}`}
-      onError={() => setFailed(true)}
+      onError={() => setAttempt(attempt + 1)}
     />
   ) : (
     <div role="img" aria-label={`${name}默认封面`} className="absolute inset-0 bg-gradient-to-br from-primary/20 via-primary/5 to-brand-cyan/20" />

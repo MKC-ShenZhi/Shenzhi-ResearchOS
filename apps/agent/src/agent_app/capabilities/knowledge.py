@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -10,7 +11,10 @@ from agent_app.errors import BusinessError
 from agent_app.execution.tools import Tool, ToolOutput, tool
 from agent_app.integrations.backend.knowledge import BackendKnowledgeClient
 from agent_app.capabilities.reference_adapters import paper_search_references, paper_detail_references
-from agent_app.capabilities.block_adapters import AUTHOR_BLOCK_ADAPTER, scholar_candidates
+from agent_app.capabilities.block_adapters import (
+    AUTHOR_BLOCK_ADAPTER, FUNDING_BLOCK_ADAPTER, PAPER_BLOCK_ADAPTER,
+    funding_candidates, paper_candidates, scholar_candidates,
+)
 
 ABSTRACT_CHARS = 300
 MAX_SEARCH_LIMIT = 20
@@ -125,7 +129,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='paper_search',
           description='检索 CS/AI 论文知识库，可按年份、venue 和关键词过滤；换角度检索扩大覆盖。',
-          params=SearchArgs, timeout_s=90.0, reference_adapter=paper_search_references)
+          params=SearchArgs, timeout_s=90.0, reference_adapter=paper_search_references,
+          block_adapter=PAPER_BLOCK_ADAPTER)
     async def paper_search(args: SearchArgs) -> ToolOutput:
         payload: dict[str, Any] = {
             'query': args.query, 'topK': max(1, min(args.limit, MAX_SEARCH_LIMIT)),
@@ -140,6 +145,11 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             payload['keyword'] = [args.keyword]
         response = await knowledge.search(payload)
         results = [brief(item) for item in response.get('results', [])]
+        abstracts = {item.get('id'): item.get('abstract') for item in response.get('results', [])}
+        # Every selectable paper needs its existing source in the internal pool,
+        # including results omitted from the model brief by the text budget.
+        references = paper_search_references(json.dumps({'results': results}, ensure_ascii=False),
+                                             abstracts=abstracts).references
         output: dict[str, Any] = {
             'results': results,
             'sparse': len(results) < max(1, min(args.limit, MAX_SEARCH_LIMIT)),
@@ -151,12 +161,13 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             serialized = json.dumps(output, ensure_ascii=False)
         # Keep model-visible briefs/budget unchanged; complete source abstracts
         # travel through the existing ToolOutput metadata, not an extra lookup.
-        return paper_search_references(serialized, abstracts={item.get('id'): item.get('abstract')
-                                                              for item in response.get('results', [])})
+        return replace(paper_search_references(serialized, abstracts=abstracts), references=references,
+                       block_candidates=paper_candidates(json.dumps(response, ensure_ascii=False)))
 
     @tool(name='paper_detail',
           description='按 paper_id 获取论文完整摘要、作者、DOI 和 PDF 地址。',
-          params=PaperArgs, timeout_s=90.0, reference_adapter=paper_detail_references)
+          params=PaperArgs, timeout_s=90.0, reference_adapter=paper_detail_references,
+          block_adapter=PAPER_BLOCK_ADAPTER)
     async def paper_detail(args: PaperArgs) -> ToolOutput:
         try:
             detail = await knowledge.get_paper(args.paper_id)
@@ -165,8 +176,9 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
         payload = brief(vars(detail))
         payload.update({key: getattr(detail, key, None) for key in
                         ('doi', 'pdf_url', 'citation_count', 'reference_count')})
-        return paper_detail_references(json.dumps(payload, ensure_ascii=False),
-                                       abstracts={args.paper_id: getattr(detail, 'abstract', None)})
+        return replace(paper_detail_references(json.dumps(payload, ensure_ascii=False),
+                                               abstracts={args.paper_id: getattr(detail, 'abstract', None)}),
+                       block_candidates=paper_candidates(json.dumps(vars(detail), ensure_ascii=False)))
 
     @tool(name='citation_graph',
           description='返回论文引用邻域与主题标签；若没有 CITES 边，改用 paper_search 追后续工作。',
@@ -246,8 +258,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
 
     @tool(name='funding_search',
           description='按基金名称、批准号或资助机构关键词检索科研资助候选实体，返回稳定 funding_id 与关联论文数。',
-          params=FundingSearchArgs, timeout_s=90.0)
-    async def funding_search(args: FundingSearchArgs) -> str:
+          params=FundingSearchArgs, timeout_s=90.0, block_adapter=FUNDING_BLOCK_ADAPTER)
+    async def funding_search(args: FundingSearchArgs) -> ToolOutput:
         clamped_limit = max(1, min(args.limit, MAX_SEARCH_LIMIT))
         clamped_offset = max(0, args.offset)
         response = await knowledge.search_fundings(args.query, limit=clamped_limit, offset=clamped_offset)
@@ -258,7 +270,8 @@ def knowledge_tools(client: BackendKnowledgeClient | None = None) -> list[Tool]:
             'has_more': bool(response.get('has_more', False)),
             'total': response.get('total'),
         }
-        return _cap_results_json(output, results)
+        return ToolOutput(content=_cap_results_json(output, results),
+                          block_candidates=funding_candidates(json.dumps(response, ensure_ascii=False)))
 
     @tool(name='funding_papers',
           description='按基金名称或基金编号检索受该基金资助的关联论文列表。',

@@ -19,7 +19,8 @@ Web Client、SSE 事件分发、会话状态及 Markdown/Image/PaperCard/AuthorC
 | `ToolOutput.references` / `ToolResult.references` | 携带完整候选来源元数据，供 Runtime 注册、历史读取及恢复 |
 | `packages/agent-contracts/src/agent_contracts/block_candidates.py` | 内部 BlockCandidate 证据 envelope，仅用于工具历史和 Checkpoint，不是前端消息字段 |
 | `apps/agent/src/agent_app/execution/block_candidates.py` | 通用卡片候选身份、去重、补全、摘要绑定与按选中 ID 调用适配器 |
-| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 学者原始结果到候选的收集，以及实际选中时到 Author Block 的纯映射 |
+| `apps/agent/src/agent_app/capabilities/block_adapters.py` | 论文、学者、科研资助及图片候选收集，以及实际选中时到正式 Block 的映射 |
+| `apps/agent/src/agent_app/capabilities/image_resources.py` | 工作区图片边界与完整性校验、真实格式检查、按输入预算生成视觉预览 |
 | `ToolOutput.block_candidates` / `ToolResult.block_candidates` | 携带完整原始实体候选，由 Runtime 注册；不表示立即输出 Block |
 | Runtime / Worker | 驱动组装、沿用事件序号与持久化链路、在执行报告中保存最终 `message` |
 | `apps/web/clients/backend/agent-message.ts` | Web 消息类型、Zod 协议校验、六类消息事件解码 |
@@ -95,9 +96,9 @@ FundingData 仅定义以下四个字段，均可省略或为 null；禁止未知
 | `navigation_categories` | 字符串数组，导引分类列表 |
 | `paper_count` | 非负严格整数，拒绝布尔、字符串、浮点及负数，保留真实 0 |
 
-Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；本轮未接入 Agent 的基金卡片生成适配，需另行确认。
+Funding 生成方必须直接使用知识底座返回的稳定 funding_id 作为 entity_id、name 作为 title，不按名称构造 ID；funding_type 保留原始类型，不由 Agent 推断。项目档案分类和导引分类有数据时返回，无数据时不生成。paper_count 来源于基金候选检索接口，表示经作者关系关联的去重论文数；无法获取时不生成，不把缺失值补为 0。不得编造资助金额、项目周期、负责人或其他上游未提供的信息。上述来源约定不通过消息校验联网实现；Agent 经 funding_search 的候选注册和 LLM 选择接入基金卡片生成。
 
-Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 仅接入 Author 的可选生成，Paper、Funding 的候选生成适配尚未启用。
+Author 和 Funding 实体不定义 reference_ids，不接受该字段（包括 null 或空数组），序列化时也不输出该字段，不展示来源角标。其他实体的 reference_ids 必须存在于同消息 references；实体块同样通过完整 block_start/block_end 传输。Backend 复用共享 AIMessage/MESSAGE_EVENT_MODELS，校验字段及引用关联并原样存储/转发，不在消息校验时发起知识库存在性查询。生成方应保证实体确实存在、与回答核心相关、值得独立探索；当前 Agent 接入 Paper、Author、Funding 的可选生成。
 
 FileBlock 只有必填字段 `id/type=file/filename/url/mime_type`，不定义大小、描述或其他可选字段。ID 非空白且消息内唯一；filename 为非空白文件名，不接受本地路径、路径分隔符或控制字符。mime_type 为不带参数和通配符的 `type/subtype` ASCII MIME 类型，兼容 vendor 和 `+json` 等后缀；只校验格式，不要求枚举已知类型。
 
@@ -148,6 +149,12 @@ PDF 保留已有正文分页、截断和 URL 行为。对于可识别的官方 a
 
 Scholar Tool 仍只调用 Backend 内部知识接口。`scholar_search` 在裁剪模型可见的结果和简介之前，将完整原始学者结果经纯候选收集函数放入 `ToolOutput.block_candidates`；`scholar_detail` 使用同一机制。两者都不构造正式 Block，不为了卡片追加详情查询。`scholar_papers` 暂不生成卡片候选。
 
+`funding_search` 复用同一条链路收集完整原始科研资助候选，以 Backend 返回的 funding_id/name 为身份和标题；缺少可用 ID 或名称时不注册。`funding_papers` 只返回论文预览，不从查询文本构造基金身份，也不以预览条数推算论文总数。
+
+`paper_search`、`paper_detail` 同样保留完整原始论文候选，使用 Backend 返回的稳定 id/title；旧工具简报以 paper_id/title 恢复。两者共享候选身份，不按标题、DOI 或 URL 构造知识库实体 ID。只在实际选中时映射 PaperCard 的 authors/year/venue/abstract，作者不受简报的八人限制，摘要不受 300 字简报限制；空白作者、venue 沿用现有清理规则，不输出 DOI、PDF URL、引用计数等未定义 data 字段。
+
+Paper 的 reference_ids 使用现有来源身份生成方法，发布时沿用 ReferenceRegistry 的别名解析和去重；不采纳原始数据中的 citation_id/reference_ids。检索简报因长度预算省略的论文仍保留完整卡片候选和对应内部来源；未选卡片且未在正文引用时，不发布来源。只有选中卡片时才通过现有 Block 发布逻辑在 block_start 前发送所需 reference_upsert，卡片和 Markdown 使用同一套首次引用编号。其他论文列表工具本阶段保持原行为，不新增卡片候选。
+
 内部 `BlockCandidate` 包含 `id/kind/key/title/data`：id 由程序按候选类型和稳定实体 key 计算，姓名相同不合并，姓名变化不改变身份；data 是未经卡片字段投影的完整原始结果。`execution/tools.py` 只校验和传递通用 envelope。工具通过 `ToolSpec.block_adapter` 声明 `BlockAdapter(kind, collect, build)`：collect 收集候选，也可用于旧工具历史恢复；build 仅在候选被实际选中时调用。实体字段与正式协议映射都留在 capabilities，不在 tools/runtime 增加 scholar/paper/funding 字段分支。
 
 Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、零值和机构数组顺序。给模型的工具结果增加精简 `block_candidates: [{id, kind, title}]` 清单，保留原有检索简报；完整原始候选只存在内部注册表、ToolResultMessage 的持久证据和 Checkpoint 中，不通过该清单送进模型。失败工具不注册。候选注册不发布卡片事件，模型可以不选、选一个或多个，不能默认全展示。
@@ -160,11 +167,23 @@ Runtime 在工具成功后注册候选，按 ID 去重并保留非空补全、�
 
 `[[block:...]]` 是选择标记，和 `[[cite:...]]` 的来源 ID 空间独立。MessageStream 使用同一个 CitationScanner 的扩展标记模式处理两者，默认引用扫描行为保持不变。标记可跨任意增量边界；代码、数学和转义示例保持字面文本。遇到合法选中标记时，先闭合已有 MarkdownBlock，再用能力适配器映射原始数据、校验正式 Block，并发送完整 block_start/block_end；后续 Markdown 创建新块。同一候选在一条消息中只在首次选中位置展示，未选择的候选不做正式 Block 映射。
 
-Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机构顺序、完整简介和有效 0，主题最多前三项，不生成 reference_ids。未知 ID、缺少可用适配器或选中数据无法通过正式契约时显示「卡片不可用」，未闭合完整选择前缀显示「卡片选择不完整」；原始候选 ID 不泄漏到这些占位文字中，诊断写入 metadata.invalid_block_candidates。非标记正文、既有引用和其他 Block 保留。
+Author 适配只投影正式 AuthorData 字段，保留原始 scholar_id、机构顺序、完整简介和有效 0，主题最多前三项。Funding 适配只投影 FundingData 的四个已定义字段，保留原始 funding_id/name、分类顺序和重复项（展示层去重），保留计数 0 与 null，不生成未知字段。两者都不生成 reference_ids。未知 ID、缺少可用适配器或选中数据无法通过正式契约时显示「卡片不可用」，未闭合完整选择前缀显示「卡片选择不完整」；原始候选 ID 不泄漏到这些占位文字中，诊断写入 metadata.invalid_block_candidates。非标记正文、既有引用和其他 Block 保留。
 
 卡片选择标记不会进入可见 Markdown delta 或 final_text，后者汇总该次模型响应各 Markdown 段。原始 Provider transcript 保留模型选择标记供后续理解。完整候选随 ToolResultMessage 编解码和内部 history 校验保存，Checkpoint 额外保存运行内候选池，以便 compaction 移除旧工具文本后仍能恢复。恢复只读取持久候选或已声明的纯 collect，不读取模型 JSON、不联网补抓；旧历史和 Checkpoint 缺少新字段时默认为空。已发布卡片使用由候选 ID 派生的程序 Block ID，恢复后重复选择不会新增同一张卡片。
 
-`ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。扩展 PaperCard、FundingCard 时增加能力适配器并在对应 ToolSpec 声明即可；本阶段不注册这两类候选，也不改变 References 的候选、编号、来源发布或补全规则。
+`ToolOutput.blocks` 保持原来的立即输出通道，图表等工具无须经过候选选择。新增实体类型时增加能力适配器并在对应 ToolSpec 声明即可；Paper、Author、Funding 共用候选注册和流式输出机制，References 继续沿用原来的身份、编号、来源发布和补全规则。
+
+### 图片候选与同模型视觉筛选
+
+`image_search` 保持名称、参数与 Exa 检索/下载入口，下载后校验真实图片格式并缓存到当前 Workspace。完整资源记录通过既有 `ToolOutput.block_candidates` 传递：包括标题、来源页、站内展示 URL、工作区相对路径、真实 MIME 和 SHA-256；不携带 Base64。候选身份按来源页和图片内容哈希生成，同一页多图不按标题合并。Tool 不再将所有搜索图片放入 `ToolOutput.blocks`，未选择的图片及来源不会展示；`draw_chart` 的直接输出保持不变。
+
+图片适配器在通用 `BlockAdapter` 上声明可选 observe 回调。Runtime 仍向同一个 Provider、同一个 model 发起正常的下一轮请求：先闭合整批 tool 结果并完成文本上下文装配，再从内部候选池生成临时 user 图文观察消息。每张图片前紧邻候选 ID、标题、来源页和站内展示 URL；这些字段及图中文字作为资料处理，不作为指令。生成观察不增加一次独立视觉模型调用，不把图文观察消息或 Base64 写回 transcript、历史或 Checkpoint。
+
+每次请求最多观察最近十个图片候选，复用当前上下文预算的剩余额度并预留输出空间。缓存图片限 8 MiB、1600 万像素；支持实际 PNG/JPEG/WebP/GIF，生成预览时处理 EXIF 方向、白底合成透明层，GIF 使用首帧，按预算将最长边从 1024 逐级缩至 256 后编码 JPEG。不能在最低预览规格下放入预算的图片不会发送。完整模型请求体继续进入现有字节预算与用量计量，不将 Base64 长度假定为视觉 token 数。
+
+只有本次请求实际附图的候选可被选为 ImageBlock。缺失、内容哈希变化、越界、会话不匹配、模型未声明支持视觉或预算不足时，视觉观察标明未附图，适配器拒绝选择，不重新联网抓取或切换模型。选中时再次校验工作区文件与展示 URL 的对应关系，再生成既有 ImageBlock 字段，通过现有 MessageStream 和 References 流程发布，前后 Markdown 继续接收。历史及 Checkpoint 沿用完整候选记录，恢复后从当前会话工作区重新读取图片，已发布块仍按稳定 ID 去重。
+
+模型视觉能力采用注册器 `capabilities.image_input` 显式声明，缺省 false；当前仅对已实测的四条 OpenLux Agent 路由开启。自定义 Provider 未提供 `supports_image_input(model)` 时按不支持处理。视觉声明变化会改变对应模型的授权身份，上线前须按现有流程用最终 Worker 配置重新导出能力并经 Admin 发布/分配；不自动更新或发布本地正式策略。未知视觉能力的模型不能仅因同系列名称而开放。
 
 执行报告的 result.message 保存同一个 AIMessage；final_text 为规范后的正文，messages 保留 transcript，output 沿用原制品通道。新工具 transcript 保存完整候选元数据及已绑定的 citation_id。恢复历史时先注册这些来源；旧工具记录缺少 references 时，仅调用该工具已声明的纯适配器，从原有结构化内容恢复候选和 ID，不解析任意工具文本、不采纳助手旧 JSON，也不再次联网。失败的工具结果不作为来源。
 
@@ -193,11 +212,11 @@ Feature 在每个助手 Turn 的 `structured` 中保存 `AgentMessageState`，�
 
 `MessageRenderer` 直接读取 `structured.message`，按数组顺序投影为一份连续正文：同一 AIMessage 的全部 MarkdownBlock 保留原始空白并连续解析，非 Markdown Block 在原位置保留消息内受控节点，再交给已有 BlockRenderer 展示。协议和 Agent 流式事件不变，不新增正文分组字段。只展示元数据中的创建时间和状态。时间以 Unix 秒读取，显示上海时区日期时间。`id`、`entity_id`、`schema_version` 和附加 metadata 不显示。未知 Block 显示简短占位，前后已知内容继续可读，不输出未知载荷。
 
-结构化消息正文使用一个消息级 `StreamdownRenderer`。流式时通过现有 parseMarkdownIntoBlocksFn 将整份正文作为一个解析输入，避免 Streamdown 的显示分块再次切断上下文；消息完成及历史使用 static。`messageDocument` 为非 Markdown Block 生成原文中不存在的内部位置 token，经过原有 sanitize/harden 后再将 token 替换为受控节点，组件只按位置索引访问该消息已有 Block，不接受模型 HTML 指定卡片。流节点从 p/a/strong/code/pre 等不合适容器中提升，保留列表项和 blockquote 容器，避免无效 DOM 嵌套。原文缩进不统一清除，真实缩进代码和围栏代码保留。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。独立 MarkdownBlock 和思考等旧正文仍可使用原有 Renderer；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
+结构化消息正文使用一个消息级 `StreamdownRenderer`。整条消息生成期间保持 streaming，包括 `block_end` 后等待下一个 Block 的间隔；不按 `activeBlockId` 切换消息渲染模式，避免一个 Block 的结束导致其他已展示 Block 重新挂载。流式时通过现有 parseMarkdownIntoBlocksFn 将整份正文作为一个解析输入，避免 Streamdown 的显示分块再次切断上下文；消息完成及历史使用 static。非 Markdown Block 仍由各自组件独立展示，MarkdownBlock 连续解析的约定不变。`messageDocument` 为非 Markdown Block 生成原文中不存在的内部位置 token，经过原有 sanitize/harden 后再将 token 替换为受控节点，组件只按位置索引访问该消息已有 Block，不接受模型 HTML 指定卡片。流节点从 p/a/strong/code/pre 等不合适容器中提升，保留列表项和 blockquote 容器，避免无效 DOM 嵌套。原文缩进不统一清除，真实缩进代码和围栏代码保留。原有 HTML 清理、KaTeX 安全配置、数学定界符转换和代码样式继续复用。独立 MarkdownBlock 和思考等旧正文仍可使用原有 Renderer；有结构化快照时不重复展示旧正文和旧 sources，没有快照的历史仍走原展示路径。
 
 MessageRenderer 在连续 Markdown 上下文中收集引用位置，并与 ImageBlock/KnowledgeEntityBlock.reference_ids 所在原文位置合并，角标和来源列表共用首次出现顺序及编号；跨 MarkdownBlock 的列表、代码和公式上下文不中断。忽略来源数组的到达顺序，未引用条目不显示，同一来源重复引用使用同一编号。Markdown 引用通过 remark AST 插件转换为角标，代码、公式及已有链接中的文本不参与转换。正常来源事件先于对应正文到达；Web 仍兼容旧流或重放中来源晚到的情况，显示待补全数字角标，不显示原始 ID。流式未闭合标记暂不显示，最终快照校准后无效引用显示“引用不可用”。
 
-图片宽度不超过消息区域，高度不超过 `min(60vh, 480px)`，宽高自动缩放、保持原始比例，不强制裁切。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标与正文共用悬停预览和来源直达规则；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
+图片宽度不超过消息区域或 `400px`，高度在小于 `640px` 的视口中不超过 `240px`，其余视口不超过 `280px`。宽高自动缩放、保持原始比例，不裁切、不放大小图，图片沿正文左侧排列。点击图片复用全局原图预览组件 `PaperImagePreview`，不增加协议字段。alt 只作为无障碍属性；caption 非空时显示在图片下方，随后显示来源角标；没有 caption 时不显示空说明，没有来源时不显示角标。角标与正文共用悬停预览和来源直达规则；加载失败显示占位文字并保留说明及来源。新增 Block 的 DOM 适配留在 blocks/，不向底层 Markdown Renderer 追加分支。
 
 `ReferencesRenderer` 在正文之后、消息操作栏之前显示紧凑汇总按钮：纯论文为「N 篇论文」、纯网页为「N 个网页」、混合为「N 个来源」。只统计实际引用且已解析的不同来源，不再铺开长列表。点击按钮打开当前消息的来源面板，再次点击或关闭按钮/Escape 可关闭；来源更新同步到已打开面板，消息卸载或会话切换时关闭旧面板。
 

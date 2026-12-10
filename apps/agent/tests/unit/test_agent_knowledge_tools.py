@@ -76,7 +76,14 @@ class PaperSearchOutputTests(unittest.IsolatedAsyncioTestCase):
         retained = json.loads(output.content)['results']
         self.assertTrue(retained)
         self.assertNotIn('references', json.loads(output.content))
-        self.assertEqual(len(output.references), len(retained))
+        # Omitted briefs remain selectable cards and need their existing source
+        # in the internal pool; neither pool is published before selection.
+        self.assertEqual(len(output.references), len(service.results))
+        self.assertEqual(len(output.block_candidates), len(service.results))
+        self.assertEqual(output.blocks, ())
+        sources = {reference.entity_id: reference.id for reference in output.references}
+        for item in retained:
+            self.assertEqual(item['citation_id'], sources[item['paper_id']])
 
         async def get_paper(_paper_id):
             return SimpleNamespace(**service.results[0], doi='10.1/test',
@@ -92,6 +99,7 @@ class PaperSearchOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['authors'], ['Ada'])
         self.assertNotIn('references', payload)
         self.assertEqual(detailed.references[0].abstract, service.results[0]['abstract'])
+        self.assertEqual(detailed.block_candidates[0].id, output.block_candidates[0].id)
         self.assertLessEqual(len(payload['abstract']), 301)
 
 
@@ -253,10 +261,13 @@ class FundingAndPaperSanitizationTests(unittest.IsolatedAsyncioTestCase):
                 }
 
         tools = {item.spec.name: item for item in knowledge_tools(FakeFundingService())}
-        fs_out = json.loads(await tools['funding_search'].execute(
+        output = await tools['funding_search'].execute(
             ToolCall('fs1', 'funding_search', {}),
             tools['funding_search'].spec.params_model(query='NSFC', limit=10, offset=0),
-        ))
+        )
+        fs_out = json.loads(output.content)
+        self.assertEqual(output.blocks, ())
+        self.assertEqual(output.block_candidates[0].data['amount'], 500000)
         row = fs_out['results'][0]
         self.assertEqual(row['funding_id'], 'fund:1')
         self.assertEqual(row['paper_count'], 0)

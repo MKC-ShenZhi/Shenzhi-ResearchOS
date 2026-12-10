@@ -36,6 +36,19 @@ def paper_detail_references(content: str, *, abstracts: dict | None = None) -> T
     return ToolOutput(content=json.dumps(payload, ensure_ascii=False), references=(reference,) if reference else ())
 
 
+def image_reference(item: dict):
+    url = item.get('source_url')
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        parts = urlsplit(url)
+        if parts.scheme not in {'http', 'https'} or not parts.hostname:
+            return None
+        return source_reference(type='webpage', title=item.get('title') or parts.hostname, url=url)
+    except ValueError:
+        return None
+
+
 def web_search_references(content: str) -> ToolOutput:
     payload = json.loads(content)
     items = payload.get('result', []) if isinstance(payload, dict) else payload

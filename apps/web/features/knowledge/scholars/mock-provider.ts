@@ -40,7 +40,7 @@ export function createMockScholarProvider(latencyMs = 180): ScholarProvider {
       await wait(signal);
       const papers = [...new Set(DEMO_SCHOLAR_PAPER_IDS[id] ?? [])].flatMap((paperId) => {
         const paper = mockPaperDetail(paperId);
-        return paper ? [{ ...paper, platform_detail: false }] : [];
+        return paper ? [{ ...paper, authors: paper.authors, platform_detail: false }] : [];
       });
       return structuredClone({ items: papers.slice(offset, offset + limit), total: papers.length, limit, offset });
     },

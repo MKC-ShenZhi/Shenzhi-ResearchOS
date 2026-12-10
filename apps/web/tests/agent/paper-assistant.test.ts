@@ -129,6 +129,18 @@ test("Agent failures and aborts always leave the running state", () => {
   assert.equal(aborted.turns[1].error, undefined);
 });
 
+test("final result replaces provisional text and PDF warnings are deduplicated", () => {
+  let state = startedState();
+  state = paperAgentReducer(state, { type: "delta", assistantId: "assistant-1", text: "Reading the paper", turn: 1 });
+  for (let i = 0; i < 2; i++) state = paperAgentReducer(state, {
+    type: "read_paper_end", assistantId: "assistant-1", failed: true, stillReading: false,
+  });
+  state = paperAgentReducer(state, { type: "result", assistantId: "assistant-1", result: result() });
+  assert.equal(state.turns[1].content, "核心方法见第 3 页。");
+  assert.equal(state.turns[1].warnings.length, 1);
+  assert.equal(state.running, false);
+});
+
 test("read_paper tool failure remains visible instead of implying that the PDF was read", () => {
   let state = startedState();
   state = paperAgentReducer(state, { type: "read_paper_start" });

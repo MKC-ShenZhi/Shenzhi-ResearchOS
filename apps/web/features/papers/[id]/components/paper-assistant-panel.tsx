@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Flag, FlaskConical, Info, Lightbulb, Sparkles, Square, Target } from "lucide-react";
+import { ArrowUp, Flag, FlaskConical, Info, Lightbulb, Sparkles, Square, Target, X } from "lucide-react";
 import type { KnowledgePaperDetail } from "@/clients/knowledge";
 import { ErrorBubble } from "./error-bubble";
 import { MarkdownContent } from "./markdown-content";
 import { usePaperAgent } from "../use-paper-agent";
 import { MessageRenderer } from "../../../agent-chat/components/message-renderer";
 import { ReferenceWorkspace } from "../../../agent-chat/components/reference-workspace";
+
+import type { PaperSelectionContext } from "../paper-agent";
+import type { PaperTranslationResult, TranslationStatus } from "../paper-translation";
 
 const PAPER_PROMPTS = [
   { icon: Target, text: "这篇论文主要解决什么问题？" },
@@ -16,9 +19,23 @@ const PAPER_PROMPTS = [
   { icon: Flag, text: "这篇论文的主要结论是什么？" },
 ];
 
-export function PaperAssistantPanel({ paper }: { paper: KnowledgePaperDetail }) {
+export type PaperTranslationControls = {
+  selection: PaperSelectionContext | null; onClearSelection: () => void;
+  result: PaperTranslationResult | null; status: TranslationStatus; error: string | null;
+  targetLanguage: string; setTargetLanguage: (language: string) => void;
+  translate: (input: { sourceText: string; targetLanguage: string; source: "selection" | "abstract"; selection?: PaperSelectionContext }) => Promise<void>;
+  cancel: () => void; onExpand: (result: PaperTranslationResult) => void; onSaved: () => void;
+  onLocateSelection: (selection: PaperSelectionContext) => void;
+  activeKey: string | null;
+  getCached: (sourceText: string, language?: string, selection?: PaperSelectionContext) => PaperTranslationResult | null;
+};
+
+export function PaperAssistantPanel({ paper, selectionForQuestion, onRemoveQuestionSelection, translation }: {
+  paper: KnowledgePaperDetail; selectionForQuestion: PaperSelectionContext | null;
+  onRemoveQuestionSelection: () => void; translation: PaperTranslationControls;
+}) {
   const [value, setValue] = useState("");
-  const { turns, running, activity, send, stop } = usePaperAgent(paper);
+  const { turns, running, activity, send, stop, stopping, stopError } = usePaperAgent(paper);
   const threadRef = useRef<HTMLDivElement>(null);
   const nearBottom = useRef(true);
   const disabled = running;
@@ -32,7 +49,10 @@ export function PaperAssistantPanel({ paper }: { paper: KnowledgePaperDetail }) 
     if (disabled || !question.trim()) return;
     setValue("");
     nearBottom.current = true;
-    void send(question);
+    const selection = selectionForQuestion;
+    void send(question, selection ?? undefined);
+    if (selection) onRemoveQuestionSelection();
+    if (translation.selection) translation.onClearSelection();
   };
 
   return (
@@ -76,7 +96,7 @@ export function PaperAssistantPanel({ paper }: { paper: KnowledgePaperDetail }) 
             {turn.role === "user"
               ? <p className="mb-1 text-xs font-semibold text-muted">你</p>
               : <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-muted"><Sparkles className="size-3.5 text-primary" />Assistant</p>}
-            {turn.role === "user" ? <p className="whitespace-pre-wrap">{turn.content}</p> : <>
+            {turn.role === "user" ? <><p className="whitespace-pre-wrap">{turn.content}</p>{turn.selection && <blockquote className="mt-2 rounded-md border-l-2 border-primary/50 bg-background p-2 text-xs leading-5 text-muted"><p>论文原文 · 第 {turn.selection.pageNumber} 页</p><p className="mt-1 whitespace-pre-wrap break-words">{turn.selection.selectedText}</p><button type="button" onClick={() => translation.onLocateSelection(turn.selection!)} className="mt-1 text-primary underline">定位原文</button></blockquote>}</> : <>
               {turn.structured?.message ? <MessageRenderer message={turn.structured.message}
                 activeBlockId={turn.structured.activeBlockId} isStreaming={running && turn.status === "streaming"} />
                 : turn.content && <MarkdownContent text={turn.content} />}
@@ -93,11 +113,14 @@ export function PaperAssistantPanel({ paper }: { paper: KnowledgePaperDetail }) 
         ))}
       </div>
       <form className="shrink-0 px-4 pb-3 pt-2" onSubmit={(event) => { event.preventDefault(); submit(value); }}>
+        {selectionForQuestion && <div className="mb-2 rounded-xl border border-primary/20 bg-primary-soft/50 p-3">
+          <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[11px] font-medium text-primary">引用论文原文 · 第 {selectionForQuestion.pageNumber} 页</p><p className="mt-1 line-clamp-3 break-words text-xs leading-5 text-ink-2">{selectionForQuestion.selectedText}</p></div><button type="button" aria-label="移除原文引用" onClick={onRemoveQuestionSelection} className="rounded p-1 text-muted hover:bg-chip"><X className="size-4" /></button></div>
+        </div>}
         <div className="rounded-2xl border border-line bg-card shadow-card transition-colors focus-within:border-primary/60">
           <textarea aria-label="向论文 Assistant 提问" placeholder="询问这篇论文的正文内容…" maxLength={2000} rows={3} value={value} disabled={disabled} onChange={(event) => setValue(event.target.value)} className="block w-full resize-none bg-transparent px-3.5 pt-3 text-base outline-none placeholder:text-faint disabled:opacity-50 sm:text-sm" />
           <div className="flex justify-end px-2 pb-2">
             {running ? (
-              <button type="button" onClick={stop} aria-label="停止生成" title="停止生成" className="flex size-8 items-center justify-center rounded-full bg-ink text-card transition-colors hover:bg-ink/90">
+              <button type="button" onClick={() => void stop()} disabled={stopping} aria-label="停止生成" title={stopping ? "正在停止…" : "停止生成"} className="flex size-8 items-center justify-center rounded-full bg-ink text-card transition-colors hover:bg-ink/90 disabled:opacity-50">
                 <Square className="size-3 fill-current" />
               </button>
             ) : (
@@ -107,6 +130,8 @@ export function PaperAssistantPanel({ paper }: { paper: KnowledgePaperDetail }) 
             )}
           </div>
         </div>
+        {stopping && <p role="status" className="mt-2 text-xs text-muted">正在停止，请等待运行结果…</p>}
+        {stopError && <p role="alert" className="mt-2 text-xs text-muted">{stopError}</p>}
         <p className="mt-2 flex items-start gap-1 text-[11px] leading-4 text-faint">
           <Info className="mt-px size-3 shrink-0" />
           Assistant 可读取当前论文 PDF 并根据正文回答问题；扫描件、图表和图片中的内容可能无法识别。

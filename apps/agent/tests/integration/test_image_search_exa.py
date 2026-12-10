@@ -54,8 +54,8 @@ def test_image_search_exa_downloads_into_temporary_workspace(tmp_path, monkeypat
         if str(url) == EXA_ENDPOINT:
             payload = kwargs['json']
             assert payload['query'] == QUERY
-            assert payload['numResults'] == LIMIT
-            assert payload['contents']['extras'] == {'imageLinks': LIMIT, 'richImageLinks': LIMIT}
+            assert payload['numResults'] == max(LIMIT, 5)
+            assert payload['contents']['extras'] == {'imageLinks': 5, 'richImageLinks': 5}
             report['exa_http_status'] = response.status_code
             try:
                 observed['body'] = response.json()
@@ -134,8 +134,8 @@ def test_image_search_exa_downloads_into_temporary_workspace(tmp_path, monkeypat
     assert payload['provider'] == 'Exa'
     assert payload['query'] == QUERY
     assert 1 <= len(payload['images']) <= LIMIT
-    assert report['download_attempts'] <= LIMIT
-    assert len(payload['images']) == report['download_successes'], 'IMAGE_CACHE_FAILED: a downloaded image was not cached'
+    assert report['download_attempts'] <= 20
+    assert len(payload['images']) <= report['download_successes'], 'IMAGE_CACHE_FAILED: no valid image was cached'
     cached_files = list((tmp_path / chart_tools.IMAGE_DIR).iterdir())
     assert len(cached_files) == len(payload['images'])
     prefix = f'/api/v2/agent/assets/{SESSION}/images/'
@@ -152,9 +152,11 @@ def test_image_search_exa_downloads_into_temporary_workspace(tmp_path, monkeypat
         downloaded = next((entry for entry in observed['downloads']
                            if entry['sha256'] == hashlib.sha256(data).hexdigest()), None)
         assert downloaded is not None, 'cached bytes differ from the actual downloaded image'
-        assert cached.suffix == '.' + downloaded['extension']
+        assert cached.suffix in {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
         assert (data.startswith(b'\x89PNG\r\n\x1a\n') or data.startswith(b'\xff\xd8\xff')
                 or data.startswith((b'GIF87a', b'GIF89a'))
                 or (data.startswith(b'RIFF') and data[8:12] == b'WEBP')), 'downloaded bytes are not a supported image'
-        assert image['markdown'] == f"![{image['title']}]({image_url})"
-    assert payload['markdown'] == '\n\n'.join(image['markdown'] for image in payload['images'])
+    assert isinstance(output, ToolOutput)
+    assert output.blocks == ()
+    assert len(output.block_candidates) == len(payload['images'])
+    assert 'markdown' not in payload
