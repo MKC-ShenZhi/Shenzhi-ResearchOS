@@ -6,6 +6,9 @@ import subprocess
 import sys
 import unittest
 
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -128,4 +131,11 @@ class UnifiedLibraryMigrationTests(unittest.TestCase):
         self.assertEqual(execute(lambda conn: conn.scalar(text('SELECT count(*) FROM private_papers WHERE folder_id IS NOT NULL'))), 3)
         self.assertEqual(execute(lambda conn: conn.scalar(text("SELECT read_at IS NOT NULL FROM reading_history WHERE paper_id = 'explicit-read'"))), True)
         alembic('upgrade', 'head')
-        self.assertIn('038_unified_library', alembic('current'))
+        config = Config(str(ROOT / 'alembic.ini'))
+        config.set_main_option('script_location', str(ROOT / 'migrations'))
+        expected_heads = set(ScriptDirectory.from_config(config).get_heads())
+        current_heads = execute(lambda conn: conn.run_sync(lambda sync: MigrationContext.configure(sync).get_current_heads()))
+        self.assertEqual(set(current_heads), expected_heads)
+        columns = execute(lambda conn: conn.run_sync(lambda sync: {column['name'] for column in inspect(sync).get_columns('collection_items')}))
+        self.assertTrue({'source_type', 'source_id'} <= columns)
+        self.assertEqual(execute(lambda conn: conn.scalar(text('SELECT count(*) FROM private_papers'))), 3)

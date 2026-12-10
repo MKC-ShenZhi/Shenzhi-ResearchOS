@@ -89,34 +89,50 @@ class AgentKnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         })
 
     async def test_scholar_search_and_detail_project_only_author_data_fields(self):
-        profile = self.scholar()
-        page = ScholarProfilePage(items=[profile], limit=10, offset=0, total=1, has_more=False)
-        with patch.dict('os.environ', {'AGENT_SERVICE_TOKEN': 'test-knowledge-token'}), patch(
-            'app.api.knowledge.service.search_scholar_profiles', new=AsyncMock(return_value=page),
-        ), patch(
-            'app.api.knowledge.service.get_scholar_profile', new=AsyncMock(return_value=profile),
+        for affiliations in (
+            None,
+            [],
+            [{'institution': 'Analytical Engine Lab', 'position': None, 'path': None}],
+            [{'institution': 'Analytical Engine Lab', 'position': 'Researcher',
+              'path': '/api/v1/knowledge/scholar-avatar?path=institution.png'}],
         ):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
-                search_resp = await client.get(
-                    '/api/v2/agent/internal/knowledge/scholars/search',
-                    params={'q': 'Ada', 'limit': 10, 'offset': 0},
-                    headers={'Authorization': 'Bearer test-knowledge-token'},
-                )
-                detail_resp = await client.get(
-                    '/api/v2/agent/internal/knowledge/scholars/scholar:ada',
-                    headers={'Authorization': 'Bearer test-knowledge-token'},
-                )
-        self.assertEqual(search_resp.status_code, 200, search_resp.text)
-        search_wire = KnowledgeScholarSearchResponseWire.model_validate(search_resp.json())
-        self.assertEqual(search_wire.items[0].scholar_id, 'scholar:ada')
-        self.assertEqual(search_wire.items[0].metrics.source_work_count, 0)
-        self.assertIsNone(search_wire.items[0].metrics.i10_index)
-        self.assertNotIn('paper_count', search_resp.json()['items'][0]['metrics'])
-        self.assertNotIn('employment', search_resp.json()['items'][0])
+            with self.subTest(affiliations=affiliations):
+                profile = ScholarProfile.model_validate({**self.scholar().model_dump(), 'affiliations': affiliations})
+                original = profile.model_dump()
+                page = ScholarProfilePage(items=[profile], limit=10, offset=0, total=1, has_more=False)
+                with patch.dict('os.environ', {'AGENT_SERVICE_TOKEN': 'test-knowledge-token'}), patch(
+                    'app.api.knowledge.service.search_scholar_profiles', new=AsyncMock(return_value=page),
+                ), patch(
+                    'app.api.knowledge.service.get_scholar_profile', new=AsyncMock(return_value=profile),
+                ):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+                        search_resp = await client.get(
+                            '/api/v2/agent/internal/knowledge/scholars/search',
+                            params={'q': 'Ada', 'limit': 10, 'offset': 0},
+                            headers={'Authorization': 'Bearer test-knowledge-token'},
+                        )
+                        detail_resp = await client.get(
+                            '/api/v2/agent/internal/knowledge/scholars/scholar:ada',
+                            headers={'Authorization': 'Bearer test-knowledge-token'},
+                        )
+                self.assertEqual(search_resp.status_code, 200, search_resp.text)
+                search_wire = KnowledgeScholarSearchResponseWire.model_validate(search_resp.json())
+                self.assertEqual(search_wire.items[0].scholar_id, 'scholar:ada')
+                self.assertEqual(search_wire.items[0].metrics.source_work_count, 0)
+                self.assertIsNone(search_wire.items[0].metrics.i10_index)
+                self.assertNotIn('paper_count', search_resp.json()['items'][0]['metrics'])
+                self.assertNotIn('employment', search_resp.json()['items'][0])
 
-        self.assertEqual(detail_resp.status_code, 200, detail_resp.text)
-        detail_wire = KnowledgeScholarProfileWire.model_validate(detail_resp.json())
-        self.assertEqual(detail_wire.name_zh, '艾达')
+                self.assertEqual(detail_resp.status_code, 200, detail_resp.text)
+                detail_wire = KnowledgeScholarProfileWire.model_validate(detail_resp.json())
+                self.assertEqual(detail_wire.name_zh, '艾达')
+                expected = None if affiliations is None else [
+                    {key: affiliation.get(key) for key in ('institution', 'position')}
+                    for affiliation in affiliations
+                ]
+                self.assertEqual(search_resp.json()['items'][0]['affiliations'], expected)
+                self.assertEqual(detail_resp.json()['affiliations'], expected)
+                self.assertEqual(profile.model_dump(), original, 'Agent projection must preserve the Web profile and image path')
 
     async def test_scholar_papers_returns_agent_wire(self):
         page = ScholarPapersPage.model_validate({
