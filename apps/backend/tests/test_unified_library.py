@@ -19,6 +19,7 @@ from app.models.reading_history import ReadingHistoryRow
 from app.models.recommendation import BehaviorEventRow
 from app.schemas.knowledge import PaperSummary, Provenance
 from app.schemas.library import LibraryQuery
+from app.schemas.collections import FolderAppearance
 from app.services.library.collections import CollectionService
 from app.services.library.private_papers import PrivatePaperService
 from app.services.library.reading_history import ReadingHistoryService
@@ -95,6 +96,44 @@ class UnifiedLibraryTests(unittest.IsolatedAsyncioTestCase):
         await self.collections.move_paper(self.user, self.a, 'paper:1', self.b)
         self.assertEqual(await self.membership(), ({self.b}, ['read']))
         self.assertEqual(await self.collections.collector_counts(['paper:1']), {'paper:1': 1})
+
+    async def test_custom_folder_appearance_roundtrip_partial_update_and_reset(self):
+        created = await self.collections.create_folder(self.user, '外观',
+            appearance=FolderAppearance(icon_key='brain', color_key='purple'))
+        self.assertEqual((created.icon_key, created.color_key), ('brain', 'purple'))
+        stored = next(folder for folder in (await self.collections.folders(self.user)).folders if folder.id == created.id)
+        self.assertEqual((stored.icon_key, stored.color_key), ('brain', 'purple'))
+        renamed = await self.collections.rename_folder(self.user, created.id, '改名')
+        self.assertEqual((renamed.icon_key, renamed.color_key), ('brain', 'purple'))
+        recolored = await self.collections.rename_folder(self.user, created.id, '改名',
+            appearance=FolderAppearance(color_key='green'))
+        self.assertEqual((recolored.icon_key, recolored.color_key), ('brain', 'green'))
+        await self.collections.update_paper_folders(self.user, 'paper:1', [created.id])
+        listed = await self.collections.documents(self.user, LibraryQuery(folder_id=created.id))
+        folder = next(folder for folder in listed.items[0].folders if folder.id == created.id)
+        self.assertEqual((folder.icon_key, folder.color_key), ('brain', 'green'))
+        cleared = await self.collections.rename_folder(self.user, created.id, '改名',
+            appearance=FolderAppearance(icon_key=None, color_key=None))
+        self.assertIsNone(cleared.icon_key)
+        self.assertIsNone(cleared.color_key)
+        defaults = (await self.collections.folders(self.user)).folders
+        self.assertTrue(all(folder.icon_key is None and folder.color_key is None for folder in defaults if folder.is_default))
+
+    async def test_appearance_edit_protects_system_folders_and_other_owners(self):
+        for folder in (await self.collections.folders(self.user)).folders:
+            if not folder.is_default:
+                continue
+            with self.assertRaises(BusinessError) as caught:
+                await self.collections.rename_folder(self.user, folder.id, folder.name,
+                    appearance=FolderAppearance(icon_key='bot', color_key='red'))
+            self.assertEqual(caught.exception.status, 403)
+        with self.assertRaises(BusinessError) as caught:
+            await self.collections.rename_folder(self.user, self.foreign, 'other',
+                appearance=FolderAppearance(color_key='red'))
+        self.assertEqual(caught.exception.status, 404)
+        async with session_scope() as session:
+            row = await session.get(CollectionFolderRow, self.foreign)
+            self.assertIsNone(row.color_key)
 
     async def test_ambiguous_states_and_system_only_collection_are_rejected_atomically(self):
         for ids in ([self.states['reading']], [self.a, self.states['read'], self.states['reading']], [self.foreign]):
@@ -299,7 +338,7 @@ class UnifiedLibraryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.knowledge.requested[0]), 20)
         self.assertEqual(set(result.items[0].model_dump()), {'source_type', 'source_id', 'title', 'authors', 'year', 'venue',
             'added_at', 'reading_status', 'folders', 'thumbnail_url', 'is_available'})
-        self.assertEqual(set(result.items[0].folders[0].model_dump()), {'id', 'name', 'system_key'})
+        self.assertEqual(set(result.items[0].folders[0].model_dump()), {'id', 'name', 'system_key', 'icon_key', 'color_key'})
 
     async def test_combined_filters_keep_all_folder_metadata_and_distinct_sources(self):
         pdf = await self.pdfs.save(self.user, self.a, 'Personal.pdf', pdf_bytes())

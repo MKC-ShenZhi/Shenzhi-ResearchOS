@@ -13,6 +13,17 @@
 
 `source_type` 只接受 `platform` 和 `private_upload`。平台 ID 是不透明字符串；个人 PDF 的 `source_id` 是 `private_papers.id` 的规范十进制字符串。文件所有权始终通过可信身份与 `private_papers.user_id` 校验。相同字符串 ID 的两种来源互不干扰；个人 PDF 不进入知识底座元数据请求、平台收藏人数或推荐画像。
 
+## 自定义文件夹外观
+
+`collection_folders.icon_key` 和 `color_key` 是可空的文本标识，不存储 SVG、图片或任意颜色值。`039_folder_appearance` 在 `038_unified_library` 后添加这两个字段，历史文件夹保持 NULL；系统收藏夹的两个字段必须为 NULL。
+
+- `POST /collections/folders` 与 `PATCH /collections/folders/{id}` 继续接收名称，并可选接收 `icon_key`、`color_key`。仅修改名称时保留旧外观；显式传 NULL 恢复默认图标或颜色。未知预设返回 422，修改其他用户文件夹返回 404，系统收藏夹修改返回 403。
+- 图标标识为 `folder/book-open/brain/flask-conical/bot/image/code/microscope/lightbulb/graduation-cap`；颜色标识为 `blue/purple/green/orange/pink/red/teal/gray`。
+- 文件夹列表、创建/编辑结果和统一文献接口中的 `folders` 都返回这两个字段。没有设置时，前端使用中性灰的文件夹线框图标。三个系统收藏夹沿用原图标与样式，不显示编辑入口。
+- Web 预设与映射在 `features/my-library/constants/folder-appearance.ts`；选择器在 `components/folder-appearance-picker.tsx`。主导航的创建/编辑弹窗默认突出名称输入，图标与颜色收在默认折叠的“外观设置（可选）”中；论文收藏选择器也复用该控件。图标由已有 Lucide 组件绘制，颜色由 CSS 设置。
+
+迁移仅添加可空列和系统外观保护约束，不改动收藏归属。回滚移除外观字段，文件夹名称、文献归属与阅读状态保留；外观选择会丢失。迁移测试使用独立的 `SHENZHI_FOLDER_APPEARANCE_MIGRATION_TEST_URL`，只接受本机空的 `*_migration_test` 数据库。
+
 ## 业务规则
 
 - 初始化创建三个系统收藏夹。`(user_id, system_key)` 唯一；默认收藏夹不可删除、不可重命名，前端不提供管理菜单；直接调用删除或重命名接口也返回 403。自定义文件夹仍可正常管理。
@@ -41,7 +52,7 @@
 | `query` | 最多 200 字符，忽略首尾空白和大小写；匹配标题、作者、会议、个人文件名及来源 ID；多个词要求全部匹配 |
 | `sort_by` / `order` | 默认 `added_at` / `desc`；支持 `added_at/year/title` 和 `asc/desc` |
 
-响应为 `{items, total, page, page_size}`。每条记录包含 `source_type`、`source_id`、`title`、`authors`、`year`、`venue`、`added_at`、`reading_status`、`folders`、`thumbnail_url`、`is_available`。`folders` 返回文献的全部当前用户归属（包括唯一状态文件夹），每项为 `{id, name, system_key}`；筛选文件夹不裁剪此信息。
+响应为 `{items, total, page, page_size}`。每条记录包含 `source_type`、`source_id`、`title`、`authors`、`year`、`venue`、`added_at`、`reading_status`、`folders`、`thumbnail_url`、`is_available`。`folders` 返回文献的全部当前用户归属（包括唯一状态文件夹），每项为 `{id, name, system_key, icon_key, color_key}`；筛选文件夹不裁剪此信息。
 
 查询先按 `(source_type, source_id)` 聚合并计算自定义归属的最早添加时间，再进行组合筛选、搜索、排序和分页。状态切换和文件夹移动/替换会保留并传播首次添加时间，不以状态关联的创建时间排序。年份缺失始终放在最后，同值以来源二元组稳定排序，避免翻页时顺序漂移。
 

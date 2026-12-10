@@ -22,6 +22,8 @@ class CollectionFolderRow(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text('false'))
     system_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    icon_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text('now()'))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text('now()'))
 
@@ -29,6 +31,7 @@ class CollectionFolderRow(Base):
         UniqueConstraint('user_id', 'name', name='uq_collection_folders_user_name'),
         UniqueConstraint('user_id', 'system_key', name='uq_collection_folders_user_system_key'),
         CheckConstraint("(is_default AND system_key IS NOT NULL AND system_key IN ('want_to_read', 'reading', 'read')) OR (NOT is_default AND system_key IS NULL)", name='ck_collection_folders_system_key'),
+        CheckConstraint('NOT is_default OR (icon_key IS NULL AND color_key IS NULL)', name='ck_collection_folders_system_appearance'),
         Index('idx_collection_folders_user_created', 'user_id', 'created_at', 'id'),
     )
 

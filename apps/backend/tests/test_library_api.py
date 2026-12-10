@@ -76,6 +76,35 @@ class LibraryApiTests(unittest.TestCase):
         self.assertEqual(record.await_args_list[1].args, ('user-a', 'doi:10.1/example/paper'))
         mark_read.assert_awaited_once_with('user-a', 'doi:10.1/example/paper')
 
+    def test_folder_appearance_requests_and_old_name_only_updates(self):
+        folder = CollectionFolder(id=4, name='研究', is_default=False, paper_count=0,
+                                  icon_key='brain', color_key='purple')
+        with (
+            patch('app.api.collections.service.create_folder', new=AsyncMock(return_value=folder)) as create,
+            patch('app.api.collections.service.rename_folder', new=AsyncMock(return_value=folder)) as update,
+        ):
+            created = self.client.post('/api/v1/collections/folders', headers=self.user_headers,
+                json={'name': '研究', 'icon_key': 'brain', 'color_key': 'purple'})
+            self.assertEqual(created.status_code, 200)
+            self.assertEqual(created.json()['data']['icon_key'], 'brain')
+            self.assertEqual(created.json()['data']['color_key'], 'purple')
+            self.assertEqual(create.await_args.args, ('user-a', '研究'))
+            self.assertEqual(create.await_args.kwargs['appearance'].icon_key, 'brain')
+            renamed = self.client.patch('/api/v1/collections/folders/4', headers=self.user_headers, json={'name': '改名'})
+            self.assertEqual(renamed.status_code, 200)
+            self.assertEqual(update.await_args.kwargs['appearance'].model_fields_set, {'name'})
+            reset = self.client.patch('/api/v1/collections/folders/4', headers=self.user_headers,
+                json={'name': '研究', 'color_key': None})
+            self.assertEqual(reset.status_code, 200)
+            self.assertEqual(update.await_args.kwargs['appearance'].model_fields_set, {'name', 'color_key'})
+
+    def test_folder_appearance_only_accepts_preset_identifiers(self):
+        for fields in ({'icon_key': 'custom-svg'}, {'icon_key': ''}, {'color_key': '#528db9'}, {'color_key': 'unknown'}):
+            with self.subTest(fields=fields):
+                for method, path in [('post', '/api/v1/collections/folders'), ('patch', '/api/v1/collections/folders/4')]:
+                    response = getattr(self.client, method)(path, headers=self.user_headers, json={'name': '研究', **fields})
+                    self.assertEqual(response.status_code, 422)
+
     def test_read_status_batch_uses_authenticated_user_and_limits_input(self):
         with patch(
             'app.api.history.service.paper_status_ids',

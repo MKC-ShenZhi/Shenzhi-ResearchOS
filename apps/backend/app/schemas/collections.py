@@ -6,13 +6,21 @@ from pydantic import BaseModel, Field
 
 SourceType = Literal['platform', 'private_upload']
 ReadingStatus = Literal['want_to_read', 'reading', 'read']
+FolderIconKey = Literal['folder', 'book-open', 'brain', 'flask-conical', 'bot',
+                        'image', 'code', 'microscope', 'lightbulb', 'graduation-cap']
+FolderColorKey = Literal['blue', 'purple', 'green', 'orange', 'pink', 'red', 'teal', 'gray']
 
 
-class FolderCreateRequest(BaseModel):
+class FolderAppearance(BaseModel):
+    icon_key: FolderIconKey | None = None
+    color_key: FolderColorKey | None = None
+
+
+class FolderCreateRequest(FolderAppearance):
     name: str = Field(min_length=1, max_length=255)
 
 
-class FolderUpdateRequest(BaseModel):
+class FolderUpdateRequest(FolderAppearance):
     name: str = Field(min_length=1, max_length=255)
 
 
@@ -21,6 +29,8 @@ class CollectionFolder(BaseModel):
     name: str
     is_default: bool
     system_key: ReadingStatus | None = None
+    icon_key: FolderIconKey | None = None
+    color_key: FolderColorKey | None = None
     paper_count: int
 
 

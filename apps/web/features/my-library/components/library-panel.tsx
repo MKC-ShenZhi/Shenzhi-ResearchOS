@@ -3,17 +3,19 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRefreshPaperInteraction } from "@/features/knowledge/interactions/use-refresh-paper-interaction";
-import { FileText, History, LoaderCircle, Network, PanelLeftClose, PanelLeftOpen, Plus, Star, ThumbsUp } from "lucide-react";
+import { FileText, History, LoaderCircle, Network, PanelLeftClose, PanelLeftOpen, Plus, Star, ThumbsUp, X } from "lucide-react";
 import { ApiError } from "@/clients/backend/http";
 import { fetchMyLikes } from "@/clients/backend/interactions";
 import { fetchLibraryItems } from "@/clients/backend/library";
 import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { useCollections } from "@/stores/collections";
+import { useCollections, type CollectionFolderAppearance } from "@/stores/collections";
 import { FeatureNavigationLink } from "@/components/common/feature-availability-provider";
 import { FolderMoreButton } from "./collection-picker";
-import { CUSTOM_FOLDER_ICON, READING_STATES } from "../constants/folders";
+import { READING_STATES } from "../constants/folders";
+import { getFolderAppearance } from "../constants/folder-appearance";
+import { FolderAppearancePicker } from "./folder-appearance-picker";
 import type { SavedInteractionsTab } from "./saved-interactions";
 
 /** 我的文献库导航：快捷视图、阅读状态与自定义文件夹。 */
@@ -43,6 +45,8 @@ export function LibraryPanel({
   const [dialog, setDialog] = useState<"create" | "rename" | "delete" | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
+  const [appearance, setAppearance] = useState<CollectionFolderAppearance>({});
+  const [dialogBusy, setDialogBusy] = useState(false);
   const [error, setError] = useState("");
   const { session, isPending } = useAuth();
   const sessionUserId = session?.user?.id ?? null;
@@ -82,36 +86,42 @@ export function LibraryPanel({
     loadFolders().catch(() => {});
   }, [identityKey, isPending, loadFolders, sessionUserId]);
 
-  function openCreate() { setName(""); setError(""); setDialog("create"); }
-  function openRename(folderId: number, currentName: string) { setEditingId(folderId); setName(currentName); setError(""); setDialog("rename"); }
+  function openCreate() { setName(""); setAppearance({}); setEditingId(null); setError(""); setDialog("create"); }
+  function openRename(folderId: number, currentName: string) {
+    const folder = folders.find((item) => item.id === folderId);
+    setEditingId(folderId); setName(currentName);
+    setAppearance({ icon_key: folder?.icon_key ?? null, color_key: folder?.color_key ?? null });
+    setError(""); setDialog("rename");
+  }
   function openDelete(folderId: number) { setEditingId(folderId); setError(""); setDialog("delete"); }
 
   async function submitDialog() {
-    if (dialog === "delete" && editingId !== null) {
-      try {
+    if (dialogBusy) return;
+    if (dialog !== "delete" && !name.trim()) { setError("文件夹名称不能为空"); return; }
+    setDialogBusy(true);
+    setError("");
+    try {
+      if (dialog === "delete" && editingId !== null) {
         await deleteFolder(editingId);
         // Deleting a folder can remove the last collection of several papers.
         void refreshInteractions();
         if (selectedFolderId === editingId) onFolderClick(folders.find((folder) => folder.id !== editingId)?.id ?? 0);
-        setDialog(null);
-      }
-      catch (reason) { setError(reason instanceof ApiError && reason.status === 401 ? "该功能需要登录后使用，请先登录" : "删除失败，请重试"); }
-      return;
-    }
-    if (!name.trim()) { setError("文件夹名称不能为空"); return; }
-    try {
-      if (dialog === "create") {
-        const folder = await createFolder(name);
+      } else if (dialog === "create") {
+        const folder = await createFolder(name.trim(), appearance);
         onFolderClick(folder.id);
       } else if (dialog === "rename" && editingId !== null) {
-        await renameFolder(editingId, name);
+        await renameFolder(editingId, name.trim(), appearance);
+        void refreshInteractions();
       }
       setDialog(null);
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) setError("该功能需要登录后使用，请先登录");
       else setError(reason instanceof ApiError && reason.status === 409 ? "名称已存在，请更换" : "操作失败，请重试");
-    }
+    } finally { setDialogBusy(false); }
   }
+
+  const preview = getFolderAppearance(appearance.icon_key, appearance.color_key);
+  const PreviewIcon = preview.icon;
 
   return (
     <aside aria-label="我的文献库侧栏" className={cn("flex w-full min-h-0 shrink-0 flex-col self-stretch overflow-hidden border-b border-line bg-card p-3 lg:border-b-0 lg:border-r lg:pb-3 lg:pt-5 transition-[width] duration-200", collapsed ? "lg:w-12 lg:px-2" : "lg:w-52 lg:px-3")}>
@@ -159,15 +169,16 @@ export function LibraryPanel({
               {!loading && groupFolders.length === 0 && <li className="px-2 py-3 text-xs text-faint">{label === "阅读状态" ? "暂无阅读状态文件夹" : "暂无自定义文件夹"}</li>}
               {groupFolders.map((folder) => {
                 const active = !allActive && !historyActive && !interactionsActive && folder.id === selectedFolderId;
-                const Icon = !folder.is_default ? CUSTOM_FOLDER_ICON : READING_STATES[folder.system_key ?? "want_to_read"].icon;
+                const customAppearance = getFolderAppearance(folder.icon_key, folder.color_key);
+                const Icon = folder.is_default ? READING_STATES[folder.system_key ?? "want_to_read"].icon : customAppearance.icon;
                 return (
                   <li key={folder.id} className="flex items-center gap-1">
                     <button type="button" onClick={() => onFolderClick(folder.id)} aria-pressed={active} className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] transition-colors", active ? "bg-primary-soft font-medium text-primary" : "text-ink-2 hover:bg-chip")}>
-                      <Icon className="size-4 shrink-0" />
+                      <Icon className="size-4 shrink-0" style={folder.is_default ? undefined : { color: customAppearance.color }} />
                       <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
                       <span className={cn("text-xs tabular-nums", active ? "text-primary" : "text-faint")}>{folder.paper_count}</span>
                     </button>
-                    {!folder.is_default && <FolderMoreButton onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />}
+                    {!folder.is_default && <FolderMoreButton editLabel="编辑文件夹" onRename={() => openRename(folder.id, folder.name)} onDelete={() => openDelete(folder.id)} />}
                   </li>
                 );
               })}
@@ -184,12 +195,25 @@ export function LibraryPanel({
       </div>
       {dialog && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/20 p-4" role="presentation">
-          <div className="w-full max-w-sm rounded-2xl bg-card p-5 shadow-card" role="dialog" aria-modal="true">
-            <h3 className="text-base font-semibold text-ink">{dialog === "delete" ? "删除文件夹" : dialog === "rename" ? "重命名文件夹" : "新建文件夹"}</h3>
-            {dialog === "delete" ? <p className="mt-3 text-sm text-muted">是否确认删除？该操作不可撤回</p> : <input autoFocus value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void submitDialog(); }} className="mt-4 h-10 w-full rounded-lg border border-line bg-background px-3 text-sm text-ink outline-none focus-visible:border-primary/50" placeholder="文件夹名称" />}
-            {error && <p className="mt-2 text-xs text-danger">{error}</p>}
-            <div className="mt-5 flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setDialog(null)}>取消</Button><Button type="button" variant={dialog === "delete" ? "danger" : "default"} onClick={() => void submitDialog()}>{dialog === "delete" ? "确认删除" : "确认"}</Button></div>
-          </div>
+          <form className="w-full max-w-md rounded-2xl bg-card p-5 shadow-card sm:p-6" role="dialog" aria-modal="true" aria-labelledby="folder-dialog-title"
+            onSubmit={(event) => { event.preventDefault(); void submitDialog(); }} onKeyDown={(event) => { if (event.key === "Escape" && !dialogBusy) setDialog(null); }}>
+            <div className="flex items-center justify-between gap-3">
+              <h3 id="folder-dialog-title" className="text-lg font-semibold text-ink">{dialog === "delete" ? "删除文件夹" : dialog === "rename" ? "编辑文件夹" : "新建文件夹"}</h3>
+              <button type="button" disabled={dialogBusy} onClick={() => setDialog(null)} aria-label="关闭文件夹弹窗" className="rounded-md p-1 text-muted hover:bg-chip"><X className="size-4" /></button>
+            </div>
+            {dialog === "delete" ? <p className="mt-3 text-sm text-muted">是否确认删除？该操作不可撤回</p> : <>
+              <p className="mt-1 text-xs text-muted">按研究主题或项目整理文献</p>
+              <label className="mt-5 block text-sm font-medium text-ink">文件夹名称
+                <span className="relative mt-2 block">
+                  <PreviewIcon aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2" style={{ color: preview.color }} />
+                  <input autoFocus required maxLength={255} disabled={dialogBusy} value={name} onChange={(event) => setName(event.target.value)} className="h-10 w-full rounded-lg border border-line bg-background pl-10 pr-3 text-sm font-normal text-ink outline-none focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/10" placeholder="输入文件夹名称" />
+                </span>
+              </label>
+              <FolderAppearancePicker key={dialog} value={appearance} onChange={setAppearance} disabled={dialogBusy} />
+            </>}
+            {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
+            <div className="mt-6 flex justify-end gap-2"><Button type="button" variant="ghost" disabled={dialogBusy} onClick={() => setDialog(null)}>取消</Button><Button type="submit" variant={dialog === "delete" ? "danger" : "default"} disabled={dialogBusy || (dialog !== "delete" && !name.trim())}>{dialogBusy ? "保存中…" : dialog === "delete" ? "确认删除" : dialog === "create" ? "创建文件夹" : "保存修改"}</Button></div>
+          </form>
         </div>
       )}
     </aside>

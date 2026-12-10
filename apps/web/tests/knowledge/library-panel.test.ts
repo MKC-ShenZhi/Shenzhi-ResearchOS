@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { JsxEmit, ModuleKind, transpileModule } from "typescript";
-import { CUSTOM_FOLDER_ICON, READING_STATES } from "../../features/my-library/constants/folders";
+import { READING_STATES } from "../../features/my-library/constants/folders";
+import { getFolderAppearance } from "../../features/my-library/constants/folder-appearance";
 
 type Element = { type: unknown; props: Record<string, unknown> };
 type QueryOptions = {
@@ -31,7 +32,7 @@ function renderPanel({ userId = "user-a", storeIdentity = userId, pending = fals
       const total = options.queryKey[0] === "my-likes" ? likes : params.source_type === "platform" ? 17 : 24;
       return { data: options.select({ total }), isError: failed };
     } },
-    "lucide-react": Object.fromEntries(["Bookmark", "BookOpen", "CircleCheck", "FileText", "Folder", "History", "LoaderCircle", "Network", "PanelLeftClose", "PanelLeftOpen", "Plus", "Star", "ThumbsUp"].map((name) => [name, name])),
+    "lucide-react": Object.fromEntries(["Bookmark", "BookOpen", "CircleCheck", "FileText", "Folder", "History", "LoaderCircle", "Network", "PanelLeftClose", "PanelLeftOpen", "Plus", "Star", "ThumbsUp", "X"].map((name) => [name, name])),
     "@/clients/backend/http": {},
     "@/clients/backend/interactions": { fetchMyLikes: (...args: unknown[]) => { requests.push(["likes", ...args]); } },
     "@/clients/backend/library": { fetchLibraryItems: (...args: unknown[]) => { requests.push(["library", ...args]); } },
@@ -42,7 +43,9 @@ function renderPanel({ userId = "user-a", storeIdentity = userId, pending = fals
     "@/stores/collections": { useCollections: (selector?: (value: typeof store) => unknown) => selector ? selector(store) : store },
     "@/components/common/feature-availability-provider": { FeatureNavigationLink: "Link" },
     "./collection-picker": { FolderMoreButton: "FolderMoreButton" },
-    "../constants/folders": { CUSTOM_FOLDER_ICON, READING_STATES },
+    "../constants/folders": { READING_STATES },
+    "../constants/folder-appearance": { getFolderAppearance },
+    "./folder-appearance-picker": { FolderAppearancePicker: "AppearancePicker" },
   };
   runInNewContext(transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, jsx: JsxEmit.ReactJSX } }).outputText,
     { exports: exported, require: (name: string) => { assert.ok(name in dependencies, `unexpected import ${name}`); return dependencies[name]; } });

@@ -13,7 +13,7 @@ from app.models.discovery_pool import DiscoveryPoolPaperRow
 from app.models.reading_history import ReadingHistoryRow
 from app.models.recommendation import UserInterestProfileRow
 from app.schemas.collections import (
-    CollectionFolder,
+    CollectionFolder, FolderAppearance,
     FolderListResponse,
 )
 from app.services.knowledge.service import KnowledgeService
@@ -75,10 +75,11 @@ class CollectionService:
             ))
             return FolderListResponse(folders=[CollectionFolder(
                 id=row.id, name=row.name, is_default=row.is_default, system_key=row.system_key,
+                icon_key=row.icon_key, color_key=row.color_key,
                 paper_count=counts.get(row.id, 0),
             ) for row in rows])
 
-    async def create_folder(self, user_id: str, name: str) -> CollectionFolder:
+    async def create_folder(self, user_id: str, name: str, *, appearance: FolderAppearance | None = None) -> CollectionFolder:
         name = name.strip()
         if not name:
             raise BusinessError(40001, '文件夹名称不能为空', 422)
@@ -86,12 +87,14 @@ class CollectionService:
             folders = await self._ensure_defaults(session, user_id)
             if any(folder.name == name for folder in folders):
                 raise BusinessError(40002, '名称已存在', 409)
-            row = CollectionFolderRow(user_id=user_id, name=name, is_default=False)
+            values = appearance.model_dump(include={'icon_key', 'color_key'}, exclude_unset=True) if appearance else {}
+            row = CollectionFolderRow(user_id=user_id, name=name, is_default=False, **values)
             session.add(row)
             await session.flush()
-            return CollectionFolder(id=row.id, name=row.name, is_default=False, paper_count=0)
+            return CollectionFolder(id=row.id, name=row.name, is_default=False, paper_count=0,
+                                    icon_key=row.icon_key, color_key=row.color_key)
 
-    async def rename_folder(self, user_id: str, folder_id: int, name: str) -> CollectionFolder:
+    async def rename_folder(self, user_id: str, folder_id: int, name: str, *, appearance: FolderAppearance | None = None) -> CollectionFolder:
         name = name.strip()
         if not name:
             raise BusinessError(40001, '文件夹名称不能为空', 422)
@@ -99,15 +102,19 @@ class CollectionService:
             folders = await self._ensure_defaults(session, user_id)
             row = await self._folder(session, user_id, folder_id)
             if row.system_key is not None:
-                raise BusinessError(40006, '默认收藏夹不能重命名', 403)
+                raise BusinessError(40006, '默认收藏夹不能修改', 403)
             if any(folder.name == name and folder.id != folder_id for folder in folders):
                 raise BusinessError(40002, '名称已存在', 409)
             row.name = name
+            if appearance:
+                for field, value in appearance.model_dump(include={'icon_key', 'color_key'}, exclude_unset=True).items():
+                    setattr(row, field, value)
             row.updated_at = utc_now()
             count = await session.scalar(select(func.count(CollectionItemRow.id)).where(
                 CollectionItemRow.folder_id == folder_id))
             return CollectionFolder(id=row.id, name=row.name, is_default=row.is_default,
-                                    system_key=row.system_key, paper_count=count or 0)
+                                    system_key=row.system_key, paper_count=count or 0,
+                                    icon_key=row.icon_key, color_key=row.color_key)
 
     async def delete_folder(self, user_id: str, folder_id: int) -> None:
         async with session_scope() as session:
@@ -301,7 +308,8 @@ class CollectionService:
                     'folders': [], 'custom_times': [], 'states': [],
                 })
                 folder = by_id[folder_id]
-                document['folders'].append(LibraryFolder(id=folder.id, name=folder.name, system_key=folder.system_key))
+                document['folders'].append(LibraryFolder(id=folder.id, name=folder.name, system_key=folder.system_key,
+                                                        icon_key=folder.icon_key, color_key=folder.color_key))
                 if folder.system_key is None:
                     document['custom_times'].append(created_at)
                 else:

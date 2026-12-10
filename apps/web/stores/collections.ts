@@ -4,7 +4,12 @@ import { create } from "zustand";
 import { apiJson, ApiError, expectedUserHeaders } from "@/clients/backend/http";
 import { invalidateKnowledgeOverviewCache } from "@/features/knowledge/lib/overview-cache";
 
-export interface CollectionFolder {
+export interface CollectionFolderAppearance {
+  icon_key?: string | null;
+  color_key?: string | null;
+}
+
+export interface CollectionFolder extends CollectionFolderAppearance {
   id: number;
   name: string;
   is_default: boolean;
@@ -19,8 +24,8 @@ interface CollectionState {
   loading: boolean;
   syncIdentity: (userId: string | null) => void;
   loadFolders: () => Promise<void>;
-  createFolder: (name: string) => Promise<CollectionFolder>;
-  renameFolder: (folderId: number, name: string) => Promise<CollectionFolder>;
+  createFolder: (name: string, appearance?: CollectionFolderAppearance) => Promise<CollectionFolder>;
+  renameFolder: (folderId: number, name: string, appearance?: CollectionFolderAppearance) => Promise<CollectionFolder>;
   deleteFolder: (folderId: number) => Promise<void>;
   updatePaperFolders: (paperId: string, folderIds: number[]) => Promise<void>;
 }
@@ -68,24 +73,24 @@ export const useCollections = create<CollectionState>((set, get) => ({
       if (get().generation === generation) set({ loading: false });
     }
   },
-  createFolder: async (name) => {
+  createFolder: async (name, appearance) => {
     const { generation, identityKey } = get();
     const folder = await apiJson<CollectionFolder>("/collections/folders", {
       method: "POST",
       headers: expectedUserHeaders(identityKey ?? ""),
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, ...appearance }),
     });
     if (get().generation !== generation) return folder;
     set((state) => ({ folders: [...state.folders, folder] }));
     invalidateKnowledgeOverviewCache();
     return folder;
   },
-  renameFolder: async (folderId, name) => {
+  renameFolder: async (folderId, name, appearance) => {
     const { generation, identityKey } = get();
     const folder = await apiJson<CollectionFolder>(`/collections/folders/${folderId}`, {
       method: "PATCH",
       headers: expectedUserHeaders(identityKey ?? ""),
-      body: JSON.stringify({ name }),
+      body: JSON.stringify({ name, ...appearance }),
     });
     if (get().generation !== generation) return folder;
     set((state) => ({ folders: state.folders.map((item) => item.id === folderId ? folder : item) }));

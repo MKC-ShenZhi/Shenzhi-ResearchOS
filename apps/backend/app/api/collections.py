@@ -33,12 +33,12 @@ async def folders(identity: RequestIdentity = Depends(require_user)):
 
 @router.post('/collections/folders', status_code=status.HTTP_201_CREATED)
 async def create_folder(body: FolderCreateRequest, identity: RequestIdentity = Depends(require_user)):
-    return ok((await service.create_folder(identity.subject_id, body.name)).model_dump(mode='json'))
+    return ok((await service.create_folder(identity.subject_id, body.name, appearance=body)).model_dump(mode='json'))
 
 
 @router.patch('/collections/folders/{folder_id}')
 async def rename_folder(folder_id: int, body: FolderUpdateRequest, identity: RequestIdentity = Depends(require_user)):
-    return ok((await service.rename_folder(identity.subject_id, folder_id, body.name)).model_dump(mode='json'))
+    return ok((await service.rename_folder(identity.subject_id, folder_id, body.name, appearance=body)).model_dump(mode='json'))
 
 
 @router.delete('/collections/folders/{folder_id}', status_code=status.HTTP_204_NO_CONTENT)

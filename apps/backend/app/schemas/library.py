@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.collections import ReadingStatus, SourceType
+from app.schemas.collections import FolderColorKey, FolderIconKey, ReadingStatus, SourceType
 
 
 class LibraryQuery(BaseModel):
@@ -22,6 +22,8 @@ class LibraryFolder(BaseModel):
     id: int
     name: str
     system_key: ReadingStatus | None
+    icon_key: FolderIconKey | None = None
+    color_key: FolderColorKey | None = None
 
 
 class LibraryItem(BaseModel):

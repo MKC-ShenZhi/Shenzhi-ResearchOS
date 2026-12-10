@@ -7,6 +7,8 @@ export interface LibraryFolder {
   id: number;
   name: string;
   system_key: LibraryReadingStatus | null;
+  icon_key?: string | null;
+  color_key?: string | null;
 }
 
 export interface LibraryItem {
