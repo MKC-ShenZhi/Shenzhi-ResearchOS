@@ -15,7 +15,7 @@ import { DemoBadge, ScholarError, ScholarLoading } from "./profile-parts";
 const PAGE_SIZE_OPTIONS = [6, 12, 20, 40] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE = 100_000;
-const FILTER_PLACEHOLDERS = ["研究主题", "所属机构", "指标排序"];
+const FILTER_PLACEHOLDERS = ["研究主题", "学术奖项", "国家级人才项目", "学会及科学院身份"];
 
 function positiveInt(value: string | null, fallback: number, max = MAX_PAGE) {
   const parsed = Number(value);
@@ -81,10 +81,10 @@ export function ScholarsBrowser() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-[38px] sm:leading-tight">学者库</h1>
-            <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted sm:text-xs">Researchers</span>
+            <h1 className="text-2xl font-bold tracking-tight text-ink">学者库</h1>
+            <span className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">Researchers</span>
           </div>
-          <p className="mt-1.5 text-sm leading-6 text-muted sm:text-base">从学者出发，了解研究与成果。</p>
+          <p className="mt-1.5 text-sm leading-6 text-muted">从学者出发，了解研究与成果。</p>
         </div>
         {provider.isDemo ? <DemoBadge /> : null}
       </header>
@@ -93,7 +93,7 @@ export function ScholarsBrowser() {
         <Search aria-hidden="true" className="ml-2 size-5 shrink-0 text-muted sm:ml-3" />
         <label className="min-w-0 flex-1">
           <span className="sr-only">搜索学者姓名或 author ID 片段</span>
-          <input type="search" maxLength={200} value={query} onChange={(event) => setDraft({ source: committedQuery, value: event.target.value })} placeholder="搜索姓名或 author ID 片段" className="h-10 w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-faint sm:text-base [&::-webkit-search-cancel-button]:hidden" />
+          <input type="search" maxLength={200} value={query} onChange={(event) => setDraft({ source: committedQuery, value: event.target.value })} placeholder="搜索姓名或 author ID 片段" className="h-10 w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-faint sm:text-[15px] [&::-webkit-search-cancel-button]:hidden" />
         </label>
         <Button type="submit" disabled={!query.trim()} className="h-10 shrink-0 rounded-lg px-4 sm:px-7">搜索</Button>
         <Button type="button" variant="outline" disabled={!query && !committedQuery} onClick={clear} aria-label="清空搜索" className="h-10 shrink-0 px-2 sm:hidden"><X aria-hidden="true" className="size-4" /></Button>
@@ -105,7 +105,7 @@ export function ScholarsBrowser() {
           {FILTER_PLACEHOLDERS.map((label, index) => (
             <button key={label} type="button" disabled aria-label={`${label}筛选暂不可用`} title="当前学者接口未提供此筛选条件" className="inline-flex h-10 shrink-0 cursor-not-allowed items-center gap-2 rounded-lg border border-line bg-surface/80 px-3 text-sm text-muted opacity-75 sm:px-4">
               {index === 0 ? <Filter aria-hidden="true" className="size-4" /> : null}
-              {label}{index === FILTER_PLACEHOLDERS.length - 1 ? <span className="font-semibold text-primary">总引用次数</span> : null}
+              {label}
               <ChevronDown aria-hidden="true" className="size-4 text-faint" />
               <span className="sr-only">暂不可用</span>
             </button>
@@ -117,7 +117,7 @@ export function ScholarsBrowser() {
       </section>
 
       <div className="mb-4 mt-6 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3 sm:mb-5 sm:mt-7">
-        <h2 className="text-base font-semibold text-ink sm:text-lg">
+        <h2 className="text-base font-semibold text-ink">
           {committedQuery ? "搜索结果" : provider.supportsBrowse ? "学者列表" : "搜索学者"}
           {total != null ? <span aria-live="polite" className="ml-2 text-sm font-medium text-primary">共 {total.toLocaleString("zh-CN")} 位学者</span> : null}
         </h2>

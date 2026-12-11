@@ -27,7 +27,7 @@ export function ScholarCard({
         <ScholarAvatar scholar={scholar} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
-            <h2 className="break-words text-lg font-semibold leading-6 tracking-tight text-ink transition-colors group-hover:text-primary sm:text-xl sm:leading-7">
+            <h2 className="break-words text-base font-semibold leading-6 tracking-tight text-ink transition-colors group-hover:text-primary sm:text-lg">
               {scholarName(scholar)}
             </h2>
             <ArrowUpRight
