@@ -146,6 +146,19 @@ async def funding_navigation(
     return ok(result.model_dump(mode='json', by_alias=True))
 
 
+@router.get('/funding/examples')
+async def funding_examples(
+    request: Request,
+    source_id: int = Query(gt=0),
+    _credential: None = Depends(require_bff),
+):
+    try:
+        result = await service.funding_project_examples(source_id)
+    except KnowledgeServiceError as error:
+        return _error_payload(error, request)
+    return ok(result.model_dump(mode='json', by_alias=True))
+
+
 @router.get('/projects')
 @router.get('/nsfc-projects', include_in_schema=False)
 async def nsfc_projects(

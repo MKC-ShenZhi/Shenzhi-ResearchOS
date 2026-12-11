@@ -1,11 +1,12 @@
 "use client";
 
-import { useQueries, useQuery } from "@tanstack/react-query";
-import { SlidersHorizontal, X } from "lucide-react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Search, SlidersHorizontal, X } from "lucide-react";
+import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { getNavigation, type NavigationItem } from "@/clients/knowledge/funding-navigation";
-import { browseProjects, searchNsfcProjects } from "@/clients/knowledge/nsfc-projects";
+import { getFundingExamples, getNavigation, type NavigationItem } from "@/clients/knowledge/funding-navigation";
+import { browseProjects } from "@/clients/knowledge/nsfc-projects";
 import { ProjectCard } from "../nsfc-projects/ProjectCard";
 
 const rowLabels: Record<string, readonly string[]> = {
@@ -39,6 +40,7 @@ function programIds(node: NavigationItem) {
 
 export function FundingIndex() {
   const params = useSearchParams();
+  const queryClient = useQueryClient();
   const root = useQuery(levelQuery());
   const fund = root.data?.items.find(item => item.label === "基金");
   const sourceQuery = useQuery(levelQuery(fund?.id, Boolean(fund)));
@@ -52,13 +54,13 @@ export function FundingIndex() {
     levelQuery(id, id !== undefined && Number.isSafeInteger(id))) });
   const rows: { choices: NavigationItem[]; selected?: NavigationItem }[] = [];
   const selected: NavigationItem[] = [];
-  let choices = directory.data?.items ?? [];
+  let choices = directory.data?.items.filter(item => item.kind !== "project_example") ?? [];
   for (const [depth, value] of requested.entries()) {
     const node = choices.find(item => String(item.id) === value);
     if (!node) break;
     rows.push({ choices, selected: node });
     selected.push(node);
-    choices = childQueries[depth]?.data?.items ?? [];
+    choices = childQueries[depth]?.data?.items.filter(item => item.kind !== "project_example") ?? [];
   }
   if (choices.length) rows.push({ choices });
 
@@ -72,37 +74,33 @@ export function FundingIndex() {
   const status = params.get("status") ?? "";
   const requestedPage = Number(params.get("page"));
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage < 100_000 ? requestedPage : 1;
-  const panelOpen = params.get("sidebar") !== "closed";
+  const [panelOpen, setPanelOpen] = useState(() => params.get("sidebar") !== "closed");
   const request = new URLSearchParams({ q: keyword, limit: String(pageSize), offset: String((page - 1) * pageSize) });
   if (year) request.set("year", year);
   if (status) request.set("status", status);
   ids.forEach(id => request.append("program_ids", id));
   const projectScope = ids.join("\u001f");
-  const needsCatalogue = Boolean(current || year || status || params.get("filters") === "1");
-  const livePage = useQuery({
-    queryKey: ["funding-index-page", keyword, page],
-    queryFn: ({ signal }) => searchNsfcProjects(keyword, pageSize, (page - 1) * pageSize, "", signal),
-    enabled: canList && !current && !year && !status,
-    staleTime: 300_000,
-    retry: false,
-  });
   const projects = useQuery<Awaited<ReturnType<typeof browseProjects>>>({
     queryKey: ["funding-index", projectScope, request.toString()],
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === projectScope ? previous : undefined,
     queryFn: ({ signal }) => browseProjects(request, signal),
-    enabled: canList && needsCatalogue,
+    enabled: canList,
     staleTime: 300_000,
     retry: false,
   });
 
   function update(change: Record<string, string | string[]>) {
     const next = new URLSearchParams(window.location.search);
-    if (!("page" in change) && !("sidebar" in change)) next.delete("page");
+    if (!("page" in change)) next.delete("page");
     for (const [key, value] of Object.entries(change)) {
       next.delete(key);
       for (const entry of Array.isArray(value) ? value : [value]) if (entry) next.append(key, entry);
     }
     window.history.replaceState(null, "", next.size ? "?" + next : window.location.pathname);
+  }
+
+  function prefetchCategory(node: NavigationItem) {
+    if (node.hasChildren) void queryClient.prefetchQuery(levelQuery(node.id));
   }
 
   function chooseCategory(path: NavigationItem[]) {
@@ -111,13 +109,24 @@ export function FundingIndex() {
 
   const detail = new URLSearchParams(params);
   detail.set("from", "funding-index");
+  if (panelOpen) detail.delete("sidebar");
+  else detail.set("sidebar", "closed");
   const facets = canList ? projects.data : undefined;
-  const filtered = Boolean(current || year || status);
-  const visibleResults = filtered ? projects : livePage;
+  const visibleResults = projects;
   const data = canList ? visibleResults.data : undefined;
   const loadingDirectory = Boolean(source?.hasChildren && directory.isPending) ||
     Boolean(current?.hasChildren && childLevel?.isPending);
   const activeDirectoryError = directory.isError ? directory : childLevel?.isError ? childLevel : undefined;
+  const examples = useQuery({
+    queryKey: ["funding-examples", source?.id],
+    queryFn: ({ signal }) => getFundingExamples(source?.id ?? 0, signal),
+    enabled: Boolean(source && !canList && (nsfc === false || current && !loadingDirectory && !activeDirectoryError)),
+    staleTime: 300_000,
+    retry: false,
+  });
+  const scopedExamples = examples.data?.items.filter(item =>
+    selected.every((node, depth) => item.nodeIds[depth] === node.id) &&
+    item.label.toLocaleLowerCase().includes(keyword.trim().toLocaleLowerCase())) ?? [];
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-6xl space-y-4 px-4 py-6 text-ink sm:px-6">
@@ -128,34 +137,34 @@ export function FundingIndex() {
       ) : root.isPending || Boolean(fund && sourceQuery.isPending) ? (
         <p role="status">正在加载资助来源…</p>
       ) : !source ? <p>底座暂无基金目录。</p> : <>
-        <nav aria-label="资助来源" className="flex flex-wrap gap-1 rounded-xl border border-line bg-card p-1.5">
+        <form role="search" key={keyword} className="relative" onSubmit={event => {
+          event.preventDefault();
+          update({ keyword: String(new FormData(event.currentTarget).get("q") ?? "").trim() });
+        }}>
+          <Search aria-hidden="true" size={17} className="pointer-events-none absolute left-3 top-3.5 text-muted" />
+          <input name="q" type="search" defaultValue={keyword} maxLength={100} aria-label="搜索当前范围"
+            placeholder={nsfc ? "在当前范围内搜索项目名称、批准号或负责人" : "在当前范围内搜索目录示例"}
+            className="h-11 w-full rounded-xl border border-line bg-card pl-10 pr-3 text-sm" />
+        </form>
+        <nav aria-label="资助来源" className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-card p-1.5 sm:grid-cols-4 xl:flex xl:flex-wrap">
           {sources.map(item => (
             <button key={item.id} type="button" aria-pressed={item.id === source.id}
-              className={item.id === source.id ? selectedClass : buttonClass}
+              className={buttonClass + " xl:grow " + (item.id === source.id ? "bg-primary font-semibold text-primary-foreground hover:bg-primary" : "")}
               onClick={() => update({ source: item.label, category: [], year: "", status: "", keyword: "" })}>
               {item.label}
             </button>
           ))}
         </nav>
-        {canList && (
-          <form role="search" key={keyword} className="flex gap-2" onSubmit={event => {
-            event.preventDefault();
-            update({ keyword: String(new FormData(event.currentTarget).get("q") ?? "").trim() });
-          }}>
-            <input name="q" type="search" defaultValue={keyword} maxLength={100} aria-label="搜索当前范围的项目"
-              placeholder="项目名称、批准号或负责人" className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2" />
-            <button className="rounded-lg bg-primary px-4 text-primary-foreground">搜索</button>
-          </form>
-        )}
         <section aria-label="项目结果" className="space-y-3">
           <div className="rounded-xl border border-line bg-card">
             <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
               <button type="button" aria-controls="index-filters" aria-expanded={panelOpen}
                 className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-primary"
-                onClick={() => update({ sidebar: panelOpen ? "closed" : "" })}>
+                onClick={() => setPanelOpen(open => !open)}>
                 <SlidersHorizontal size={15} aria-hidden="true" />{panelOpen ? "收起筛选" : "展开筛选"}
               </button>
-              <span>{[source.label, ...selected.map(item => item.label)].join(" › ")}</span>
+              <span className="text-muted">当前范围</span>
+              <span className="text-primary">{[source.label, ...selected.map(item => item.label)].join(" › ")}</span>
               {year && <span>{year} 年批准</span>}
               {status && <span>{status}</span>}
               {(requested.length > 0 || year || status) && (
@@ -164,6 +173,7 @@ export function FundingIndex() {
                 </button>
               )}
               {data && <span aria-live="polite" className="ml-auto text-muted">{visibleResults.isPlaceholderData ? "正在更新项目…" : data.total.toLocaleString() + " 个项目"}</span>}
+              {!canList && examples.isSuccess && <span aria-live="polite" className="ml-auto text-muted">{scopedExamples.length} 个目录样例</span>}
             </div>
             <div id="index-filters" hidden={!panelOpen}>
               {rows.map(({ choices: options, selected: active }, depth) => (
@@ -173,20 +183,13 @@ export function FundingIndex() {
                     onClick={() => chooseCategory(selected.slice(0, depth))}>全部</button>
                   {options.map(item => <button key={item.id} type="button" aria-pressed={active?.id === item.id}
                     className={active?.id === item.id ? selectedClass : buttonClass}
+                    onPointerEnter={() => prefetchCategory(item)} onFocus={() => prefetchCategory(item)}
                     onClick={() => chooseCategory([...selected.slice(0, depth), item])}>{item.label}</button>)}
                 </div>
               ))}
               {activeDirectoryError ? (
                 <p role="alert" className="px-3 py-2 text-sm">分类加载失败。 <button className="text-primary" onClick={() => void activeDirectoryError.refetch()}>重试</button></p>
               ) : loadingDirectory && <p role="status" className="px-3 py-2 text-sm text-muted">正在加载分类…</p>}
-              {canList && !facets && !current && <div className="border-t border-line px-3 py-2 text-sm">
-                {needsCatalogue && projects.isPending ? <span role="status">正在读取完整目录以生成筛选条件…</span> : (
-                  <button type="button" className="text-primary" onClick={() => {
-                    if (projects.isError) void projects.refetch();
-                    else update({ filters: "1", page: params.get("page") ?? "" });
-                  }}>{projects.isError ? "全量目录加载失败，重试" : "加载年份和状态筛选"}</button>
-                )}
-              </div>}
               {facets && <div className="flex flex-wrap gap-3 border-t border-line px-3 py-2 text-sm">
                 <label className="flex items-center gap-2">批准年份
                   <select className="rounded-md border border-line bg-background p-1" value={year} onChange={e => update({ year: e.target.value })}>
@@ -204,12 +207,23 @@ export function FundingIndex() {
             </div>
           </div>
           {!canList ? !loadingDirectory && !activeDirectoryError && (
-            <p className="rounded-xl border border-line bg-card p-4 text-sm text-muted">
-              {requested.length !== selected.length ? "当前分类链接不可用，可清除分类后重新选择。" : "底座提供了这个范围的目录，暂未提供可用于查询项目列表的关联。"}
-            </p>
+            requested.length !== selected.length ? <p>当前分类链接不可用，可清除分类后重新选择。</p> : (
+              <section aria-label="目录项目示例" className="space-y-2">
+                {examples.isPending ? <p role="status">正在加载目录示例…</p> :
+                  examples.isError ? <p role="alert">目录示例加载失败。 <button className="text-primary" onClick={() => void examples.refetch()}>重试</button></p> :
+                  scopedExamples.length ? <>
+                    <ul className="space-y-2">
+                      {scopedExamples.map(item => <li key={item.id} className="min-h-24 space-y-2 rounded-xl border border-line bg-card p-4 sm:p-5">
+                        <h3 className="text-base font-semibold">{item.label}</h3>
+                        {item.categoryLabels.at(-1) && <p className="inline-flex rounded-md bg-primary-soft px-2 py-1 text-xs font-semibold text-primary">{item.categoryLabels.at(-1)}</p>}
+                      </li>)}
+                    </ul>
+                  </> : <p className="text-sm text-muted">当前范围暂无目录示例。</p>}
+              </section>
+            )
           ) : visibleResults.isError ? (
             <p role="alert">项目列表加载失败。 <button className="text-primary" onClick={() => void visibleResults.refetch()}>重试</button></p>
-          ) : !data ? <p role="status">{filtered ? "正在读取完整目录并筛选项目…" : "正在加载项目…"}</p> : <>
+          ) : !data ? <p role="status">正在加载项目…</p> : <>
             {current?.hasChildren && choices.some(item => !programIds(item).length) &&
               <p className="text-sm text-muted">此范围的结果覆盖已关联的项目类型。</p>}
             {data.items.length === 0 ? (!visibleResults.isPlaceholderData && <p>没有符合条件的项目。</p>) :

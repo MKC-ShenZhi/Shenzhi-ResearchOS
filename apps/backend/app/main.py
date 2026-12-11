@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request
@@ -29,7 +30,8 @@ from app.services.paper_translation import PaperTranslationService
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    from app.services.discovery_pool.scheduler import start_home_feed_scheduler, stop_home_feed_scheduler
+    from app.services.discovery_pool.scheduler import scheduler_enabled, start_home_feed_scheduler, stop_home_feed_scheduler
+    from app.services.knowledge.funding_sync import run_funding_scheduler
     await agent_session_repository.recover()
     home_feed_scheduler = start_home_feed_scheduler()
     translation_config = paper_translation_config()
@@ -51,7 +53,13 @@ async def lifespan(_app: FastAPI):
         translation_config,
         translation_provider,
     )
+    funding_scheduler = (
+        asyncio.create_task(run_funding_scheduler(), name='funding-scheduler') if scheduler_enabled() else None
+    )
     yield
+    if funding_scheduler is not None:
+        funding_scheduler.cancel()
+        await asyncio.gather(funding_scheduler, return_exceptions=True)
     await stop_home_feed_scheduler(home_feed_scheduler)
     await translation_client.aclose()
     del _app.state.paper_translation_service
