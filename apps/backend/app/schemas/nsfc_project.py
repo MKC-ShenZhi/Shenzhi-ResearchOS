@@ -69,6 +69,7 @@ class NavigationItem(ProjectModel):
     model_config = ConfigDict(extra='ignore')
     id: int = Field(gt=0)
     label: str = Field(min_length=1)
+    kind: str | None = None
     has_children: bool
     partial: bool
     references: list[NavigationReference]
@@ -77,3 +78,14 @@ class NavigationItem(ProjectModel):
 class FundingNavigation(ProjectModel):
     model_config = ConfigDict(extra='ignore')
     items: list[NavigationItem]
+
+
+class FundingProjectExample(ProjectModel):
+    id: int
+    label: str
+    node_ids: list[int]
+    category_labels: list[str]
+
+
+class FundingProjectExamples(ProjectModel):
+    items: list[FundingProjectExample]

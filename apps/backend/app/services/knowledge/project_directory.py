@@ -21,53 +21,67 @@ from app.schemas.nsfc_project import ProjectList, ProjectSummary
 logger = logging.getLogger(__name__)
 
 
-class ProjectDirectory:
-    ttl = 300
-    max_snapshot_age = 24 * 60 * 60
-    retry_delay = 30
+MAX_SNAPSHOT_AGE = 24 * 60 * 60
+LOCAL_RECHECK_SECONDS = 15
 
+
+async def load_snapshot(key: str) -> Snapshot | None:
+    if not database_url():
+        return None
+    try:
+        async with asyncio.timeout(3), session_scope() as session:
+            return await session.get(Snapshot, key)
+    except (SQLAlchemyError, OSError, TimeoutError):
+        logger.warning("Fund snapshot could not be read")
+        return None
+
+
+async def publish_snapshot(key: str, payload: dict, fetched_at: datetime) -> None:
+    pending = insert(Snapshot).values(source_key=key, payload=payload, fetched_at=fetched_at)
+    statement = pending.on_conflict_do_update(
+        index_elements=[Snapshot.source_key],
+        set_={'payload': pending.excluded.payload, 'fetched_at': pending.excluded.fetched_at},
+        where=Snapshot.fetched_at < pending.excluded.fetched_at,
+    )
+    async with asyncio.timeout(3), session_scope() as session:
+        await session.execute(statement)
+
+
+def snapshot_unavailable() -> KnowledgeIntegrationError:
+    return KnowledgeIntegrationError('UPSTREAM_UNAVAILABLE', '基金目录正在同步，请稍后重试', True, 503)
+
+
+class ProjectDirectory:
     def __init__(self):
-        self._projects: list[ProjectSummary] | None = None
-        self._expires = 0.0
-        self._retry_at = 0.0
-        self._usable_until = 0.0
-        self._restore_lock = asyncio.Lock()
-        self._restored = False
-        self._refresh: asyncio.Task[list[ProjectSummary]] | None = None
+        self._directory: ProjectList | None = None
+        self._key: str | None = None
+        self._fetched_at: datetime | None = None
+        self._check_at = 0.0
+        self._lock = asyncio.Lock()
 
     async def catalog(self, adapter: NsfcProjectsAdapter) -> list[ProjectSummary]:
-        await self._restore(adapter.base_url)
-        now = monotonic()
-        if self._projects is not None:
-            if now < self._expires:
-                return self._projects
-            if now < self._usable_until:
-                if now >= self._retry_at:
-                    self._start_refresh(adapter)
-                return self._projects
-        return await asyncio.shield(self._start_refresh(adapter))
-
-    async def _restore(self, base_url: str) -> None:
-        if self._restored:
-            return
-        async with self._restore_lock:
-            if self._restored:
-                return
-            if base_url and database_url():
-                try:
-                    async with asyncio.timeout(3), session_scope() as session:
-                        row = await session.get(Snapshot, self._source_key(base_url))
-                        if row is not None:
-                            age = max(0.0, (utc_now() - row.fetched_at).total_seconds())
-                            if age < self.max_snapshot_age:
-                                directory = ProjectList.model_validate(row.payload)
-                                if self._is_complete(directory.items, directory.total):
-                                    self._install(directory.items, age=age)
-                                else:
-                                    logger.warning("Stored project catalogue failed completeness validation")
-                except (SQLAlchemyError, OSError, TimeoutError, ValidationError):
-                    logger.warning("Stored project catalogue could not be read")
-            self._restored = True
+        key = self._source_key(adapter.base_url)
+        async with self._lock:
+            if key != self._key:
+                self._directory = self._fetched_at = None
+                self._check_at = 0.0
+                self._key = key
+            if monotonic() >= self._check_at:
+                row = await load_snapshot(key)
+                if row is not None and (self._fetched_at is None or row.fetched_at > self._fetched_at):
+                    try:
+                        data = ProjectList.model_validate(row.payload)
+                        if self._is_complete(data.items, data.total):
+                            self._directory, self._fetched_at = data, row.fetched_at
+                        else:
+                            logger.warning("Stored project catalogue failed completeness validation")
+                    except ValidationError:
+                        logger.warning("Stored project catalogue failed schema validation")
+                self._check_at = monotonic() + LOCAL_RECHECK_SECONDS
+            if self._fetched_at is not None and self._directory is not None:
+                if (utc_now() - self._fetched_at).total_seconds() < MAX_SNAPSHOT_AGE:
+                    return self._directory.items
+        raise snapshot_unavailable()
 
     @staticmethod
     def _source_key(base_url: str) -> str:
@@ -76,41 +90,6 @@ class ProjectDirectory:
     @staticmethod
     def _is_complete(items: list[ProjectSummary], total: int) -> bool:
         return len(items) == total == len({item.award_number for item in items})
-
-    def _install(self, items: list[ProjectSummary], *, age: float = 0.0) -> None:
-        now = monotonic()
-        self._projects = items
-        self._expires = now + self.ttl - age
-        self._usable_until = now + self.max_snapshot_age - age
-
-    async def _persist(self, base_url: str, items: list[ProjectSummary], fetched_at: datetime) -> None:
-        if not base_url or not database_url():
-            return
-        payload = ProjectList(items=items, total=len(items)).model_dump(mode='json')
-        pending = insert(Snapshot).values(
-            source_key=self._source_key(base_url), payload=payload, fetched_at=fetched_at,
-        )
-        statement = pending.on_conflict_do_update(
-            index_elements=[Snapshot.source_key],
-            set_={'payload': pending.excluded.payload, 'fetched_at': pending.excluded.fetched_at},
-            where=Snapshot.fetched_at < pending.excluded.fetched_at,
-        )
-        try:
-            async with asyncio.timeout(3), session_scope() as session:
-                await session.execute(statement)
-        except (SQLAlchemyError, OSError, TimeoutError):
-            logger.warning("Verified project catalogue could not be stored")
-
-    def _start_refresh(self, adapter: NsfcProjectsAdapter) -> asyncio.Task[list[ProjectSummary]]:
-        if self._refresh is None or (self._refresh.done() and monotonic() >= self._retry_at):
-            self._refresh = asyncio.create_task(self._reload(adapter))
-            self._refresh.add_done_callback(self._report_failure)
-        return self._refresh
-
-    @staticmethod
-    def _report_failure(task: asyncio.Task[list[ProjectSummary]]) -> None:
-        if not task.cancelled() and (error := task.exception()) is not None:
-            logger.warning("Project catalogue refresh failed (%s)", type(error).__name__)
 
     @staticmethod
     async def _fetch_page(adapter: NsfcProjectsAdapter, size: int, offset: int) -> ProjectList:
@@ -124,32 +103,25 @@ class ProjectDirectory:
                 await asyncio.sleep(delay)
         return await adapter.search_projects('', size, offset)
 
-    async def _reload(self, adapter: NsfcProjectsAdapter) -> list[ProjectSummary]:
-        fetched_at = utc_now()
-        try:
-            size = 50
-            first = await self._fetch_page(adapter, size, 0)
-            items = list(first.items)
-            for start in range(size, first.total, size * 4):
-                pages = await asyncio.gather(*(
-                    self._fetch_page(adapter, size, offset)
-                    for offset in range(start, min(first.total, start + size * 4), size)
-                ), return_exceptions=True)
-                for page in pages:
-                    if isinstance(page, BaseException):
-                        raise page
-                    if page.total != first.total:
-                        raise KnowledgeIntegrationError.contract_violation()
-                    items.extend(page.items)
-            if not self._is_complete(items, first.total):
-                raise KnowledgeIntegrationError.contract_violation()
-        except Exception:
-            self._retry_at = monotonic() + self.retry_delay
-            raise
-        await self._persist(adapter.base_url, items, fetched_at)
-        self._install(items, age=max(0.0, (utc_now() - fetched_at).total_seconds()))
-        self._retry_at = 0.0
-        return items
+    async def refresh(self, adapter: NsfcProjectsAdapter, fetched_at: datetime) -> None:
+        size = 50
+        first = await self._fetch_page(adapter, size, 0)
+        items = list(first.items)
+        for start in range(size, first.total, size * 4):
+            pages = await asyncio.gather(*(
+                self._fetch_page(adapter, size, offset)
+                for offset in range(start, min(first.total, start + size * 4), size)
+            ), return_exceptions=True)
+            for page in pages:
+                if isinstance(page, BaseException):
+                    raise page
+                if page.total != first.total:
+                    raise KnowledgeIntegrationError.contract_violation()
+                items.extend(page.items)
+        if not self._is_complete(items, first.total):
+            raise KnowledgeIntegrationError.contract_violation()
+        payload = ProjectList(items=items, total=len(items)).model_dump(mode='json')
+        await publish_snapshot(self._source_key(adapter.base_url), payload, fetched_at)
 
 
 def filter_projects(items, q, keyword, program, year, status, institution, papers, order, limit, offset, program_ids=()):

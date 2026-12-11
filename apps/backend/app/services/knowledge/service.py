@@ -9,7 +9,10 @@ from pydantic import ValidationError
 from app.integrations.knowledge.adapter import KnowledgeAdapter, paper_summary
 from app.integrations.knowledge.exceptions import KnowledgeIntegrationError
 from app.integrations.knowledge.nsfc_projects import NsfcProjectsAdapter
-from app.schemas.nsfc_project import FundingEntity, FundingNavigation, ProjectDetail, ProjectList
+from app.schemas.nsfc_project import (
+    FundingEntity, FundingNavigation, FundingProjectExample, FundingProjectExamples, ProjectDetail, ProjectList,
+)
+from app.services.knowledge.funding_navigation_directory import FundingNavigationDirectory
 from app.services.knowledge.project_directory import ProjectDirectory, filter_projects
 from app.services.knowledge.cache import (
     PaperDetailTTLCache,
@@ -95,6 +98,7 @@ class KnowledgeService:
     ):
         self.adapter = adapter or KnowledgeAdapter()
         self.project_directory = ProjectDirectory()
+        self.funding_directory = FundingNavigationDirectory()
         self.nsfc_projects = NsfcProjectsAdapter()
         # Default production services share one process-local cache. Injected adapters
         # remain isolated unless their caller explicitly supplies a cache.
@@ -122,12 +126,35 @@ class KnowledgeService:
 
     async def funding_navigation(self, parent_id: int | None):
         try:
-            body = await self.nsfc_projects.navigation_tree(parent_id)
-            return FundingNavigation.model_validate(body)
-        except ValidationError as error:
-            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.contract_violation()) from error
+            tree = await self.funding_directory.tree(self.nsfc_projects)
         except KnowledgeIntegrationError as error:
             raise KnowledgeServiceError.from_integration_error(error) from error
+        return tree.get(parent_id or 0, FundingNavigation(items=[]))
+
+    async def funding_project_examples(self, source_id: int) -> FundingProjectExamples:
+        try:
+            tree = await self.funding_directory.tree(self.nsfc_projects)
+        except KnowledgeIntegrationError as error:
+            raise KnowledgeServiceError.from_integration_error(error) from error
+        fund = next((item for item in tree[0].items if item.label == '基金'), None)
+        if fund is None or source_id not in {item.id for item in tree[fund.id].items}:
+            raise KnowledgeServiceError.from_integration_error(KnowledgeIntegrationError.not_found())
+
+        def collect(node_id: int, ancestors: list[int], labels: list[str]) -> list[FundingProjectExample]:
+            level = tree.get(node_id)
+            if level is None:
+                return []
+            examples = []
+            for node in level.items:
+                if node.kind == 'project_example':
+                    examples.append(FundingProjectExample(
+                        id=node.id, label=node.label, node_ids=ancestors, category_labels=labels,
+                    ))
+                elif node.has_children:
+                    examples.extend(collect(node.id, [*ancestors, node.id], [*labels, node.label]))
+            return examples
+
+        return FundingProjectExamples(items=collect(source_id, [], []))
 
     async def browse_nsfc_projects(self, **filters):
         try:
